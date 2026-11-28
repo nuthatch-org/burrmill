@@ -184,12 +184,16 @@ fn too_many_grouping_sets(n: usize) -> BurrmillError {
     ))
 }
 
-/// The deepest level of `ty`, walked on the heap, past `MAX_TYPE_DEPTH` refused.
+/// The deepest level of `ty`, walked on the heap, past `MAX_TYPE_DEPTH` refused, and a DECIMAL at
+/// any level whose width or scale is out of range refused before DataFusion narrows them (#476).
 fn check_type(ty: &sq::DataType) -> Result<()> {
     let mut work = vec![(ty, 1usize)];
     while let Some((ty, depth)) = work.pop() {
         if depth > MAX_TYPE_DEPTH {
             return Err(too_deep_type());
+        }
+        if let Some(why) = super::dialect::decimal_error(ty) {
+            return Err(BurrmillError::Plan(why));
         }
         let next = depth + 1;
         match ty {

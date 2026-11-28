@@ -162,7 +162,11 @@ fn fit(v: i128, t: &DataType) -> Option<Expr> {
         DataType::UInt16 => ScalarValue::UInt16(Some(u16::try_from(v).ok()?)),
         DataType::UInt32 => ScalarValue::UInt32(Some(u32::try_from(v).ok()?)),
         DataType::UInt64 => ScalarValue::UInt64(Some(u64::try_from(v).ok()?)),
-        DataType::Decimal128(p, 0) if v.unsigned_abs() < 10u128.pow(*p as u32) => {
+        DataType::Decimal128(p, 0)
+            if 10u128
+                .checked_pow(u32::from(*p))
+                .is_none_or(|m| v.unsigned_abs() < m) =>
+        {
             ScalarValue::Decimal128(Some(v), *p, 0)
         }
         _ => return None,

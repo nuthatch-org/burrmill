@@ -40,7 +40,10 @@ pub fn decimal_to_double(v: i128, precision: u8, scale: i8) -> f64 {
     if scale <= 0 || v.unsigned_abs() <= 1u128 << 53 {
         return int(v) / unit;
     }
-    let p = 10i128.pow(scale as u32);
+    // `scale` is positive here; past 38, which Arrow's Decimal128 does not hold, 10^scale is too.
+    let Some(p) = 10i128.checked_pow(scale.unsigned_abs().into()) else {
+        return int(v) / unit;
+    };
     int(v / p) + int(v % p) / unit
 }
 
