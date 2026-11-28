@@ -205,3 +205,23 @@ fn decimal(v: i128, scale: i8, out: &mut String) {
     out.push('.');
     out.push_str(if frac.is_empty() { "0" } else { frac });
 }
+
+#[cfg(test)]
+mod tests {
+    /// A negative scale, which Arrow allows and no written type has, is a whole number (#476).
+    #[test]
+    fn a_decimal_is_written_at_any_scale_arrow_allows() {
+        let w = |v, s| {
+            let mut out = String::new();
+            super::decimal(v, s, &mut out);
+            out
+        };
+        assert_eq!(w(15, 1), "1.5");
+        assert_eq!(w(-25, 2), "-0.25");
+        assert_eq!(w(100, 2), "1.0");
+        assert_eq!(w(15, -1), "150");
+        assert_eq!(w(-15, -3), "-15000");
+        assert_eq!(w(0, -128), "0");
+        assert_eq!(w(1, 127).len(), 129);
+    }
+}
