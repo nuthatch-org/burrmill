@@ -8,6 +8,23 @@ version number promises.
 A release that changes any receipt in `corpus/receipts/receipts.jsonl` says which, and why, in its
 entry: a receipt someone kept stops verifying on that release (`tests/receipt_corpus.rs`).
 
+## Unreleased
+
+Engine (`burrmill`, feature `datafusion`)
+
+- A DECIMAL's width and scale are checked as written, at bind time, wherever a type is written
+  (a cast, `TRY_CAST`, `::`, a typed literal, a list or struct field) (#476). DataFusion narrowed
+  the width to a `u8` and the scale to an `i8` before it checked either, so `DECIMAL(10,255)`
+  became scale -1 and answered `CAST(1 AS DECIMAL(10,255))` as `00`, `DECIMAL(10,256)` became
+  scale 0, and `DECIMAL(266,2)` became `DECIMAL(10,2)`. `to_json` of such a value panicked, and
+  `div` answered 15 for 150 / 1. A width outside 1 to 76, a negative scale and a scale past the
+  width are now a Binder Error, as DuckDB words them where it has words for them ("DECIMAL type
+  scale cannot be greater than width"). Inside the engine, `to_json`, the cast of a DECIMAL to an
+  integer and strict decimals no longer assume a scale in range: a negative scale is written as a
+  whole number by `to_json` and refused by strict decimals, where it was read as 0, and casting a
+  DECIMAL(38,38) to an integer, which overflowed doubling the remainder (a panic in a debug
+  build), rounds.
+
 ## 0.5.1 - 2026-11-28
 
 Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.0 (#477, #478, #480):
