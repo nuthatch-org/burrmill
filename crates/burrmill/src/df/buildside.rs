@@ -38,7 +38,15 @@
 //! partitioned, the `CASE` its dynamic filter put in that scan cost 4.29 s of row-filter CPU, the
 //! most of any operator in the query, against 0.81 s collected (#433). A 16th also collected Q3's
 //! customers of one segment and Q19's parts, and Q19 was slower in the one round that compared it;
-//! an unfiltered side, such as Q8's 100K suppliers, is left partitioned.
+//! an unfiltered side is left to the next rule.
+//!
+//! An unfiltered build side is collected where it reads at most a 16th of what its probe side reads
+//! and a join above probes on one of its columns ([`filtered_from_above`]): that join's dynamic
+//! filter cuts what it builds, as the join to the two nations of Q7 keeps 8.01K of its 100K
+//! suppliers and 120.5K of its 1.5M customers at SF10. Its scan must wait for that filter, which
+//! [`super::heldinput`]'s build sides do (#433). A join above whose own build side keeps every key,
+//! as Q8's join of all 25 nations to its suppliers, cuts nothing; the build side is then the 16th or
+//! less it reads.
 //!
 //! Where the probe side has no filter of its own, every row it reads is put to the join's dynamic
 //! filter, and a filtered build side guessed at a quarter of it or less is enough
@@ -64,10 +72,13 @@ use datafusion_physical_expr::expressions::{
     BinaryExpr, CastExpr, Column, InListExpr, IsNotNullExpr, IsNullExpr, LikeExpr, Literal,
     NotExpr, TryCastExpr,
 };
-use datafusion_physical_plan::ExecutionPlan;
 use datafusion_physical_plan::aggregates::{AggregateExec, AggregateMode};
+use datafusion_physical_plan::coalesce_partitions::CoalescePartitionsExec;
 use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::{HashJoinExec, PartitionMode};
+use datafusion_physical_plan::projection::ProjectionExec;
+use datafusion_physical_plan::repartition::RepartitionExec;
+use datafusion_physical_plan::{ExecutionPlan, replace_children_if_necessary};
 use datafusion_session::PhysicalOptimizerRule;
 
 use super::sharing::few_rows;
@@ -116,6 +127,83 @@ fn filtered_far_smaller(build: &Arc<dyn ExecutionPlan>, probe: &Arc<dyn Executio
         (Some(kb), Some(rb), Some(kp)) if kb < rb && kb as f64 * FAR <= kp as f64
     )
 }
+
+/// Collects each partitioned inner join under `p` whose build side reads at most a [`READS_LESS`]th
+/// of what its probe side reads and holds a column that a join above probes on, `above`: that
+/// join's dynamic filter reaches the build side's scan, so the table built holds only the rows it
+/// keeps, while every row of the probe's scan is put to this join's own filter. Partitioned, that
+/// filter is a `CASE` over each row's repartition hash; collected, one hash lookup. TPC-H Q7 joins
+/// `lineitem` to all 100K suppliers and its orders to all 1.5M customers, and the joins above, to
+/// the two nations of its `OR`, keep 8.01K and 120.5K of them. At SF10 partitioned, the `lineitem`
+/// scan's row filter took 1.69 s of CPU and the `orders` scan's 1.29 s, one `EXPLAIN ANALYZE` at a
+/// 1-minute load of 12, against 0.40 s and 0.19 s collected (#433). Where no join above filters
+/// the build side, it is built whole on one thread: collecting the 2M parts of Q19 at a 16th made
+/// it a fifth slower.
+///
+/// A dynamic filter reaches a scan through projections, filters, repartitions and both sides of an
+/// inner hash join; any other operator ends `above`. Columns are told apart by name only, so a
+/// name the probe side shares with the build side may collect a join no filter reaches.
+fn filtered_from_above(
+    p: Arc<dyn ExecutionPlan>,
+    above: &[String],
+) -> Result<Arc<dyn ExecutionPlan>> {
+    let Some(j) = p.downcast_ref::<HashJoinExec>() else {
+        let passes = p.is::<ProjectionExec>()
+            || p.is::<FilterExec>()
+            || p.is::<RepartitionExec>()
+            || p.is::<CoalescePartitionsExec>();
+        let above = if passes { above } else { &[] };
+        let children = p
+            .children()
+            .into_iter()
+            .map(|c| filtered_from_above(Arc::clone(c), above))
+            .collect::<Result<Vec<_>>>()?;
+        return replace_children_if_necessary(p, children);
+    };
+    let inner = *j.join_type() == JoinType::Inner;
+    let (left_above, mut right_above) = match inner {
+        true => (above.to_vec(), above.to_vec()),
+        false => (Vec::new(), Vec::new()),
+    };
+    if inner {
+        right_above.extend(
+            j.on()
+                .iter()
+                .filter_map(|(_, r)| r.downcast_ref::<Column>().map(|c| c.name().to_string())),
+        );
+    }
+    let filtered = inner
+        && *j.partition_mode() == PartitionMode::Partitioned
+        && !j.null_aware
+        && reads_far_less(j.left(), j.right())
+        && j.left()
+            .schema()
+            .fields()
+            .iter()
+            .any(|f| above.iter().any(|a| a == f.name()));
+    let left = filtered_from_above(Arc::clone(j.left()), &left_above)?;
+    let right = filtered_from_above(Arc::clone(j.right()), &right_above)?;
+    if !filtered && Arc::ptr_eq(&left, j.left()) && Arc::ptr_eq(&right, j.right()) {
+        return Ok(p);
+    }
+    let mut b = j.builder().with_new_children(vec![left, right])?;
+    if filtered {
+        b = b.with_partition_mode(PartitionMode::CollectLeft);
+    }
+    Ok(Arc::new(b.build()?))
+}
+
+/// Whether what `build` reads is at most a [`READS_LESS`]th of what `probe` reads.
+fn reads_far_less(build: &Arc<dyn ExecutionPlan>, probe: &Arc<dyn ExecutionPlan>) -> bool {
+    matches!(
+        (bytes_read(build), bytes_read(probe)),
+        (Some(b), Some(p)) if b.saturating_mul(READS_LESS) <= p
+    )
+}
+
+/// How many times what a build side reads its probe side must read for [`filtered_from_above`] to
+/// collect its join.
+const READS_LESS: u64 = 16;
 
 /// How many times smaller than its probe side a filtered build side must be guessed to be collected.
 const FAR: f64 = 64.0;
@@ -376,7 +464,7 @@ impl PhysicalOptimizerRule for BuildOnSmaller {
                 Ok(Transformed::no(p))
             }
         })
-        .map(|t| t.data)
+        .and_then(|t| filtered_from_above(t.data, &[]))
     }
 
     fn name(&self) -> &str {

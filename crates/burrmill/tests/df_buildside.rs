@@ -526,3 +526,100 @@ fn plan(e: &Engine, sql: &str) -> String {
     }
     out
 }
+
+/// TPC-H Q7's shape: `facts` joined to all of `mids`, whose rows a join above to two of the 25
+/// `dims` cuts to 320 of 4,000. The `mids` file reads under a 16th of `facts`.
+fn filtered_above_fixture() -> (tempfile::TempDir, Engine, Vec<[i64; 2]>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let segs = tmp.path().join("segments");
+    std::fs::create_dir(&segs).unwrap();
+    let mut seed = 0xbb67_ae85_84ca_a73bu64;
+    let mut next = |m: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % m) as i64
+    };
+    let mids = 4_000i64;
+    let facts: Vec<[i64; 2]> = (0..50 * mids)
+        .map(|_| [next(mids as u64), next(1 << 40)])
+        .collect();
+    let int = |name: &str| Field::new(name, DataType::Int64, false);
+    let put = |name: &str, fields: Vec<Field>, arrays: Vec<ArrayRef>| {
+        let schema = Arc::new(Schema::new(fields));
+        let batch = RecordBatch::try_new(schema.clone(), arrays).unwrap();
+        let path = segs.join(format!("{name}-{:064x}.parquet", 1));
+        let f = std::fs::File::create(&path).unwrap();
+        let mut w = parquet::arrow::ArrowWriter::try_new(f, schema, None).unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+        std::fs::metadata(&path).unwrap().len() as f64
+    };
+    put(
+        "dims",
+        vec![int("d_key"), Field::new("d_name", DataType::Utf8, false)],
+        vec![
+            Arc::new(Int64Array::from_iter_values(0..25)),
+            Arc::new(StringArray::from_iter_values(
+                (0..25).map(|d| format!("N{d}")),
+            )),
+        ],
+    );
+    let mid_bytes = put(
+        "mids",
+        vec![int("m_key"), int("m_d")],
+        vec![
+            Arc::new(Int64Array::from_iter_values(0..mids)),
+            Arc::new(Int64Array::from_iter_values((0..mids).map(|m| m % 25))),
+        ],
+    );
+    let col = |i: usize| -> ArrayRef {
+        Arc::new(Int64Array::from_iter_values(facts.iter().map(|f| f[i])))
+    };
+    let fact_bytes = put("facts", vec![int("f_m"), int("f_v")], vec![col(0), col(1)]);
+    assert!(fact_bytes >= 16.0 * mid_bytes, "{fact_bytes} {mid_bytes}");
+    let e = Engine::open_segments(&segs).unwrap();
+    e.set_small_statement_bytes(0);
+    (tmp, e, facts)
+}
+
+const FILTERED_ABOVE: &str = "SELECT count(*), coalesce(sum(f_v % 1000), 0) \
+     FROM facts, mids, dims WHERE f_m = m_key AND m_d = d_key \
+     AND (d_name = 'N3' OR d_name = 'N7')";
+
+/// A join whose build side reads a 16th of its probe or less is collected where a join above
+/// probes on one of its columns, so that join's dynamic filter cuts what it builds. TPC-H Q7 joins
+/// `lineitem` to all 100K suppliers, of which the join to its two nations keeps 8.01K; partitioned,
+/// the dynamic filter the supplier join put on the `lineitem` scan was a `CASE` over each row's
+/// repartition hash, 1.69 s of row-filter CPU at SF10 with the orders join's, against 0.40 s
+/// collected (#433). With no join above, the build side would be built whole on one thread, and is
+/// left partitioned.
+#[test]
+fn a_build_side_a_join_above_filters_is_collected() {
+    let (_tmp, e, facts) = filtered_above_fixture();
+    let p = plan(&e, FILTERED_ABOVE);
+    assert!(
+        p.contains("HashJoinExec: mode=CollectLeft, join_type=Inner, on=[(m_key@"),
+        "{p}"
+    );
+    let rows: Vec<i64> = facts
+        .iter()
+        .filter(|f| [3, 7].contains(&(f[0] % 25)))
+        .map(|f| f[1] % 1000)
+        .collect();
+    let want = (rows.len().to_string(), rows.iter().sum::<i64>().to_string());
+    assert_eq!(one(&e, FILTERED_ABOVE), want);
+    let alone = "SELECT count(*), coalesce(sum(f_v % 1000), 0) FROM facts, mids WHERE f_m = m_key";
+    let p = plan(&e, alone);
+    assert!(
+        p.contains("HashJoinExec: mode=Partitioned, join_type=Inner, on=[(m_key@"),
+        "{p}"
+    );
+    assert_eq!(
+        one(&e, alone),
+        (
+            facts.len().to_string(),
+            facts.iter().map(|f| f[1] % 1000).sum::<i64>().to_string()
+        )
+    );
+}
