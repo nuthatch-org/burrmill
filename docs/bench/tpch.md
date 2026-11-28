@@ -49,6 +49,9 @@ a join's filter over a scan of only its predicate's columns left to the join
 Q3 is now 1.66x to 1.82x at SF10, from 2.60x to 3.01x, the filters of the joins that probe its
 `lineitem` and `orders` scans left to those joins
 ([below](#q3-the-filters-of-the-joins-it-feeds-left-to-the-joins-433)).
+Q7 is now 1.75x to 1.85x at SF10, from 2.05x to 2.38x, and Q2 1.46x to 1.66x, from 2.05x to
+2.24x, the joins on suppliers and customers that a join above filters collected
+([below](#q7-the-joins-a-join-above-filters-collected-433)).
 
 **Against datafusion-cli it is faster on four at SF10** (7, 15, 18, 19) and within 1.5x on 13 of
 the 21 it answers. It is the same DataFusion underneath, so that gap is Burrmill's own. Where it
@@ -1029,6 +1032,99 @@ the same. Before, the widest ratios were Q18 at 3.29x, Q7 at 3.11x, Q10 at 2.66x
 After, they were Q2 at 2.67x (332 ms against 124), Q10 at 2.66x, Q7 at 2.51x, Q19 at 2.41x and Q12
 at 2.40x; Q3 was at 1.84x. Q2, Q7, Q12, Q18 and Q19 have the same plans in both, so their
 differences are the load's.
+
+## Q7: the joins a join above filters, collected (#433)
+
+Measured 2026-11-28 on 9b7882f, with the DuckDB 2.0.1 CLI downloaded for this, Q2, Q7 and Q10
+alone at SF10, best of 5, three rounds at loads of 7.66 to 8.22 (22:23:25 to 22:24:10): Q7 took
+773, 709 and 774 ms against DuckDB's 282, 266 and 275, 2.66x to 2.81x; Q2 2.21x to 2.49x and Q10
+2.21x to 2.36x. Q7 was the widest.
+
+**The cause.** Q7 joins `lineitem`'s two years to `supplier`, `orders`, `customer` and the two
+nations of its `OR`. The joins to `nation` are collected and their dynamic filters reach the
+`supplier` and `customer` scans, 8.01K of 100K suppliers and 120.5K of 1.5M customers. But the joins
+to `supplier` and to `customer` are partitioned: neither side is filtered when the plan is made,
+so no rule collects them. Each puts its own dynamic filter on the scan it probes, `lineitem` and
+`orders`, as a `CASE` over each row's repartition hash. In an `EXPLAIN ANALYZE` at SF10 on 9b7882f
+(load 4.02, 23:10:58) the `lineitem` scan took 3.43 s of CPU, 1.14 s of it the row filter, to give
+117.0K rows, and the `orders` scan 1.22 s, 0.86 s of it the row filter, to give 1.21M; no join took
+over 40 ms. DuckDB 2.0.1 (load 9.17, 22:25:00) filters `lineitem` by `l_suppkey` and `orders` by
+`o_orderkey` and `o_custkey` with one hash probe per key, its build sides `lineitem` with
+`supplier` (1.46M rows) and `customer` with `nation` (120.5K).
+
+**The A/B.** With a build only for this that collected the joins on the tables it was given,
+collecting them did not separate from not in two rounds at loads of 12.55 to 14.01 (22:29:37 to
+22:30:55): best of 5, Q7 took 1,016 and 1,697 ms with none collected, 1,181 and 885 with all
+three. Collected, the joins' filters reached their scans too late. Its `EXPLAIN ANALYZE` (load
+12.19) has the `supplier` scan giving 59.86K rows, `customer` 264.2K, `orders` 3.26M and
+`lineitem` 2.37M, where partitioned they gave 8.01K, 120.5K, 1.21M and 117.0K. A collected build
+side is read through a `CoalescePartitionsExec`, which starts its partitions when the plan starts,
+so the scan opens its files before the joins above it have built. With the build side's input
+started when the join first polls it, also only for this, the scans gave the same rows as
+partitioned and Q7 took 564, 570 and 561 ms with the three joins collected, 579, 571 and 581 with
+the supplier and customer joins alone, 683, 717 and 625 with none, and 860, 704 and 675 on main,
+three rounds alternating, best of 5, Burrmill alone, loads 11.89 to 9.03 (22:35:48 to 22:36:29).
+Collecting every partitioned inner join whose build side reads a 16th of its probe or less, with
+that start, made Q19 slower, 483 and 488 ms against 586 and 585, two rounds alternating, best of 3,
+loads 8.96 to 8.48 (22:46:39 to 22:48:45): its join to `part` has no join above to cut what it
+builds.
+
+**The fix.** `BuildOnSmaller` (`crates/burrmill/src/df/buildside.rs`) collects a partitioned inner
+join whose build side reads at most a 16th of what its probe side reads and holds a column that a
+join above it probes on, through projections, filters, repartitions and inner hash joins
+(`filtered_from_above`). A hash join's build side (`GatherExec` in `heldinput.rs`) starts its input
+when the join first polls it. Of the 22 plans, Q2, 5, 7, 8, 9, 11 and 21 change at SF1 and at SF10,
+the same joins at both: their joins on suppliers, Q7's and Q8's on customers, and Q2's, Q5's and
+Q8's on nations. In `crates/burrmill/tests/df_buildside.rs`,
+`a_build_side_a_join_above_filters_is_collected` fails without the rule, and
+`a_build_side_starts_its_input_when_first_polled` (`heldinput.rs`) fails with the input started at
+once. After the fix, in an `EXPLAIN ANALYZE` at SF10 (load 4.02, 23:11:00),
+the `lineitem` scan took 2.65 s of CPU, 0.31 s of it the row filter, and the `orders` scan 0.47 s,
+0.12 s of it the row filter, giving the same rows as before; the pool peaked at 61 MiB against 63.
+
+**Measured** 2026-11-28 on 3eff28f against 9b7882f, on the ThinkPad as above, 8 threads, 2 GiB, no
+spill directory: three rounds per scale factor, before then after, each the best of 5 for Burrmill
+and for the DuckDB 2.0.1 CLI in the same process, at loads of 4.45 to 6.49 (23:03:50 to 23:04:29).
+Every answer was the same as DuckDB's.
+
+| SF | round | 1-minute load, start / end | DuckDB 2.0.1 ms | before ms | ratio | DuckDB 2.0.1 ms | after ms | ratio | Burrmill peak RSS MiB, before / after |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---|
+| 10 | 1 | 4.45 / 5.85 | 247 | 588 | 2.38x | 277 | 502 | 1.81x | 474 / 497 |
+| 10 | 2 | 5.85 / 6.49 | 269 | 604 | 2.24x | 279 | 487 | 1.75x | 484 / 484 |
+| 10 | 3 | 6.49 / 6.28 | 289 | 592 | 2.05x | 289 | 535 | 1.85x | 473 / 494 |
+| 1 | 1 | 6.28 / 6.28 | 35 | 77 | 2.19x | 34 | 62 | 1.82x | 377 / 379 |
+| 1 | 2 | 6.28 / 5.78 | 42 | 77 | 1.83x | 40 | 60 | 1.49x | 380 / 381 |
+| 1 | 3 | 5.78 / 5.78 | 40 | 78 | 1.95x | 37 | 62 | 1.68x | 381 / 378 |
+
+Q7 at SF10 went from 2.05x–2.38x DuckDB 2.0.1 to 1.75x–1.85x, and at SF1 from 1.83x–2.19x to
+1.49x–1.82x.
+
+The same rounds timed the other plans that change, at SF10, best of 5, loads 4.97 to 11.93
+(23:04:38 to 23:06:53); every answer was the same:
+
+| Q | DuckDB 2.0.1 ms, before | before ms | ratio | DuckDB 2.0.1 ms, after | after ms | ratio |
+|---|---|---|---|---|---|---|
+| 2 | 69, 74, 68 | 155, 152, 149 | 2.05x–2.24x | 67, 76, 70 | 112, 111, 109 | 1.46x–1.66x |
+| 5 | 249, 269, 250 | 415, 427, 415 | 1.59x–1.67x | 247, 254, 243 | 426, 415, 407 | 1.63x–1.73x |
+| 8 | 311, 334, 323 | 673, 682, 687 | 2.04x–2.16x | 317, 296, 335 | 650, 638, 642 | 1.92x–2.15x |
+| 9 | 568, 585, 549 | 1,233, 1,205, 1,213 | 2.06x–2.21x | 606, 554, 596 | 1,242, 1,182, 1,189 | 2.00x–2.13x |
+| 11 | 64, 61, 57 | 57, 57, 56 | 0.89x–0.99x | 62, 58, 62 | 57, 50, 51 | 0.82x–0.92x |
+
+Q21 is refused at SF10 as before, and its SF1 answer is the same. The plans that do not change
+start their build sides later too; four rounds alternating, Burrmill alone, best of 5, loads 7.43 to
+6.79 (23:09:01 to 23:10:19), took 256–261 ms before and 259–265 after for Q6, 659–670 and 651–692
+for Q10, 96–99 and 92–100 for Q16, 415–418 and 416–422 for Q17, and 415–421 and 416–423 for Q19.
+What is left of Q7 at SF10 is mostly the `lineitem` scan: a scan of its two years alone, summing
+`l_extendedprice * (1 - l_discount)`, took 286 ms against DuckDB's 154, best of 5 at a load of 15.18
+(22:25:56).
+
+**All 22 before and after**, at SF10, best of 3, DuckDB 2.0.1 in the same process, 9b7882f then
+3eff28f straight after it. The load was 7.67 at the start (23:07:00), 8.55 between them and 8.08
+at the end (23:08:52). All 21 answers given were the same as DuckDB's in both, and Q21 was refused
+as above; at SF1, best of 3 at loads of 6.25 to 4.66 (23:10:26 to 23:10:51), all 22 were the same.
+Before, the widest ratios were Q7 at 2.59x, Q6 at 2.50x, Q10 at 2.32x and Q2 at 2.13x. After, they
+were Q6 at 2.63x (271 ms against 103), Q10 at 2.43x (705 against 290), Q19 at 2.18x, Q18 at 2.14x
+and Q12 at 2.00x; Q7 was at 1.86x and Q2 at 1.56x.
 
 ## Spilling: Q21 under 2 GiB (#383)
 

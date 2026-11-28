@@ -591,7 +591,7 @@ const FILTERED_ABOVE: &str = "SELECT count(*), coalesce(sum(f_v % 1000), 0) \
 /// probes on one of its columns, so that join's dynamic filter cuts what it builds. TPC-H Q7 joins
 /// `lineitem` to all 100K suppliers, of which the join to its two nations keeps 8.01K; partitioned,
 /// the dynamic filter the supplier join put on the `lineitem` scan was a `CASE` over each row's
-/// repartition hash, 1.69 s of row-filter CPU at SF10 with the orders join's, against 0.40 s
+/// repartition hash, 1.14 s of row-filter CPU at SF10 with the orders join's, against 0.31 s
 /// collected (#433). With no join above, the build side would be built whole on one thread, and is
 /// left partitioned.
 #[test]

@@ -135,10 +135,10 @@ fn filtered_far_smaller(build: &Arc<dyn ExecutionPlan>, probe: &Arc<dyn Executio
 /// filter is a `CASE` over each row's repartition hash; collected, one hash lookup. TPC-H Q7 joins
 /// `lineitem` to all 100K suppliers and its orders to all 1.5M customers, and the joins above, to
 /// the two nations of its `OR`, keep 8.01K and 120.5K of them. At SF10 partitioned, the `lineitem`
-/// scan's row filter took 1.69 s of CPU and the `orders` scan's 1.29 s, one `EXPLAIN ANALYZE` at a
-/// 1-minute load of 12, against 0.40 s and 0.19 s collected (#433). Where no join above filters
-/// the build side, it is built whole on one thread: collecting the 2M parts of Q19 at a 16th made
-/// it a fifth slower.
+/// scan's row filter took 1.14 s of CPU and the `orders` scan's 0.86 s, against 0.31 s and 0.12 s
+/// collected, one `EXPLAIN ANALYZE` each at a 1-minute load of 4.0 (#433). Where no join above
+/// filters the build side, it is built whole on one thread: collecting Q19's join to `part` at a
+/// 16th made Q19 a fifth slower at SF10.
 ///
 /// A dynamic filter reaches a scan through projections, filters, repartitions and both sides of an
 /// inner hash join; any other operator ends `above`. Columns are told apart by name only, so a
