@@ -626,8 +626,8 @@ fn a_build_side_a_join_above_filters_is_collected() {
 
 /// TPC-H Q10's shape: every customer, with text, joined to the orders of a range of dates, of
 /// which only fixed-width columns are read. Built on the customers at SF10, the table held all
-/// 1.5M of them, 356.5 MB, and took 473 ms to build; built on the 573.2K orders and collected, its
-/// filter cut the `customer` scan to 427.0K rows (#433). Unfiltered, the orders are not built on.
+/// 1.5M of them, 356.5 MB; built on the 573.2K orders and collected, 16.7 MB, and its filter cut
+/// the `customer` scan to 427.0K rows (#433). Unfiltered, the orders are not built on.
 #[test]
 fn an_unfiltered_side_with_text_probes_a_filtered_fixed_width_one() {
     let tmp = tempfile::tempdir().unwrap();

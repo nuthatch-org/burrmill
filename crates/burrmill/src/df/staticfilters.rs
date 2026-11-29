@@ -42,8 +42,8 @@
 //! rows the equality kept, and the join drops the same rows above. TPC-H Q10 keeps the quarter of
 //! `lineitem` with `l_returnflag = 'R'` and probes it with a quarter's orders, keeping 1.15M of 60M
 //! rows at SF10. In the reader that scan took 7.14 s of CPU, 2.64 s of it the row filter (load
-//! 15.8); read whole, 1.19 s, with 165 ms in the filter above (load 28.3), and the statement went
-//! from 660–704 ms to 547–594 ms (#433).
+//! 15.8); read whole, 1.25 s, with 188 ms in the filter above (load 11.4). The statement went from
+//! 653–680 ms to 533–544 ms, Burrmill alone, best of 5, three rounds at loads of 5.0 to 6.2 (#433).
 //!
 //! Every predicate such a scan holds is enforced above it as well. A table's `WHERE` reaches the scan
 //! as `Inexact` (`catalog.rs`), so its `FilterExec` stays, and `CancelExec` does not pass a `WHERE`

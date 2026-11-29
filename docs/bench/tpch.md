@@ -52,6 +52,9 @@ Q3 is now 1.66x to 1.82x at SF10, from 2.60x to 3.01x, the filters of the joins 
 Q7 is now 1.75x to 1.85x at SF10, from 2.05x to 2.38x, and Q2 1.46x to 1.66x, from 2.05x to
 2.24x, the joins on suppliers and customers that a join above filters collected
 ([below](#q7-the-joins-a-join-above-filters-collected-433)).
+Q10 is now 1.71x to 1.84x at SF10, from 2.37x to 2.45x, its `lineitem` filter left to the filter
+and join above the reader and its customer join built on the quarter's orders
+([below](#q10-lineitems-filter-above-the-reader-and-the-orders-built-on-433)).
 
 **Against datafusion-cli it is faster on four at SF10** (7, 15, 18, 19) and within 1.5x on 13 of
 the 21 it answers. It is the same DataFusion underneath, so that gap is Burrmill's own. Where it
@@ -1125,6 +1128,83 @@ as above; at SF1, best of 3 at loads of 6.25 to 4.66 (23:10:26 to 23:10:51), all
 Before, the widest ratios were Q7 at 2.59x, Q6 at 2.50x, Q10 at 2.32x and Q2 at 2.13x. After, they
 were Q6 at 2.63x (271 ms against 103), Q10 at 2.43x (705 against 290), Q19 at 2.18x, Q18 at 2.14x
 and Q12 at 2.00x; Q7 was at 1.86x and Q2 at 1.56x.
+
+## Q10: lineitem's filter above the reader, and the orders built on (#433)
+
+Measured 2026-11-29 on 32fb201, with the DuckDB 2.0.1 CLI downloaded for this, Q6, Q10 and Q7
+alone at SF10, best of 5, three rounds at loads of 10.37 to 16.09 (22:34:53 to 22:35:36; the load
+had been over 8 since at least 22:24): Q6 took 266, 265 and 309 ms against DuckDB's 113, 113
+and 125, 2.35x to 2.47x; Q10 709, 701 and 752 against 312, 297 and 308, 2.27x to 2.44x; Q7 1.80x to
+2.01x. Q6 and Q10 were within a tenth of each other, and Q10 the larger gap in milliseconds, so this
+took Q10; Q6 had its pass in #453 and what is left of it is the scan and filter over all 60M rows.
+
+**The cause.** Q10 joins all 1.5M customers to a quarter's 573.2K orders, then to the 14.81M
+`lineitem` rows of `l_returnflag = 'R'`, then to `nation`. In an `EXPLAIN ANALYZE` at SF10 on 32fb201
+(load 15.8, 22:25:29) the `lineitem` scan took 7.14 s of CPU, 2.64 s of it the row filter, to give
+1.15M rows: its predicate holds the equality and the filter of the partitioned join to the orders,
+a `CASE` over each row's repartition hash, and `StaticRowFilters` keeps a scan's row filter
+wherever a conjunct is an equality with a literal. DuckDB 2.0.1's scan of the same rows, with the
+same two filters, took 1.27 s. The join to the orders also built on the customers, by bytes read:
+1.50M rows with their names, addresses and comments, 356.5 MB, where DuckDB builds on the orders
+side and probes 381.1K customers its filter keeps.
+
+**The A/B.** On a tree built only for this, Burrmill alone, best of 5, three rounds alternating at
+loads of 10.10 to 12.08: as on main 660 to 704 ms; the `lineitem` scan read whole
+and filtered above 547 to 594; that and the customer join built on the orders and collected, 470 to
+530. Collecting the `lineitem` join as well changed nothing within the load (499–532 ms without, 501–592 with, loads 21.06 to 29.21).
+
+**The fix.** Two rules. `StaticRowFilters` (`crates/burrmill/src/df/staticfilters.rs`) no longer
+counts an equality with a literal where the scan's only dynamic filters are from joins that probe
+it directly and every column it reads besides is fixed-width: the reader evaluates the join's filter
+in a pass of its own over the rows the equality kept, and the join drops the same rows straight
+above. Read whole, Q10's `lineitem` scan took 1.25 s of CPU and the `FilterExec` above it 188 ms
+(load 11.4). Of the 87 scans of all 22 at SF1, and the 81 at SF10, only Q10's and Q19's `lineitem`
+change (`EXPLAIN ANALYZE` of each, the reader's `pushdown_rows_pruned`). `BuildOnSmaller`
+(`crates/burrmill/src/df/buildside.rs`) builds an inner join on its probe side, collected, where
+the build side is one unfiltered scan that holds a column not fixed-width and the probe side one
+filtered scan that gives only fixed-width columns and is guessed at no more than twice what the
+build side reads. Q10's orders are guessed at 1.6 times its customers' bytes; built on them the
+table holds 16.7 MB, takes 12 ms of CPU to build against 284 ms, and its filter cuts the `customer`
+scan to 427.0K rows. Of the `EXPLAIN` of all 22, at SF1 and SF10, only Q10's changes.
+`an_equality_beside_the_probing_joins_filter_filters_above_the_reader`
+(`crates/burrmill/tests/df_staticfilters.rs`) and
+`an_unfiltered_side_with_text_probes_a_filtered_fixed_width_one`
+(`crates/burrmill/tests/df_buildside.rs`) fail with either rule off; a text column read besides
+keeps the row filter, and an unfiltered probe side keeps the build side.
+
+On the two commits alone, Burrmill alone, best of 5, three rounds alternating at loads of 5.04 to
+6.19: 653 to 680 ms on main, 533 to 544 with the first rule, 479 to 498 with both.
+
+**Measured** 2026-11-29 on ed0f60c against 32fb201, on the ThinkPad as above, 8 threads, 2 GiB, no
+spill directory: three rounds per scale factor, before then after, each the best of 5 for Burrmill
+and for the DuckDB 2.0.1 CLI in the same process, at loads of 4.33 to 6.19 (22:55:25 to 22:56:28).
+Every answer was the same as DuckDB's.
+
+| SF | round | 1-minute load, start / end | DuckDB 2.0.1 ms | before ms | ratio | DuckDB 2.0.1 ms | after ms | ratio | Burrmill peak RSS MiB, before / after |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---|
+| 10 | 1 | 4.33 / 5.45 | 276 | 666 | 2.41x | 292 | 500 | 1.71x | 1,067 / 943 |
+| 10 | 2 | 5.45 / 5.85 | 276 | 655 | 2.37x | 275 | 492 | 1.79x | 1,071 / 934 |
+| 10 | 3 | 5.85 / 6.19 | 279 | 683 | 2.45x | 277 | 510 | 1.84x | 1,080 / 924 |
+| 1 | 1 | 6.19 / 5.86 | 42 | 74 | 1.75x | 42 | 59 | 1.40x | 492 / 563 |
+| 1 | 2 | 5.86 / 5.86 | 44 | 75 | 1.71x | 46 | 58 | 1.26x | 497 / 550 |
+| 1 | 3 | 5.86 / 5.63 | 47 | 84 | 1.79x | 44 | 66 | 1.51x | 487 / 564 |
+
+Q10 at SF10 went from 2.37x–2.45x DuckDB 2.0.1 to 1.71x–1.84x, and at SF1 from 1.71x–1.79x to
+1.26x–1.51x. At SF1 the peak RSS printed for Q10 is the same as for Q19 in each run, so it is what
+the process already held, not Q10's. Q19, whose `lineitem` scan also changes, took 415, 417 and 444 ms
+before and 416, 446 and 414 after in the same rounds (DuckDB 189 to 205), and at SF1 56 to 60 ms
+before and 56 to 57 after.
+
+**All 22 before and after**, at SF10, best of 3, DuckDB 2.0.1 in the same process, 32fb201 then
+ed0f60c straight after it. The load was 4.72 at the start (22:56:41), 6.35 between them and 8.18
+at the end (22:58:30). All 21 answers given were the same as DuckDB's in both, and Q21 was refused
+as above; at SF1, best of 3 on ed0f60c at loads of 8.28 to 12.68 (22:59:34 to 22:59:46), all 22
+were the same. Before, the widest ratios were Q10 at 2.49x, Q6 at 2.31x, Q19 at 2.25x, Q18 at 2.17x
+and Q20 at 2.14x. After, they were Q18 at 2.40x (891 ms against 371), Q19 at 2.32x, Q6 at 2.20x, Q20
+at 2.16x and Q9 at 2.08x; Q10 was at 1.75x. Q18 and Q22 looked slower after (753 to 891 ms, 112 to
+145) with the same plans; three rounds of Q18, Q19 and Q22 alone, alternating, best of 5, at loads
+of 7.39 to 8.36 (22:58:37 to 22:59:27), took 868–950 and 887–968 ms for Q18, 441–475 and 461–470
+for Q19, and 122–151 and 133–151 for Q22, before and after.
 
 ## Spilling: Q21 under 2 GiB (#383)
 

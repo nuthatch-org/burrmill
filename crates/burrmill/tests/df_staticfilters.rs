@@ -176,8 +176,8 @@ fn a_join_filter_from_the_join_it_feeds_filters_above_the_reader() {
 /// TPC-H Q10's shape: an equality with a literal beside the filter of the join that probes the
 /// scan, with fixed-width columns read besides. In the reader at SF10 Q10's `lineitem` scan, with
 /// `l_returnflag = 'R'` and the filter of its join to a quarter's orders, took 7.14 s of CPU, 2.64 s
-/// of it the row filter, and the statement 660–704 ms; with both left to the filter and the join
-/// above it, 547–594 ms (#433).
+/// of it the row filter; read whole, 1.25 s, and the statement went from 653–680 ms to 533–544 ms
+/// (#433).
 #[test]
 fn an_equality_beside_the_probing_joins_filter_filters_above_the_reader() {
     let tmp = tempfile::tempdir().unwrap();

@@ -242,8 +242,8 @@ const UNFILTERED: u64 = 4;
 /// reads. The table then holds narrow rows, and its filter on `build`'s scan, one hash lookup,
 /// spares the decoding of the text for the rows it drops. TPC-H Q10 joins all 1.5M customers, with
 /// their names, addresses and comments, to a quarter's 573.2K orders, guessed at 1.6 times the
-/// customers' bytes; built on the customers at SF10 the table held 356.5 MB and took 473 ms to build,
-/// and built on the orders the `customer` scan gave 427.0K rows (#433).
+/// customers' bytes. Built on the customers at SF10 the table held 356.5 MB and took 284 ms of CPU
+/// to build; built on the orders, 16.7 MB and 12 ms, and the `customer` scan gave 427.0K rows (#433).
 fn narrow_filtered_probe(build: &Arc<dyn ExecutionPlan>, probe: &Arc<dyn ExecutionPlan>) -> bool {
     one_scan(build)
         && one_scan(probe)
