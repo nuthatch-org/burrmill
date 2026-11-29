@@ -297,12 +297,12 @@ impl ScalarUDFImpl for Rescale {
         // Each value as an integer at a scale, read exactly.
         let read: Box<Reader> = match a.data_type() {
             DataType::Decimal128(_, s) => {
-                let s = (*s).max(0) as u32;
+                let s = digits_past(*s)?;
                 let d = a.as_primitive::<Decimal128Type>().clone();
                 Box::new(move |i| Ok((!d.is_null(i)).then(|| (i256::from_i128(d.value(i)), s))))
             }
             DataType::Decimal256(_, s) => {
-                let s = (*s).max(0) as u32;
+                let s = digits_past(*s)?;
                 let d = a.as_primitive::<Decimal256Type>().clone();
                 Box::new(move |i| Ok((!d.is_null(i)).then(|| (d.value(i), s))))
             }
@@ -330,7 +330,7 @@ impl ScalarUDFImpl for Rescale {
                 for i in 0..n {
                     match read(i)? {
                         None => b.append_null(),
-                        Some((v, s)) => match rescale(v, s, (*s2).max(0) as u32, *p as u32) {
+                        Some((v, s)) => match rescale(v, s, digits_past(*s2)?, *p as u32) {
                             Ok(v) => b.append_value(v.as_i128()),
                             Err(_) if self.try_ => b.append_null(),
                             Err(why) => {
@@ -349,7 +349,7 @@ impl ScalarUDFImpl for Rescale {
                 for i in 0..n {
                     match read(i)? {
                         None => b.append_null(),
-                        Some((v, s)) => match rescale(v, s, (*s2).max(0) as u32, *p as u32) {
+                        Some((v, s)) => match rescale(v, s, digits_past(*s2)?, *p as u32) {
                             Ok(v) => b.append_value(v),
                             Err(_) if self.try_ => b.append_null(),
                             Err(why) => {
@@ -414,6 +414,13 @@ impl ScalarUDFImpl for Rescale {
             Ok(ColumnarValue::Array(out))
         }
     }
+}
+
+/// A DECIMAL's scale as the digits past its point. A negative scale, which no written type has
+/// (#476) but Arrow allows, is refused: read as 0 it put the answer out by a power of ten.
+fn digits_past(s: i8) -> Result<u32> {
+    u32::try_from(s)
+        .or_else(|_| exec_err!("strict decimals: a DECIMAL of negative scale {s} is not served"))
 }
 
 fn pow10(n: u32) -> i256 {
@@ -587,10 +594,10 @@ impl ScalarUDFImpl for Div {
             .all(|a| matches!(a, ColumnarValue::Scalar(_)));
         let arrays = ColumnarValue::values_to_arrays(&args.args[..2])?;
         let scale_of = |a: &ArrayRef| match a.data_type() {
-            DataType::Decimal128(_, s) => (*s).max(0) as u32,
-            _ => 0,
+            DataType::Decimal128(_, s) => digits_past(*s),
+            _ => Ok(0),
         };
-        let (sa, sb) = (scale_of(&arrays[0]), scale_of(&arrays[1]));
+        let (sa, sb) = (scale_of(&arrays[0])?, scale_of(&arrays[1])?);
         let a = arrays[0].as_primitive::<Decimal128Type>();
         let b = arrays[1].as_primitive::<Decimal128Type>();
         let mut out = Decimal128Builder::with_capacity(a.len());

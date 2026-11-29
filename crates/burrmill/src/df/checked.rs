@@ -409,9 +409,14 @@ impl<const N: usize> Groups<N> {
         match self.spec.mode {
             Mode::Sum | Mode::SumText => Ok(sum),
             Mode::Avg => {
-                let up = scale_of(&self.spec.out_ty) - scale_of(&self.spec.in_ty);
-                let scaled = sum
-                    .checked_mul_small(10u64.pow(up.max(0) as u32))
+                // In i16 and checked: an `i8` difference of two scales, and 10^up in a u64, can
+                // overflow (#476).
+                let up =
+                    i16::from(scale_of(&self.spec.out_ty)) - i16::from(scale_of(&self.spec.in_ty));
+                let scaled = u32::try_from(up.max(0))
+                    .ok()
+                    .and_then(|up| 10u64.checked_pow(up))
+                    .and_then(|unit| sum.checked_mul_small(unit))
                     .ok_or_else(|| {
                         exec(format!(
                             "{}: scaled sum left {} bits",
@@ -762,6 +767,13 @@ fn decimal128(op: Operator, l: &ColumnarValue, r: &ColumnarValue) -> Option<Arra
         }
     }
     let ((l, p1, s1), (r, p2, s2)) = (dec(l)?, dec(r)?);
+    // Scales 0 to the precision only: a negative scale, which no written type has (#476) but Arrow
+    // allows, would overflow the `i8` arithmetic below. Arrow takes those batches.
+    let held =
+        |p: u8, s: i8| p <= Decimal128Type::MAX_PRECISION && u8::try_from(s).is_ok_and(|s| s <= p);
+    if !held(p1, s1) || !held(p2, s2) {
+        return None;
+    }
     let rows = match (&l, &r) {
         (D::Col(a), _) | (_, D::Col(a)) => a.len(),
         (D::Lit(_), D::Lit(_)) => return None,

@@ -158,7 +158,11 @@ struct TextToDecimal {
 
 /// Text as DuckDB's DECIMAL(p,0) cast reads it, if the value has at most `p` digits.
 fn duck_decimal(s: &str, precision: u8) -> Option<i128> {
-    duck_int(s).filter(|v| v.unsigned_abs() < 10u128.pow(precision as u32))
+    duck_int(s).filter(|v| {
+        10u128
+            .checked_pow(u32::from(precision))
+            .is_none_or(|m| v.unsigned_abs() < m)
+    })
 }
 
 /// An optional `-` and 1..=p significant digits, as i128; `None` sends the value to [`duck_decimal`].

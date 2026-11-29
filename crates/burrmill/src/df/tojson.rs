@@ -185,8 +185,16 @@ fn double(v: f64, out: &mut String) {
 }
 
 /// A scaled decimal as DuckDB writes it: its digits, trailing fractional zeros dropped down to one.
+/// A negative scale, which no written type has (#476) but Arrow allows, is a whole number, written
+/// as one like scale 0.
 fn decimal(v: i128, scale: i8, out: &mut String) {
-    let scale = scale as usize;
+    let Ok(scale) = usize::try_from(scale) else {
+        out.push_str(&v.to_string());
+        if v != 0 {
+            out.extend(std::iter::repeat_n('0', usize::from(scale.unsigned_abs())));
+        }
+        return;
+    };
     let digits = format!("{:0>width$}", v.unsigned_abs(), width = scale + 1);
     let (int, frac) = digits.split_at(digits.len() - scale);
     let frac = frac.trim_end_matches('0');
@@ -196,4 +204,24 @@ fn decimal(v: i128, scale: i8, out: &mut String) {
     out.push_str(int);
     out.push('.');
     out.push_str(if frac.is_empty() { "0" } else { frac });
+}
+
+#[cfg(test)]
+mod tests {
+    /// A negative scale, which Arrow allows and no written type has, is a whole number (#476).
+    #[test]
+    fn a_decimal_is_written_at_any_scale_arrow_allows() {
+        let w = |v, s| {
+            let mut out = String::new();
+            super::decimal(v, s, &mut out);
+            out
+        };
+        assert_eq!(w(15, 1), "1.5");
+        assert_eq!(w(-25, 2), "-0.25");
+        assert_eq!(w(100, 2), "1.0");
+        assert_eq!(w(15, -1), "150");
+        assert_eq!(w(-15, -3), "-15000");
+        assert_eq!(w(0, -128), "0");
+        assert_eq!(w(1, 127).len(), 129);
+    }
 }

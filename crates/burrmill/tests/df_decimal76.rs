@@ -80,7 +80,7 @@ fn arithmetic_at_76_digits_is_exact_or_refused() {
         .sql("SELECT CAST('1' AS DECIMAL(77,0))")
         .unwrap_err()
         .to_string();
-    assert!(err.contains("precision <= 76"), "{err}");
+    assert!(err.contains("width must be between 1 and 76"), "{err}");
     let err = e
         .sql(&format!("SELECT CAST({max} AS DECIMAL(38,0))"))
         .unwrap_err()

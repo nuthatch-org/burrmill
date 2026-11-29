@@ -2174,22 +2174,44 @@ fn type_error(t: &SqlType) -> Option<String> {
         SqlType::Float(ExactNumberInfo::Precision(p)) if *p > 53 => {
             Some("Binder Error: precision for type float must be less than 54 bits".into())
         }
-        SqlType::Decimal(
-            ExactNumberInfo::Precision(p) | ExactNumberInfo::PrecisionAndScale(p, _),
-        )
-        | SqlType::Numeric(
-            ExactNumberInfo::Precision(p) | ExactNumberInfo::PrecisionAndScale(p, _),
-        )
-        | SqlType::Dec(ExactNumberInfo::Precision(p) | ExactNumberInfo::PrecisionAndScale(p, _))
-            if *p == 0 =>
-        {
-            Some("Binder Error: DECIMAL type width must be between 1 and 38".into())
-        }
+        SqlType::Decimal(_) | SqlType::Numeric(_) | SqlType::Dec(_) => decimal_error(t),
         SqlType::Int(Some(_)) | SqlType::Integer(Some(_)) => {
             Some("Parser Error: syntax error at or near \"(\"".into())
         }
         _ => None,
     }
+}
+
+/// A written DECIMAL's width and scale outside what this engine holds, as DuckDB words it: width 1
+/// to 76 (DuckDB stops at 38, #349) and scale 0 to the width (#476). DataFusion narrows the width to
+/// a `u8` and the scale to an `i8` before it checks either, so `DECIMAL(10,255)` became scale -1
+/// and `DECIMAL(266,2)` became `DECIMAL(10,2)`; checked here on the numbers as written.
+pub(super) fn decimal_error(t: &SqlType) -> Option<String> {
+    let (SqlType::Decimal(info) | SqlType::Numeric(info) | SqlType::Dec(info)) = t else {
+        return None;
+    };
+    let (width, scale) = match *info {
+        ExactNumberInfo::None => return None,
+        ExactNumberInfo::Precision(p) => (p, 0),
+        ExactNumberInfo::PrecisionAndScale(p, s) => (p, s),
+    };
+    if width == 0 {
+        // DuckDB's words, though widths past 38 are taken here.
+        return Some("Binder Error: DECIMAL type width must be between 1 and 38".into());
+    }
+    if width > u64::from(arrow::datatypes::DECIMAL256_MAX_PRECISION) {
+        return Some(format!(
+            "Binder Error: DECIMAL type width must be between 1 and {}",
+            arrow::datatypes::DECIMAL256_MAX_PRECISION
+        ));
+    }
+    if scale < 0 {
+        return Some("Binder Error: DECIMAL type scale cannot be negative".into());
+    }
+    if scale.unsigned_abs() > width {
+        return Some("Binder Error: DECIMAL type scale cannot be greater than width".into());
+    }
+    None
 }
 
 /// Expressions DuckDB's binder refuses and DataFusion answered (#419): `UNNEST(UNNEST(x))`, a
@@ -5111,14 +5133,19 @@ impl ScalarUDFImpl for RoundInt {
                     .collect::<Float64Array>(),
             ),
             DataType::Decimal128(p, s) => {
-                let unit = 10i128.pow(*s as u32);
+                // A negative scale is already whole (#476); `as u32` made it a power past i128.
+                let Some(unit) = u32::try_from(*s).map_or(Some(1), |s| 10i128.checked_pow(s))
+                else {
+                    return exec_err!("burrmill_round_int: unsupported scale {s}");
+                };
                 let mut out = Vec::with_capacity(a.len());
                 for v in a.as_primitive::<Decimal128Type>().iter() {
                     out.push(match v {
                         None => None,
                         Some(v) => {
                             let (q, r) = (v / unit, v % unit);
-                            let q = if r.abs() * 2 >= unit {
+                            // In u128: twice a remainder under 10^38 is past i128.
+                            let q = if r.unsigned_abs() * 2 >= unit.unsigned_abs() {
                                 q + r.signum()
                             } else {
                                 q
