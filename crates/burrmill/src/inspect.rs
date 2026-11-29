@@ -49,13 +49,18 @@ fn unreachable(why: String, serves: &str) -> BurrmillError {
 }
 
 /// The statements `sql` holds. The engine's own dialect where there is one, so a form it refuses by
-/// name is refused by that name here and not as a syntax error.
+/// name is refused by that name here and not as a syntax error. A FROM-first SELECT comes back as
+/// the `SELECT ... FROM` the engine runs it as, so a walk over it sees the star `FROM t` means.
 #[doc(hidden)]
 pub fn parse(sql: &str) -> std::result::Result<Vec<Statement>, sqlparser::parser::ParserError> {
     #[cfg(feature = "datafusion")]
-    return crate::df::parse_asof(sql);
+    let mut statements = crate::df::parse_asof(sql)?;
     #[cfg(not(feature = "datafusion"))]
-    Parser::parse_sql(&sqlparser::dialect::DuckDbDialect {}, sql)
+    let mut statements = Parser::parse_sql(&sqlparser::dialect::DuckDbDialect {}, sql)?;
+    for s in &mut statements {
+        crate::walk::from_first(s);
+    }
+    Ok(statements)
 }
 
 fn parts(name: &ObjectName) -> Vec<String> {

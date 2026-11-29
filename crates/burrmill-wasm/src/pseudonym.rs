@@ -1327,39 +1327,62 @@ OTHER_MERCHANT,canary.two@example.com,DE89370400440532013000,+359 888 100002,-3.
     #[test]
     fn a_from_first_statement_is_checked_as_the_engine_runs_it() {
         let s = bound();
-        for sql in [
-            "FROM t",
-            "FROM t LIMIT 5",
-            "FROM t AS s",
-            "(FROM t)",
-            "FROM t SELECT mixed",
-            "WITH x AS (FROM t) FROM x",
-            "WITH x AS (FROM t) SELECT * FROM x",
-            "SELECT * FROM (FROM t) AS s",
-            "SELECT amount FROM t WHERE amount IN (SELECT amount FROM (FROM t) AS s)",
-            "FROM t UNION ALL FROM t",
+        for (sql, reason) in [
+            ("FROM t", UNTOKENISED),
+            ("FROM t LIMIT 5", UNTOKENISED),
+            ("FROM t AS s", UNTOKENISED),
+            ("(FROM t)", UNTOKENISED),
+            ("FROM t SELECT mixed", UNTOKENISED),
+            ("WITH x AS (FROM t) FROM x", UNTOKENISED),
+            ("WITH x AS (FROM t) SELECT * FROM x", UNTOKENISED),
+            ("SELECT * FROM (FROM t) AS s", UNTOKENISED),
+            (
+                "SELECT amount FROM t WHERE amount IN (SELECT amount FROM (FROM t) AS s)",
+                UNTOKENISED,
+            ),
+            // As `SELECT * FROM t UNION ALL SELECT * FROM t`: a star's names are not known.
+            ("FROM t UNION ALL FROM t", EXPR),
         ] {
             let payload = s.pseudonym_feedback(sql).unwrap();
             assert_no(sql, &payload);
             assert!(!payload.contains("canary"), "{sql}: {payload}");
             let value: Value = serde_json::from_str(&payload).unwrap();
-            assert_eq!(value["omitted"], UNTOKENISED, "{sql}: {payload}");
+            assert_eq!(value["omitted"], reason, "{sql}: {payload}");
             assert!(!s.admits("pseudonym", sql), "{sql}");
         }
         // Each branch of a `UNION ALL` is a star the engine expands.
         let local = s.query("FROM t UNION ALL FROM t").unwrap();
         assert_eq!(local.columns.len(), 7);
-        for sql in [
-            "FROM t SELECT merchant, email",
-            "WITH x AS (FROM t) SELECT merchant, email FROM x",
-            "SELECT merchant, email FROM (FROM t) AS s",
+        // Each answer is the answer to the statement the engine runs.
+        for (sql, runs) in [
+            ("FROM t", "SELECT * FROM t"),
+            (
+                "FROM t SELECT merchant, email",
+                "SELECT merchant, email FROM t",
+            ),
+            (
+                "WITH x AS (FROM t) SELECT merchant, email FROM x",
+                "WITH x AS (SELECT * FROM t) SELECT merchant, email FROM x",
+            ),
+            (
+                "SELECT merchant, email FROM (FROM t) AS s",
+                "SELECT merchant, email FROM (SELECT * FROM t) AS s",
+            ),
         ] {
-            assert!(s.admits("pseudonym", sql), "{sql}");
+            assert_eq!(
+                s.admits("pseudonym", sql),
+                s.admits("pseudonym", runs),
+                "{sql}"
+            );
             let payload = s.pseudonym_feedback(sql).unwrap();
-            assert_no(sql, &payload);
-            assert!(payload.contains("KEPT_MERCHANT"), "{sql}: {payload}");
-            assert!(payload.contains("CUSTOMER_"), "{sql}: {payload}");
+            assert_eq!(payload, s.pseudonym_feedback(runs).unwrap(), "{sql}");
         }
+        let payload = s
+            .pseudonym_feedback("FROM t SELECT merchant, email")
+            .unwrap();
+        assert_no("from-first", &payload);
+        assert!(payload.contains("KEPT_MERCHANT"), "{payload}");
+        assert!(payload.contains("CUSTOMER_"), "{payload}");
     }
 
     /// With nothing withheld, `FROM t` passes the marked columns through as `SELECT *` does, so
