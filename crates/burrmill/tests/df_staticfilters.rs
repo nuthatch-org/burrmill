@@ -173,6 +173,46 @@ fn a_join_filter_from_the_join_it_feeds_filters_above_the_reader() {
     assert_eq!(pruned_in_reader(&e, sql), "0", "the reader evaluated {sql}");
 }
 
+/// TPC-H Q10's shape: an equality with a literal beside the filter of the join that probes the
+/// scan, with fixed-width columns read besides. In the reader at SF10 Q10's `lineitem` scan, with
+/// `l_returnflag = 'R'` and the filter of its join to a quarter's orders, took 7.14 s of CPU, 2.64 s
+/// of it the row filter, and the statement 660–704 ms; with both left to the filter and the join
+/// above it, 547–594 ms (#433).
+#[test]
+fn an_equality_beside_the_probing_joins_filter_filters_above_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = engine(tmp.path());
+    let sql = "SELECT count(*) AS c, CAST(sum(price) AS BIGINT) AS s FROM rows r JOIN keys k ON k.k = r.n \
+               WHERE r.q = 7";
+    let (c, s) = expected(|n, _, q| n % 100 == 0 && q == 7);
+    assert!(c > 0, "{c}");
+    assert_eq!(answer(&e, sql), [format!(r#"{{"c":{c},"s":{s}}}"#)]);
+    let scan = rows_scan(&e, sql);
+    assert!(scan.contains("DynamicFilter"), "no join filter in {scan}");
+    assert_eq!(pruned_in_reader(&e, sql), "0", "the reader evaluated {sql}");
+}
+
+/// An equality beside such a join's filter where a text column is read besides: the row filter
+/// spares that column's decoding for the rows it drops.
+#[test]
+fn an_equality_beside_the_probing_joins_filter_with_text_still_filters_in_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = engine(tmp.path());
+    let sql = "SELECT count(*) AS c, max(r.note) AS m FROM rows r JOIN keys k ON k.k = r.n \
+               WHERE r.q = 7";
+    let kept: Vec<i64> = (0..ROWS)
+        .filter(|n| n % 100 == 0 && n / 100 * 37 % 50 == 7)
+        .collect();
+    let m = kept.iter().map(|n| format!("note {n}")).max().unwrap();
+    assert_eq!(
+        answer(&e, sql),
+        [format!(r#"{{"c":{},"m":"{m}"}}"#, kept.len())]
+    );
+    let scan = rows_scan(&e, sql);
+    assert!(scan.contains("DynamicFilter"), "no join filter in {scan}");
+    assert_ne!(pruned_in_reader(&e, sql), "0", "{sql}");
+}
+
 /// TPC-H Q7's shape: a join's filter that reaches the scan through another join. In the reader it
 /// cuts what the join between them holds and carries: at SF10 Q7's `orders` scan, with the filter
 /// of the join to the customers above the join to `lineitem`, gave that join 1.21M orders to
