@@ -8,7 +8,12 @@ version number promises.
 A release that changes any receipt in `corpus/receipts/receipts.jsonl` says which, and why, in its
 entry: a receipt someone kept stops verifying on that release (`tests/receipt_corpus.rs`).
 
-## Unreleased
+## 0.5.2 - 2026-11-29
+
+Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.1 (#481, #482):
+
+- A DECIMAL width outside 1 to 76, a negative scale or a scale past the width is now a Binder Error at bind time.
+- TPC-H Q7 and Q2 run faster at SF10: a join whose build side a join above filters is collected.
 
 Engine (`burrmill`, feature `datafusion`)
 
@@ -36,6 +41,10 @@ Engine (`burrmill`, feature `datafusion`)
   built. Q7 at SF10 went from 588–604 ms to 487–535 ms, from 2.05x–2.38x DuckDB 2.0.1 to
   1.75x–1.85x, and Q2 from 149–155 ms to 109–112 ms. The plans of Q2, 5, 8, 9, 11 and 21 change
   too, at SF1 and SF10.
+
+A receipt still verifies only on the release that made it. `corpus/receipts` and `demo/receipt.json`
+are regenerated for 0.5.2: every receipt's engine string and digest change; every statement, input
+and answer is unchanged.
 
 ## 0.5.1 - 2026-11-28
 
