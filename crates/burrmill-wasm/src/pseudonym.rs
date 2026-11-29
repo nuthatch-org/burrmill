@@ -1323,6 +1323,79 @@ OTHER_MERCHANT,canary.two@example.com,DE89370400440532013000,+359 888 100002,-3.
         assert!(fine.contains("KEPT_MERCHANT"), "{fine}");
     }
 
+    /// The engine runs `FROM t` as `SELECT * FROM t`, so the walk must see the star as well (#475).
+    #[test]
+    fn a_from_first_statement_is_checked_as_the_engine_runs_it() {
+        let s = bound();
+        for sql in [
+            "FROM t",
+            "FROM t LIMIT 5",
+            "FROM t AS s",
+            "(FROM t)",
+            "FROM t SELECT mixed",
+            "WITH x AS (FROM t) FROM x",
+            "WITH x AS (FROM t) SELECT * FROM x",
+            "SELECT * FROM (FROM t) AS s",
+            "SELECT amount FROM t WHERE amount IN (SELECT amount FROM (FROM t) AS s)",
+            "FROM t UNION ALL FROM t",
+        ] {
+            let payload = s.pseudonym_feedback(sql).unwrap();
+            assert_no(sql, &payload);
+            assert!(!payload.contains("canary"), "{sql}: {payload}");
+            let value: Value = serde_json::from_str(&payload).unwrap();
+            assert_eq!(value["omitted"], UNTOKENISED, "{sql}: {payload}");
+            assert!(!s.admits("pseudonym", sql), "{sql}");
+        }
+        // Each branch of a `UNION ALL` is a star the engine expands.
+        let local = s.query("FROM t UNION ALL FROM t").unwrap();
+        assert_eq!(local.columns.len(), 7);
+        for sql in [
+            "FROM t SELECT merchant, email",
+            "WITH x AS (FROM t) SELECT merchant, email FROM x",
+            "SELECT merchant, email FROM (FROM t) AS s",
+        ] {
+            assert!(s.admits("pseudonym", sql), "{sql}");
+            let payload = s.pseudonym_feedback(sql).unwrap();
+            assert_no(sql, &payload);
+            assert!(payload.contains("KEPT_MERCHANT"), "{sql}: {payload}");
+            assert!(payload.contains("CUSTOMER_"), "{sql}: {payload}");
+        }
+    }
+
+    /// With nothing withheld, `FROM t` passes the marked columns through as `SELECT *` does, so
+    /// sorting by one is refused the same way.
+    #[test]
+    fn a_from_first_star_passes_marked_columns_through() {
+        let csv = "\
+merchant,email,amount
+KEPT_MERCHANT,canary.one@example.com,-10.00
+OTHER_MERCHANT,canary.two@example.com,-3.50
+";
+        let table =
+            burrmill_ingest::ingest_bytes(csv.as_bytes(), FormatHint::Sniff, &Budget::untrusted())
+                .unwrap();
+        let mut s = Session::open(table).unwrap();
+        s.bind(&["email".into()]);
+        for sql in [
+            "SELECT * FROM t ORDER BY 2",
+            "FROM t ORDER BY 2",
+            "FROM t ORDER BY ALL",
+            "WITH x AS (FROM t) FROM x ORDER BY 2",
+        ] {
+            let payload = s.pseudonym_feedback(sql).unwrap();
+            let value: Value = serde_json::from_str(&payload).unwrap();
+            assert_eq!(value["omitted"], ORDER, "{sql}: {payload}");
+            assert!(!s.admits("pseudonym", sql), "{sql}");
+        }
+        for sql in ["SELECT * FROM t", "FROM t", "FROM t LIMIT 5"] {
+            assert!(s.admits("pseudonym", sql), "{sql}");
+            let payload = s.pseudonym_feedback(sql).unwrap();
+            assert!(!payload.contains("canary"), "{sql}: {payload}");
+            assert!(payload.contains("CUSTOMER_"), "{sql}: {payload}");
+            assert!(payload.contains("KEPT_MERCHANT"), "{sql}: {payload}");
+        }
+    }
+
     #[test]
     fn a_rename_unbinds() {
         let mut s = bound();

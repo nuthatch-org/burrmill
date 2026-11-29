@@ -5478,6 +5478,41 @@ mod tests {
         assert!(may("SELECT 1 UNıON SELECT 2", &["union"]));
     }
 
+    /// `FROM t` wherever a SELECT may stand, and `inspect::parse` hands a walk the same statement
+    /// the engine runs (#475).
+    #[test]
+    fn from_first_is_a_star_wherever_it_stands_and_inspect_sees_it_so() {
+        for (sql, runs) in [
+            ("FROM t", "SELECT * FROM t"),
+            ("FROM t AS s LIMIT 5", "SELECT * FROM t AS s LIMIT 5"),
+            ("FROM t SELECT a", "SELECT a FROM t"),
+            ("(FROM t)", "(SELECT * FROM t)"),
+            (
+                "WITH x AS (FROM t) FROM x",
+                "WITH x AS (SELECT * FROM t) SELECT * FROM x",
+            ),
+            (
+                "FROM t UNION ALL FROM t",
+                "SELECT * FROM t UNION ALL SELECT * FROM t",
+            ),
+            (
+                "SELECT a FROM t UNION ALL (FROM t SELECT a)",
+                "SELECT a FROM t UNION ALL (SELECT a FROM t)",
+            ),
+            (
+                "SELECT a FROM t WHERE a IN (FROM t SELECT a)",
+                "SELECT a FROM t WHERE a IN (SELECT a FROM t)",
+            ),
+        ] {
+            let (stmt, _) = super::parse(sql, &Known::default(), false, &Default::default())
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(stmt.to_string(), runs, "{sql}");
+            let walked = crate::inspect::parse(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(walked.len(), 1, "{sql}");
+            assert_eq!(walked[0].to_string(), runs, "{sql}");
+        }
+    }
+
     fn cols(c: &[&str]) -> Vec<String> {
         c.iter().map(|s| s.to_string()).collect()
     }

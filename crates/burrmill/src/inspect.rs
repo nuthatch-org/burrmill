@@ -636,6 +636,23 @@ mod tests {
         assert!(canonical("SELEC 1").is_none());
     }
 
+    /// A walk over the parse sees `FROM t` as the `SELECT *` it runs as, in every graph (#475).
+    #[test]
+    fn a_from_first_statement_parses_as_the_star_it_runs_as() {
+        for (sql, runs) in [
+            ("FROM t", "SELECT * FROM t"),
+            ("FROM t SELECT a", "SELECT a FROM t"),
+            (
+                "SELECT a FROM t UNION ALL FROM t",
+                "SELECT a FROM t UNION ALL SELECT * FROM t",
+            ),
+        ] {
+            let parsed = parse(sql).unwrap();
+            assert_eq!(parsed.len(), 1, "{sql}");
+            assert_eq!(parsed[0].to_string(), runs, "{sql}");
+        }
+    }
+
     #[test]
     fn the_engine_names_this_build() {
         let (name, hash) = crate::ENGINE.split_once('+').unwrap();
