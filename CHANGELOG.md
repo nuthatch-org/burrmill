@@ -25,6 +25,18 @@ Engine (`burrmill`, feature `datafusion`)
   DECIMAL(38,38) to an integer, which overflowed doubling the remainder (a panic in a debug
   build), rounds.
 
+- A partitioned inner hash join is collected where its build side reads at most a 16th of what
+  its probe side reads and a join above it probes on one of its columns, whose dynamic filter
+  then cuts what it builds (#433). TPC-H Q7 joins `lineitem` to all 100K suppliers and its orders
+  to all 1.5M customers, which the joins to its two nations cut to 8.01K and 120.5K; partitioned,
+  the filters those joins put on the `lineitem` and `orders` scans were a `CASE` over each row's
+  repartition hash, 1.14 s and 0.86 s of row-filter CPU at SF10, against 0.31 s and 0.12 s
+  collected. A hash join's build side now starts its input when the join first polls it, not when
+  the plan starts, so a collected build side's scan opens its files after the joins above it have
+  built. Q7 at SF10 went from 588–604 ms to 487–535 ms, from 2.05x–2.38x DuckDB 2.0.1 to
+  1.75x–1.85x, and Q2 from 149–155 ms to 109–112 ms. The plans of Q2, 5, 8, 9, 11 and 21 change
+  too, at SF1 and SF10.
+
 ## 0.5.1 - 2026-11-28
 
 Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.0 (#477, #478, #480):

@@ -33,7 +33,7 @@ use datafusion_physical_plan::{
     DisplayAs, DisplayFormatType, ExecutionPlan, PlanProperties, replace_children_if_necessary,
 };
 use datafusion_session::PhysicalOptimizerRule;
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 
 /// A `WindowAggExec` whose input is charged to a reservation that lives as long as its output.
 #[derive(Debug)]
@@ -246,6 +246,13 @@ const GATHER_BYTES: usize = 8 << 20;
 /// (`compact`). Built from 128-row batches, the join's table kept a buffer for each, and every batch
 /// it put out referenced all of them, which DataFusion walks per batch for its `output_bytes`
 /// metric: 0.8 s of BetSwirl's 1.9 s `bets` statement, against 160,802 rows (#1951).
+///
+/// A build side's input is started only when the join first polls it. Started with the plan, as
+/// `CoalescePartitionsExec` starts its partitions, a collected join's build side opened its files
+/// before the joins above it had built, so their dynamic filters reached its scan empty: in TPC-H
+/// Q7 at SF10 the collected `supplier` scan gave 59.86K rows where the join to the two nations
+/// above it keeps 8.01K, and `customer` 264.2K where it keeps 120.5K (#433). A join polls its build
+/// side once the joins above it have built theirs and polled it as their probe.
 #[derive(Debug)]
 pub(super) struct GatherExec {
     inner: Arc<dyn ExecutionPlan>,
@@ -291,8 +298,18 @@ impl ExecutionPlan for GatherExec {
         partition: usize,
         ctx: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
-        let stream = self.inner.execute(partition, ctx)?;
-        let schema = stream.schema();
+        let schema = self.inner.schema();
+        // A build side's input starts when the join first asks for a row, not when the plan is
+        // started: see the type's comment.
+        let stream: SendableRecordBatchStream = if self.compact {
+            let inner = Arc::clone(&self.inner);
+            Box::pin(RecordBatchStreamAdapter::new(
+                Arc::clone(&schema),
+                futures::stream::once(async move { inner.execute(partition, ctx) }).try_flatten(),
+            ))
+        } else {
+            self.inner.execute(partition, ctx)?
+        };
         let held = Gathered {
             compact: self.compact,
             ..Gathered::default()
@@ -559,5 +576,88 @@ mod tests {
         let out = gathered(vec![batch.slice(0, 10), batch.slice(10, 10)]);
         let rows: Vec<_> = out.iter().map(|b| b.num_rows()).collect();
         assert_eq!(rows, [10, 10]);
+    }
+
+    /// A plan that counts the times it is executed.
+    #[derive(Debug)]
+    struct Counted {
+        inner: Arc<dyn ExecutionPlan>,
+        started: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl DisplayAs for Counted {
+        fn fmt_as(&self, _t: DisplayFormatType, f: &mut fmt::Formatter) -> fmt::Result {
+            write!(f, "Counted")
+        }
+    }
+
+    impl ExecutionPlan for Counted {
+        fn name(&self) -> &str {
+            "Counted"
+        }
+        fn properties(&self) -> &Arc<PlanProperties> {
+            self.inner.properties()
+        }
+        fn children(&self) -> Vec<&Arc<dyn ExecutionPlan>> {
+            vec![]
+        }
+        fn apply_expressions(
+            &self,
+            _f: &mut dyn FnMut(&Arc<dyn PhysicalExpr>) -> Result<TreeNodeRecursion>,
+        ) -> Result<TreeNodeRecursion> {
+            Ok(TreeNodeRecursion::Continue)
+        }
+        fn with_new_children(
+            self: Arc<Self>,
+            _children: Vec<Arc<dyn ExecutionPlan>>,
+        ) -> Result<Arc<dyn ExecutionPlan>> {
+            Ok(self)
+        }
+        fn execute(
+            &self,
+            partition: usize,
+            ctx: Arc<TaskContext>,
+        ) -> Result<SendableRecordBatchStream> {
+            self.started
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.execute(partition, ctx)
+        }
+    }
+
+    /// A hash join's build side starts its input when the join first polls it, not when the plan
+    /// is started, so the dynamic filters of the joins above reach its scan before it opens a file
+    /// (#433). A sort's input starts with the plan, as before.
+    #[test]
+    fn a_build_side_starts_its_input_when_first_polled() {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![Arc::new(Int64Array::from_iter_values(0..10)) as ArrayRef],
+        )
+        .unwrap();
+        for compact in [true, false] {
+            let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let source =
+                MemorySourceConfig::try_new_exec(&[vec![batch.clone()]], Arc::clone(&schema), None)
+                    .unwrap();
+            let out = GatherExec {
+                inner: Arc::new(Counted {
+                    inner: source,
+                    started: Arc::clone(&started),
+                }),
+                compact,
+            }
+            .execute(0, Arc::new(TaskContext::default()))
+            .unwrap();
+            let load = || started.load(std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(load(), usize::from(!compact), "compact: {compact}");
+            let rows: usize =
+                futures::executor::block_on(datafusion_physical_plan::common::collect(out))
+                    .unwrap()
+                    .iter()
+                    .map(|b| b.num_rows())
+                    .sum();
+            assert_eq!((load(), rows), (1, 10), "compact: {compact}");
+        }
     }
 }
