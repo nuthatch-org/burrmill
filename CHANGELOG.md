@@ -21,6 +21,11 @@ The tab (`burrmill-wasm`, `demo/`)
 
 Engine (`burrmill`, feature `datafusion`)
 
+- Cut wrong answers in DuckDB's `test/sql/function` from 151 to 117 (#420): `concat_ws` flattens
+  list arguments and skips NULL elements; `substr` refuses an offset or length outside 32 bits;
+  `regexp_extract` refuses a group index the pattern lacks or a non-constant one, and a NULL group
+  is empty; `regexp_replace` refuses an unknown option or a replacement naming a missing group
+  (it kept the string) and takes `l` as a literal pattern.
 - `FROM t` in a branch of a set operation is `SELECT * FROM t`, as DuckDB reads it: the rewrite
   looked only at a query's own body, so `FROM t UNION ALL FROM t` answered no columns.
 - A Parquet scan whose only dynamic filters are from joins that probe it directly, and whose other

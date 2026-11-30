@@ -48,6 +48,7 @@ pub fn all() -> Vec<Arc<ScalarUDF>> {
         udf(FromJson(Signature::user_defined(Volatility::Immutable))),
         udf(Len(Signature::user_defined(Volatility::Immutable))),
         udf(Substr(Signature::user_defined(Volatility::Immutable))),
+        udf(ConcatWs(Signature::user_defined(Volatility::Immutable))),
         udf(StringSplit(
             Signature::user_defined(Volatility::Immutable),
             vec!["str_split".into(), "string_to_array".into()],
@@ -1187,6 +1188,7 @@ impl ScalarUDFImpl for RegexpExtract {
             .args
             .iter()
             .all(|a| matches!(a, ColumnarValue::Scalar(_)));
+        constant("regexp_extract", "group index", &args.args[2..])?;
         let arrays = ColumnarValue::values_to_arrays(&args.args)?;
         let s = cast(&arrays[0], &DataType::Utf8)?;
         let s = s.as_string::<i32>();
@@ -1206,7 +1208,12 @@ impl ScalarUDFImpl for RegexpExtract {
             let group = g
                 .as_ref()
                 .map(|g| g.as_primitive::<arrow::datatypes::Int64Type>())
-                .map_or(0, |g| if g.is_null(i) { 0 } else { g.value(i) });
+                .map_or(Some(0), |g| (!g.is_null(i)).then(|| g.value(i)));
+            // A NULL group index matches nothing.
+            let Some(group) = group else {
+                b.append_value("");
+                continue;
+            };
             let pat = p.value(i);
             if cache.as_ref().is_none_or(|(c, _)| c != pat) {
                 let re = regex::Regex::new(pat).map_err(|e| {
@@ -1215,6 +1222,13 @@ impl ScalarUDFImpl for RegexpExtract {
                 cache = Some((pat.to_string(), re));
             }
             let re = &cache.as_ref().expect("compiled").1;
+            let groups = re.captures_len() as i64 - 1;
+            // A pattern without groups answers '' to any positive index.
+            if group < 0 || (groups > 0 && group > groups) {
+                return exec_err!(
+                    "Invalid Input Error: Group index must be between 0 and {groups}"
+                );
+            }
             let found = re
                 .captures(s.value(i))
                 .and_then(|c| c.get(group.max(0) as usize).map(|m| m.as_str().to_string()));
@@ -1224,8 +1238,16 @@ impl ScalarUDFImpl for RegexpExtract {
     }
 }
 
+/// DuckDB takes a regexp's pattern, group and options as constants, and refuses a column.
+fn constant(function: &str, what: &str, args: &[ColumnarValue]) -> Result<()> {
+    if args.iter().any(|a| matches!(a, ColumnarValue::Array(_))) {
+        return exec_err!("Binder Error: {function} {what} must be a constant");
+    }
+    Ok(())
+}
+
 /// DuckDB's replacement text, RE2's: `\0`-`\9` for groups, `\\` for a backslash. `None` when it
-/// names a group the pattern lacks, where RE2 refuses the rewrite and DuckDB keeps the string.
+/// names a group the pattern lacks, which DuckDB refuses with an error.
 fn rewrite(caps: &regex::Captures, repl: &str, groups: usize) -> Option<String> {
     let mut out = String::new();
     let mut chars = repl.chars();
@@ -1250,7 +1272,7 @@ fn rewrite(caps: &regex::Captures, repl: &str, groups: usize) -> Option<String> 
 }
 
 /// `regexp_replace(s, pattern, replacement[, options])` as DuckDB does it: the first match only
-/// unless `g`, `i` for case, and a rewrite naming a missing group leaving the string as it was.
+/// unless `g`, `i` for case, `l` for a literal pattern, and a rewrite naming a missing group an error.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct RegexpReplace(Signature);
 
@@ -1275,6 +1297,7 @@ impl ScalarUDFImpl for RegexpReplace {
             .args
             .iter()
             .all(|a| matches!(a, ColumnarValue::Scalar(_)));
+        constant("regexp_replace", "options", &args.args[3..])?;
         let arrays = ColumnarValue::values_to_arrays(&args.args)?;
         let text: Vec<ArrayRef> = arrays
             .iter()
@@ -1295,11 +1318,24 @@ impl ScalarUDFImpl for RegexpReplace {
                 continue;
             }
             let opts = o.map_or("", |o| o.value(i));
+            if let Some(bad) = opts.chars().find(|c| !"cilmnpgs".contains(*c)) {
+                return exec_err!(
+                    "Invalid Input Error: Option '{bad}' is not a valid regexp_replace option"
+                );
+            }
             let (pat, global) = (p.value(i), opts.contains('g'));
+            let literal = opts.contains('l');
             if cache
                 .as_ref()
                 .is_none_or(|(cp, co, _)| cp != pat || co != opts)
             {
+                let escaped;
+                let pat = if literal {
+                    escaped = regex::escape(pat);
+                    escaped.as_str()
+                } else {
+                    pat
+                };
                 let re = regex::RegexBuilder::new(pat)
                     .case_insensitive(opts.contains('i') && !opts.contains('c'))
                     .dot_matches_new_line(opts.contains('s'))
@@ -1317,12 +1353,12 @@ impl ScalarUDFImpl for RegexpReplace {
             let (src, repl) = (s.value(i), r.value(i));
             let mut out = String::with_capacity(src.len());
             let mut last = 0;
-            let mut kept = true;
             for caps in re.captures_iter(src) {
                 let m = caps.get(0).expect("whole match");
                 let Some(with) = rewrite(&caps, repl, groups) else {
-                    kept = false;
-                    break;
+                    return exec_err!(
+                        "Invalid Input Error: Invalid replacement string for regexp_replace"
+                    );
                 };
                 out.push_str(&src[last..m.start()]);
                 out.push_str(&with);
@@ -1331,12 +1367,8 @@ impl ScalarUDFImpl for RegexpReplace {
                     break;
                 }
             }
-            if kept {
-                out.push_str(&src[last..]);
-                b.append_value(out);
-            } else {
-                b.append_value(src);
-            }
+            out.push_str(&src[last..]);
+            b.append_value(out);
         }
         scalar_out(scalar, Arc::new(b.finish()))
     }
@@ -1468,8 +1500,30 @@ impl ScalarUDFImpl for Substr {
         let len = arrays
             .get(2)
             .map(|a| a.as_primitive::<arrow::datatypes::Int64Type>());
+        // DuckDB keeps both within 32 bits, so its length arithmetic cannot overflow 64.
+        let range = |what: &str, v: i64| {
+            if v > 4_294_967_295 {
+                exec_err!(
+                    "Out of Range Error: Substring {what} outside of supported range (> 4294967295)"
+                )
+            } else if v < -4_294_967_296 {
+                exec_err!(
+                    "Out of Range Error: Substring {what} outside of supported range (< -4294967296)"
+                )
+            } else {
+                Ok(())
+            }
+        };
         let mut b = StringBuilder::new();
         for i in 0..s.len() {
+            if !start.is_null(i) {
+                range("offset", start.value(i))?;
+            }
+            if let Some(len) = len
+                && !len.is_null(i)
+            {
+                range("length", len.value(i))?;
+            }
             let Some(len) = len else {
                 if s.is_null(i) || start.is_null(i) {
                     b.append_null();
@@ -1483,6 +1537,77 @@ impl ScalarUDFImpl for Substr {
             } else {
                 b.append_value(duck_substr(s.value(i), start.value(i), Some(len.value(i))));
             }
+        }
+        scalar_out(scalar, Arc::new(b.finish()))
+    }
+}
+
+/// `concat_ws(sep, a, b, ...)` as DuckDB joins it: a NULL separator is NULL, a NULL argument or list
+/// element is left out, and a list argument contributes its elements, so `concat_ws(',', ['a', 'b'],
+/// 'c')` is `a,b,c` and an empty list contributes nothing. DataFusion's prints a list as `[a, b]`.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct ConcatWs(Signature);
+
+impl ScalarUDFImpl for ConcatWs {
+    fn name(&self) -> &str {
+        "concat_ws"
+    }
+    fn signature(&self) -> &Signature {
+        &self.0
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        if args.len() < 2 {
+            return plan_err!("concat_ws takes a separator and at least one value");
+        }
+        let item = Arc::new(Field::new("item", DataType::Utf8, true));
+        Ok(args
+            .iter()
+            .enumerate()
+            .map(|(i, t)| match t {
+                DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(..)
+                    if i > 0 =>
+                {
+                    DataType::List(item.clone())
+                }
+                _ => DataType::Utf8,
+            })
+            .collect())
+    }
+    fn return_type(&self, _args: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Utf8)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let scalar = args
+            .args
+            .iter()
+            .all(|a| matches!(a, ColumnarValue::Scalar(_)));
+        let arrays = ColumnarValue::values_to_arrays(&args.args)?;
+        let sep = arrays[0].as_string::<i32>();
+        let mut b = StringBuilder::new();
+        for row in 0..sep.len() {
+            if sep.is_null(row) {
+                b.append_null();
+                continue;
+            }
+            let mut parts: Vec<String> = Vec::new();
+            for a in &arrays[1..] {
+                if a.is_null(row) {
+                    continue;
+                }
+                match a.data_type() {
+                    DataType::List(_) => {
+                        let inner = a.as_list::<i32>().value(row);
+                        let inner = inner.as_string::<i32>();
+                        parts.extend(
+                            (0..inner.len())
+                                .filter(|&k| !inner.is_null(k))
+                                .map(|k| inner.value(k).to_string()),
+                        );
+                    }
+                    _ => parts.push(a.as_string::<i32>().value(row).to_string()),
+                }
+            }
+            b.append_value(parts.join(sep.value(row)));
         }
         scalar_out(scalar, Arc::new(b.finish()))
     }
@@ -1656,5 +1781,27 @@ mod tests {
         assert_eq!(duck_substr("naïve", -2, Some(2)), "ve");
         assert_eq!(duck_substr("ééé", 0, Some(2)), "é");
         assert_eq!(duck_substr("ab", 5, Some(2)), "");
+    }
+
+    #[test]
+    fn regex_rewrites_name_a_missing_group_as_an_error() {
+        let re = regex::Regex::new("(b)").unwrap();
+        let caps = re.captures("abc").unwrap();
+        assert_eq!(rewrite(&caps, "[\\1]", 1).as_deref(), Some("[b]"));
+        assert_eq!(rewrite(&caps, "\\3Y", 1), None);
+    }
+
+    #[test]
+    fn a_column_is_not_a_constant() {
+        let col: ArrayRef = Arc::new(Int64Builder::new().finish());
+        assert!(constant("f", "x", &[ColumnarValue::Array(col)]).is_err());
+        assert!(
+            constant(
+                "f",
+                "x",
+                &[ColumnarValue::Scalar(ScalarValue::Int64(Some(1)))]
+            )
+            .is_ok()
+        );
     }
 }
