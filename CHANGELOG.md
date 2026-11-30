@@ -23,6 +23,17 @@ Engine (`burrmill`, feature `datafusion`)
 
 - `FROM t` in a branch of a set operation is `SELECT * FROM t`, as DuckDB reads it: the rewrite
   looked only at a query's own body, so `FROM t UNION ALL FROM t` answered no columns.
+- A Parquet scan whose only dynamic filters are from joins that probe it directly, and whose other
+  columns are all fixed-width, now leaves an equality with a literal to the filter above the reader
+  as well (#433). TPC-H Q10's `lineitem` scan, with `l_returnflag = 'R'` and its join's filter,
+  took 7.14 s of CPU in the reader at SF10, 2.64 s of it the row filter, and 1.25 s read whole.
+  Of the 22 TPC-H scans only Q10's and Q19's `lineitem` change; Q19's time does not.
+- An inner join building on one unfiltered scan that holds text now builds on the other side,
+  collected, where that is one filtered scan of fixed-width columns guessed at no more than twice
+  what the first reads (#433). Q10 built on all 1.5M customers, 356.5 MB at SF10; it now builds on
+  a quarter's 573.2K orders, 16.7 MB, and their filter cuts the `customer` scan to 427.0K rows. Of
+  the 22 TPC-H plans only Q10's changes. Q10 at SF10 went from 655–683 ms to 492–510 ms, from
+  2.37x–2.45x DuckDB 2.0.1 to 1.71x–1.84x.
 
 ## 0.5.2 - 2026-11-29
 

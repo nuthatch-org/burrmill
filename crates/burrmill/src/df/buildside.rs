@@ -54,6 +54,12 @@
 //! `lineitem` rows, guessed at a seventh of them at SF10; partitioned, the `CASE` in the `lineitem`
 //! scan cost 2.77 s of row-filter CPU, against 0.77 s collected (#433).
 //!
+//! An unfiltered build side that holds text is swapped for a filtered probe side of fixed-width
+//! columns guessed at no more than twice what it reads, and the join collected
+//! ([`narrow_filtered_probe`]). Q10 built on all 1.5M customers, 356.5 MB, to probe a quarter's
+//! 573.2K orders; built on the orders, the join's filter cuts the `customer` scan to 427.0K rows at
+//! SF10, and Q10 went from 533–544 ms to 479–498 (#433).
+//!
 //! A `HAVING` is guessed to keep a tenth of its aggregate's input as groups, before its own
 //! predicate's share ([`HAVING_GROUPS`]). Q18's `IN (SELECT l_orderkey FROM lineitem GROUP BY
 //! l_orderkey HAVING sum(l_quantity) > 300)` keeps 624 of 15M orders at SF10, and was guessed at a
@@ -66,6 +72,7 @@ use std::sync::Arc;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
 use datafusion_common::{JoinType, Result};
+use datafusion_datasource::source::DataSourceExec;
 use datafusion_expr::Operator;
 use datafusion_physical_expr::PhysicalExpr;
 use datafusion_physical_expr::expressions::{
@@ -228,6 +235,46 @@ fn filters_unfiltered_probe(
 /// How many times what a filtered build side is guessed to keep an unfiltered probe side must read
 /// for the join to be collected.
 const UNFILTERED: u64 = 4;
+
+/// Whether an inner join building on `build` builds on `probe` instead, collected: `build` is one
+/// scan, unfiltered, that reads a column not fixed-width, and `probe` is one scan, filtered, that
+/// gives only fixed-width columns and is guessed to keep at most [`NARROW`] times what `build`
+/// reads. The table then holds narrow rows, and its filter on `build`'s scan, one hash lookup,
+/// spares the decoding of the text for the rows it drops. TPC-H Q10 joins all 1.5M customers, with
+/// their names, addresses and comments, to a quarter's 573.2K orders, guessed at 1.6 times the
+/// customers' bytes. Built on the customers at SF10 the table held 356.5 MB and took 284 ms of CPU
+/// to build; built on the orders, 16.7 MB and 12 ms, and the `customer` scan gave 427.0K rows (#433).
+fn narrow_filtered_probe(build: &Arc<dyn ExecutionPlan>, probe: &Arc<dyn ExecutionPlan>) -> bool {
+    one_scan(build)
+        && one_scan(probe)
+        && !fixed_width_only(build)
+        && fixed_width_only(probe)
+        && matches!(
+            (bytes_read(build), bytes_kept(build), bytes_kept(probe), bytes_read(probe)),
+            (Some(rb), Some(kb), Some(kp), Some(rp))
+                if kb == rb && kp < rp && kp <= rb.saturating_mul(NARROW)
+        )
+}
+
+/// How many times what an unfiltered build side reads a filtered, fixed-width probe side may be
+/// guessed to keep for [`narrow_filtered_probe`] to build on it.
+const NARROW: u64 = 2;
+
+/// Whether `p` is one scan, read through operators of one input that do not aggregate.
+fn one_scan(p: &Arc<dyn ExecutionPlan>) -> bool {
+    match p.children().as_slice() {
+        [] => p.is::<DataSourceExec>(),
+        [c] => !p.is::<AggregateExec>() && one_scan(c),
+        _ => false,
+    }
+}
+
+/// Whether every column `p` gives is a number, a date or time, or a boolean.
+fn fixed_width_only(p: &Arc<dyn ExecutionPlan>) -> bool {
+    p.schema().fields().iter().all(|f| {
+        f.data_type().is_primitive() || f.data_type() == &arrow::datatypes::DataType::Boolean
+    })
+}
 
 /// Whether `build` is the larger side, and whether a guess said so against the bytes read: by the
 /// bytes each reads, unless [`bytes_kept`] guesses one under an eighth of the other. One constant
@@ -429,6 +476,13 @@ impl PhysicalOptimizerRule for BuildOnSmaller {
                 return Ok(Transformed::no(p));
             }
             let (swap, guessed) = builds_larger(j.left(), j.right());
+            if !swap
+                && *j.join_type() == JoinType::Inner
+                && *j.partition_mode() == PartitionMode::Partitioned
+                && narrow_filtered_probe(j.left(), j.right())
+            {
+                return Ok(Transformed::yes(j.swap_inputs(PartitionMode::CollectLeft)?));
+            }
             let (build, probe) = if swap {
                 (j.right(), j.left())
             } else {

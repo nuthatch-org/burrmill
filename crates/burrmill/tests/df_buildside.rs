@@ -623,3 +623,90 @@ fn a_build_side_a_join_above_filters_is_collected() {
         )
     );
 }
+
+/// TPC-H Q10's shape: every customer, with text, joined to the orders of a range of dates, of
+/// which only fixed-width columns are read. Built on the customers at SF10, the table held all
+/// 1.5M of them, 356.5 MB; built on the 573.2K orders and collected, 16.7 MB, and its filter cut
+/// the `customer` scan to 427.0K rows (#433). Unfiltered, the orders are not built on.
+#[test]
+fn an_unfiltered_side_with_text_probes_a_filtered_fixed_width_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let segs = tmp.path().join("segments");
+    std::fs::create_dir(&segs).unwrap();
+    let mut seed = 0x3c6e_f372_fe94_f82bu64;
+    let mut next = |m: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % m) as i64
+    };
+    let custs = 4_000i64;
+    let notes: Vec<String> = (0..custs)
+        .map(|_| (0..40).map(|_| (b'a' + next(26) as u8) as char).collect())
+        .collect();
+    // `o_cust` a customer, `o_date` a day of 100, `o_note` text the query does not read.
+    let ords: Vec<(i64, i64, String)> = (0..10 * custs)
+        .map(|_| {
+            let note = (0..6).map(|_| (b'a' + next(26) as u8) as char).collect();
+            (next(custs as u64), next(100), note)
+        })
+        .collect();
+    let int = |name: &str| Field::new(name, DataType::Int64, false);
+    let text = |name: &str| Field::new(name, DataType::Utf8, false);
+    let put = |name: &str, fields: Vec<Field>, arrays: Vec<ArrayRef>| {
+        let schema = Arc::new(Schema::new(fields));
+        let batch = RecordBatch::try_new(schema.clone(), arrays).unwrap();
+        let path = segs.join(format!("{name}-{:064x}.parquet", 1));
+        let f = std::fs::File::create(&path).unwrap();
+        let mut w = parquet::arrow::ArrowWriter::try_new(f, schema, None).unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+        std::fs::metadata(&path).unwrap().len() as f64
+    };
+    let cust_bytes = put(
+        "custs",
+        vec![int("c_key"), text("c_note")],
+        vec![
+            Arc::new(Int64Array::from_iter_values(0..custs)),
+            Arc::new(StringArray::from_iter_values(notes.iter())),
+        ],
+    );
+    let ord_bytes = put(
+        "ords",
+        vec![int("o_key"), int("o_cust"), int("o_date"), text("o_note")],
+        vec![
+            Arc::new(Int64Array::from_iter_values(0..10 * custs)),
+            Arc::new(Int64Array::from_iter_values(ords.iter().map(|o| o.0))),
+            Arc::new(Int64Array::from_iter_values(ords.iter().map(|o| o.1))),
+            Arc::new(StringArray::from_iter_values(ords.iter().map(|o| &o.2))),
+        ],
+    );
+    // `ords` reads more than `custs`, and the third a range is guessed to keep of it is neither an
+    // eighth of `custs` nor more than twice it.
+    let ratio = ord_bytes / cust_bytes;
+    assert!((1.0..6.0).contains(&ratio), "{ratio}");
+    let e = Engine::open_segments(&segs).unwrap();
+    e.set_small_statement_bytes(0);
+    let sql = "SELECT count(*), coalesce(sum(length(c_note) * (o_key % 1000)), 0) \
+               FROM custs, ords WHERE c_key = o_cust AND o_date >= 10 AND o_date < 30";
+    let p = plan(&e, sql);
+    assert!(
+        p.contains("HashJoinExec: mode=CollectLeft, join_type=Inner, on=[(o_cust@"),
+        "{p}"
+    );
+    let rows: Vec<i64> = ords
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| (10..30).contains(&o.1))
+        .map(|(k, o)| notes[o.0 as usize].len() as i64 * (k as i64 % 1000))
+        .collect();
+    let want = (rows.len().to_string(), rows.iter().sum::<i64>().to_string());
+    assert_eq!(one(&e, sql), want, "{sql}");
+    let all = "SELECT count(*), 0 FROM custs, ords WHERE c_key = o_cust";
+    let p = plan(&e, all);
+    assert!(
+        p.contains("HashJoinExec: mode=Partitioned, join_type=Inner, on=[(c_key@"),
+        "{p}"
+    );
+    assert_eq!(one(&e, all).0, ords.len().to_string());
+}
