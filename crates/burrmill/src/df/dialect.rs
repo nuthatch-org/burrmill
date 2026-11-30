@@ -390,7 +390,7 @@ pub fn parse(
         return Err(BurrmillError::Parse("empty statement".into()));
     };
     if let DfStatement::Statement(s) = &mut stmt {
-        let _ = crate::walk::walk_mut(s.as_mut(), &mut FromFirst);
+        crate::walk::from_first(s.as_mut());
     }
     let mut names = match &stmt {
         DfStatement::Statement(s) => match s.as_ref() {
@@ -401,23 +401,6 @@ pub fn parse(
     };
     rewrite(&mut stmt, known, &mut names)?;
     Ok((stmt, names))
-}
-
-/// DuckDB's `FROM t SELECT a` and `FROM t`, which DataFusion plans only as `SELECT ... FROM t`.
-struct FromFirst;
-
-impl VisitorMut for FromFirst {
-    type Break = ();
-
-    fn pre_visit_query(&mut self, q: &mut sq::Query) -> ControlFlow<()> {
-        if let sq::SetExpr::Select(s) = q.body.as_mut() {
-            if s.flavor == sq::SelectFlavor::FromFirstNoSelect && s.projection.is_empty() {
-                s.projection = vec![sq::SelectItem::Wildcard(Default::default())];
-            }
-            s.flavor = sq::SelectFlavor::Standard;
-        }
-        ControlFlow::Continue(())
-    }
 }
 
 /// DuckDB's dialect with `IS [NOT] DISTINCT FROM` bound as DuckDB binds it. sqlparser reads its
@@ -5476,6 +5459,41 @@ mod tests {
         // sqlparser matches a keyword upper-cased, and `ı` upper-cases to `I`.
         assert_eq!("UNıON".to_uppercase(), "UNION");
         assert!(may("SELECT 1 UNıON SELECT 2", &["union"]));
+    }
+
+    /// `FROM t` wherever a SELECT may stand, and `inspect::parse` hands a walk the same statement
+    /// the engine runs (#475).
+    #[test]
+    fn from_first_is_a_star_wherever_it_stands_and_inspect_sees_it_so() {
+        for (sql, runs) in [
+            ("FROM t", "SELECT * FROM t"),
+            ("FROM t AS s LIMIT 5", "SELECT * FROM t AS s LIMIT 5"),
+            ("FROM t SELECT a", "SELECT a FROM t"),
+            ("(FROM t)", "(SELECT * FROM t)"),
+            (
+                "WITH x AS (FROM t) FROM x",
+                "WITH x AS (SELECT * FROM t) SELECT * FROM x",
+            ),
+            (
+                "FROM t UNION ALL FROM t",
+                "SELECT * FROM t UNION ALL SELECT * FROM t",
+            ),
+            (
+                "SELECT a FROM t UNION ALL (FROM t SELECT a)",
+                "SELECT a FROM t UNION ALL (SELECT a FROM t)",
+            ),
+            (
+                "SELECT a FROM t WHERE a IN (FROM t SELECT a)",
+                "SELECT a FROM t WHERE a IN (SELECT a FROM t)",
+            ),
+        ] {
+            let (stmt, _) = super::parse(sql, &Known::default(), false, &Default::default())
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(stmt.to_string(), runs, "{sql}");
+            let walked = crate::inspect::parse(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(walked.len(), 1, "{sql}");
+            assert_eq!(walked[0].to_string(), runs, "{sql}");
+        }
     }
 
     fn cols(c: &[&str]) -> Vec<String> {

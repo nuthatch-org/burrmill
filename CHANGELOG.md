@@ -8,6 +8,22 @@ version number promises.
 A release that changes any receipt in `corpus/receipts/receipts.jsonl` says which, and why, in its
 entry: a receipt someone kept stops verifying on that release (`tests/receipt_corpus.rs`).
 
+## Unreleased
+
+The tab (`burrmill-wasm`, `demo/`)
+
+- Security: pseudonymised mode checks a FROM-first statement as the `SELECT` the engine runs it
+  as (#475). `FROM t`, `FROM t LIMIT 5`, `FROM t AS s`, `(FROM t)` and `WITH x AS (FROM t) FROM x`
+  parsed with an empty projection, so the withheld-column check saw no star, `admits` was true,
+  and the engine ran `SELECT * FROM t` and sent an unmarked column's raw values (an email, in the
+  test). `inspect::parse` now hands every walk the statement with FROM-first rewritten as the
+  engine rewrites it, by the same function, so these are withheld as `SELECT * FROM t` is.
+
+Engine (`burrmill`, feature `datafusion`)
+
+- `FROM t` in a branch of a set operation is `SELECT * FROM t`, as DuckDB reads it: the rewrite
+  looked only at a query's own body, so `FROM t UNION ALL FROM t` answered no columns.
+
 ## 0.5.2 - 2026-11-29
 
 Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.1 (#481, #482):

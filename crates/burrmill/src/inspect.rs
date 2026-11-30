@@ -49,13 +49,18 @@ fn unreachable(why: String, serves: &str) -> BurrmillError {
 }
 
 /// The statements `sql` holds. The engine's own dialect where there is one, so a form it refuses by
-/// name is refused by that name here and not as a syntax error.
+/// name is refused by that name here and not as a syntax error. A FROM-first SELECT comes back as
+/// the `SELECT ... FROM` the engine runs it as, so a walk over it sees the star `FROM t` means.
 #[doc(hidden)]
 pub fn parse(sql: &str) -> std::result::Result<Vec<Statement>, sqlparser::parser::ParserError> {
     #[cfg(feature = "datafusion")]
-    return crate::df::parse_asof(sql);
+    let mut statements = crate::df::parse_asof(sql)?;
     #[cfg(not(feature = "datafusion"))]
-    Parser::parse_sql(&sqlparser::dialect::DuckDbDialect {}, sql)
+    let mut statements = Parser::parse_sql(&sqlparser::dialect::DuckDbDialect {}, sql)?;
+    for s in &mut statements {
+        crate::walk::from_first(s);
+    }
+    Ok(statements)
 }
 
 fn parts(name: &ObjectName) -> Vec<String> {
@@ -634,6 +639,23 @@ mod tests {
         // A real table name that happens to equal another query's alias is not renamed.
         assert!(c("SELECT t.x FROM t").contains("t.x"));
         assert!(canonical("SELEC 1").is_none());
+    }
+
+    /// A walk over the parse sees `FROM t` as the `SELECT *` it runs as, in every graph (#475).
+    #[test]
+    fn a_from_first_statement_parses_as_the_star_it_runs_as() {
+        for (sql, runs) in [
+            ("FROM t", "SELECT * FROM t"),
+            ("FROM t SELECT a", "SELECT a FROM t"),
+            (
+                "SELECT a FROM t UNION ALL FROM t",
+                "SELECT a FROM t UNION ALL SELECT * FROM t",
+            ),
+        ] {
+            let parsed = parse(sql).unwrap();
+            assert_eq!(parsed.len(), 1, "{sql}");
+            assert_eq!(parsed[0].to_string(), runs, "{sql}");
+        }
     }
 
     #[test]

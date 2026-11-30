@@ -7,8 +7,8 @@
 use std::ops::ControlFlow;
 
 use sqlparser::ast::{
-    Expr, ObjectName, Query, Select, Statement, TableFactor, ValueWithSpan, Visit, VisitMut,
-    Visitor, VisitorMut,
+    Expr, ObjectName, Query, Select, SelectFlavor, SelectItem, Statement, TableFactor,
+    ValueWithSpan, Visit, VisitMut, Visitor, VisitorMut,
 };
 
 struct Dyn<'a>(&'a mut dyn Visitor<Break = ()>);
@@ -108,4 +108,23 @@ pub(crate) fn relations<T: Visit + ?Sized>(
         }
     }
     walk(root, &mut F(&mut f))
+}
+
+/// DuckDB's `FROM t SELECT a` and `FROM t` as the `SELECT ... FROM t` they mean, wherever a SELECT
+/// stands: a CTE, a subquery or a branch of a set operation. The engine plans only that form, and
+/// [`crate::inspect::parse`] hands every walk the same, so a check never sees an empty projection
+/// the engine then runs as `*` (#475).
+pub(crate) fn from_first<T: VisitMut + ?Sized>(root: &mut T) {
+    struct FromFirst;
+    impl VisitorMut for FromFirst {
+        type Break = ();
+        fn pre_visit_select(&mut self, s: &mut Select) -> ControlFlow<()> {
+            if s.flavor == SelectFlavor::FromFirstNoSelect && s.projection.is_empty() {
+                s.projection = vec![SelectItem::Wildcard(Default::default())];
+            }
+            s.flavor = SelectFlavor::Standard;
+            ControlFlow::Continue(())
+        }
+    }
+    let _ = walk_mut(root, &mut FromFirst);
 }
