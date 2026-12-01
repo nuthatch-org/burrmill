@@ -351,3 +351,23 @@ fn a_float_to_bignum_rounds_half_to_even() {
     );
     assert_eq!(got, vec![json!({"a": "2", "b": "2", "c": "-2"})]);
 }
+
+/// `^` is left-associative, as in DuckDB (test/sql/parser/test_operator_precedence.test:62):
+/// `2 ^ 3 ^ 2` is 64, not 512, and `2 ^ 2 + 1` is 5 (#424).
+#[test]
+fn power_is_left_associative() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(&e, "SELECT 2 ^ 3 ^ 2 AS a, 2 ^ 2 + 1 AS b");
+    assert_eq!(got[0]["a"].as_f64(), Some(64.0), "{got:?}");
+    assert_eq!(got[0]["b"].as_f64(), Some(5.0), "{got:?}");
+}
+
+/// A DOUBLE past FLOAT's range is an error, and NULL under TRY_CAST, as in DuckDB (#424).
+#[test]
+fn double_past_float_range_errors() {
+    let e = Engine::open_empty().unwrap();
+    let err = error(&e, "SELECT CAST(1e300::DOUBLE AS FLOAT)");
+    assert!(err.contains("out of range"), "{err}");
+    let got = rows(&e, "SELECT TRY_CAST(1e300::DOUBLE AS FLOAT) AS a");
+    assert_eq!(got, vec![json!({"a": null})]);
+}

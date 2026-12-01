@@ -28,6 +28,19 @@ The tab (`burrmill-wasm`, `demo/`)
 
 Engine (`burrmill`, feature `datafusion`)
 
+- Text cast to a list reads DuckDB's list syntax (#424): `'[a, "b,c"]'::VARCHAR[]` is two elements,
+  with quotes, escapes, nested brackets and `NULL` read as DuckDB reads them, and a text that is not a
+  list refuses (NULL under `TRY_CAST`). It answered one element holding the whole text. Lists of
+  text or integers, nested or not; other element types are unchanged.
+- `^` is power, as DuckDB's is, and binds tighter than `*`: `2::DOUBLE ^ 81` answered 83, the bitwise
+  XOR.
+- A DOUBLE cast to VARCHAR is written as DuckDB writes it: `1e+100`, not `1e100`, and positional
+  notation to 15 digits (`1000000000000000.0`).
+- A DOUBLE cast to FLOAT refuses a finite value past FLOAT's range (NULL under `TRY_CAST`) where it
+  answered infinity.
+- A text integer with an exponent past 16 bits (`'1e-100000'::INT`) refuses, as `'1e100000'` did.
+- A text cast to a list whose element is not nullable refuses a `NULL` part like a text that is not a
+  list (NULL under `TRY_CAST`), where it failed inside the array builder (#424).
 - Cut wrong answers in DuckDB's `test/sql/function` from 151 to 117 (#420): `concat_ws` flattens
   list arguments and skips NULL elements; `substr` refuses an offset or length outside 32 bits;
   `regexp_extract` refuses a group index the pattern lacks or a non-constant one, and a NULL group
