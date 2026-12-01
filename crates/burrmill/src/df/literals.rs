@@ -50,13 +50,11 @@ fn at(sql: &str, lines: &[usize], line: u64, column: u64) -> Option<usize> {
 fn number_end(b: &[u8], from: usize) -> usize {
     let digits = |mut i: usize| {
         while let Some(c) = b.get(i) {
-            if c.is_ascii_digit() {
-                i += 1;
-            } else if *c == b'_'
+            let separator = *c == b'_'
                 && i > 0
                 && b[i - 1].is_ascii_digit()
-                && b.get(i + 1).is_some_and(u8::is_ascii_digit)
-            {
+                && b.get(i + 1).is_some_and(u8::is_ascii_digit);
+            if c.is_ascii_digit() || separator {
                 i += 1;
             } else {
                 break;
@@ -121,7 +119,7 @@ pub(crate) fn strip_separators(sql: &str) -> String {
 
 /// Whether the quote at `from` opens an `E'..'` literal that the tokenizer left as the word `E`.
 fn escape_prefix(sql: &str, from: usize) -> bool {
-    let before = sql[..from].as_bytes();
+    let before = &sql.as_bytes()[..from];
     matches!(before.last(), Some(b'E' | b'e'))
         && !before
             .len()

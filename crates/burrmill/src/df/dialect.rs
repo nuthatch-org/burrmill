@@ -1249,6 +1249,37 @@ pub const DUCKDB_SPELLINGS: &[&str] = &[
 /// DuckDB's names for functions DataFusion has under another: the date-part shorthands
 /// (`year(t)` is `date_part('year', t)`), `regexp_matches`, which is `regexp_like`, and the
 /// aggregates `first` and `last`, which are `first_value` and `last_value`, NULLs included.
+/// DuckDB types an integer literal by its size: `typeof(-128)` is `INTEGER` and only a magnitude past
+/// 2147483647 is `BIGINT`, where every literal here is 64 bits wide. Said for the literal in
+/// `typeof` alone, as a cast it names; every other use of a literal keeps its width.
+fn typeof_literal(f: &mut sq::Function) {
+    fn small(e: &SqlExpr) -> bool {
+        match e {
+            SqlExpr::Nested(e)
+            | SqlExpr::UnaryOp {
+                op: sq::UnaryOperator::Minus | sq::UnaryOperator::Plus,
+                expr: e,
+            } => small(e),
+            SqlExpr::Value(v) => {
+                matches!(&v.value, sq::Value::Number(n, false) if n.parse::<u32>().is_ok_and(|n| n <= i32::MAX as u32))
+            }
+            _ => false,
+        }
+    }
+    if let sq::FunctionArguments::List(l) = &mut f.args
+        && let [sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(a))] = l.args.as_mut_slice()
+        && small(a)
+    {
+        *a = SqlExpr::Cast {
+            kind: sq::CastKind::Cast,
+            expr: Box::new(a.clone()),
+            data_type: SqlType::Int(None),
+            array: false,
+            format: None,
+        };
+    }
+}
+
 fn rename_function(f: &mut sq::Function) {
     let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
         return;
@@ -1256,6 +1287,10 @@ fn rename_function(f: &mut sq::Function) {
     let lower = name.value.to_ascii_lowercase();
     if matches!(lower.as_str(), "arg_max" | "max_by" | "arg_min" | "min_by") {
         arg_extreme(f, lower.ends_with("max") || lower == "max_by");
+        return;
+    }
+    if lower == "typeof" {
+        typeof_literal(f);
         return;
     }
     if lower == "struct_pack" {
