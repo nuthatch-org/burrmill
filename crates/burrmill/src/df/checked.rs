@@ -917,7 +917,30 @@ impl ScalarUDFImpl for CheckedBinary {
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
         match self.op {
             None => Ok(arg_types[0].clone()),
-            Some(op) => BinaryTypeCoercer::new(&arg_types[0], &op, &arg_types[1]).get_result_type(),
+            Some(op) => {
+                let t =
+                    BinaryTypeCoercer::new(&arg_types[0], &op, &arg_types[1]).get_result_type()?;
+                // DuckDB's product has the operands' widths added, where Arrow's has one more, and
+                // a product past that width is an overflow.
+                Ok(match (op, &t, &arg_types[0], &arg_types[1]) {
+                    (
+                        Operator::Multiply,
+                        DataType::Decimal128(_, s),
+                        DataType::Decimal128(p1, _),
+                        DataType::Decimal128(p2, _),
+                    ) => {
+                        // Two operands DuckDB holds in 64 bits give a 64-bit product, so one
+                        // past 18 digits is an overflow there, not a wider DECIMAL.
+                        let cap = if *p1 <= 18 && *p2 <= 18 {
+                            18
+                        } else {
+                            Decimal128Type::MAX_PRECISION
+                        };
+                        DataType::Decimal128((p1 + p2).min(cap), *s)
+                    }
+                    _ => t,
+                })
+            }
         }
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
