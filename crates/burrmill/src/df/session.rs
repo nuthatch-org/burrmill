@@ -392,6 +392,9 @@ impl MiniSession {
         config.options_mut().optimizer.prefer_existing_union = threads <= 1;
         // DuckDB types `1.5` as DECIMAL(2,1), and nuthatch prints a DECIMAL as a string.
         config.options_mut().sql_parser.parse_float_as_decimal = true;
+        // DuckDB's TIMESTAMPTZ is UTC unless a session says otherwise; without a zone here DataFusion
+        // reads the type as a plain TIMESTAMP.
+        config.options_mut().execution.time_zone = Some("UTC".into());
         // It drops the ORDER BY of every view and derived table; `OutermostOrder` keeps the one that
         // orders the answer.
         config
