@@ -405,6 +405,53 @@ pub fn parse(
     Ok((stmt, names))
 }
 
+/// Words DuckDB does not take as a column alias without `AS` (bare_label_keyword.list leaves them
+/// out): units that trail an interval, and the keywords that trail an expression, a call or a type.
+const NOT_BARE_LABELS: &[&str] = &[
+    "year",
+    "years",
+    "month",
+    "months",
+    "day",
+    "days",
+    "hour",
+    "hours",
+    "minute",
+    "minutes",
+    "second",
+    "seconds",
+    "millisecond",
+    "milliseconds",
+    "microsecond",
+    "microseconds",
+    "week",
+    "weeks",
+    "quarter",
+    "quarters",
+    "decade",
+    "decades",
+    "century",
+    "centuries",
+    "millennium",
+    "millennia",
+    "filter",
+    "over",
+    "within",
+    "export_state",
+    "ignore",
+    "respect",
+    "escape",
+    "varying",
+    "precision",
+    "without",
+    "exclude",
+    "replace",
+    "rename",
+    "at",
+    "asof",
+    "positional",
+];
+
 /// DuckDB's dialect with `IS [NOT] DISTINCT FROM` bound as DuckDB binds it. sqlparser reads its
 /// right side as a whole expression, so `a IS DISTINCT FROM b OR c = d` became
 /// `a IS DISTINCT FROM (b OR c = d)`; here it stops where `IS` does, as in Postgres.
@@ -450,6 +497,26 @@ impl sqlparser::dialect::Dialect for Duck {
         supports_select_wildcard_replace,
         supports_comma_separated_trim,
     );
+
+    /// DuckDB takes no bare alias that is a word which may follow an expression, a call, a type or
+    /// a star: `SELECT 1 year` is a syntax error, `SELECT 1 AS year` and `"year"` are not.
+    fn is_select_item_alias(
+        &self,
+        explicit: bool,
+        kw: &sqlparser::keywords::Keyword,
+        parser: &mut sqlparser::parser::Parser,
+    ) -> bool {
+        if explicit {
+            return true;
+        }
+        if let sqlparser::tokenizer::Token::Word(w) = &parser.get_current_token().token
+            && w.quote_style.is_none()
+            && NOT_BARE_LABELS.contains(&w.value.to_ascii_lowercase().as_str())
+        {
+            return false;
+        }
+        DuckDbDialect {}.is_select_item_alias(explicit, kw, parser)
+    }
 
     /// `last_value(x IGNORE NULLS)`, as DuckDB spells it; sqlparser's DuckDB dialect only reads it
     /// after the call.
@@ -2197,6 +2264,9 @@ fn type_error(t: &SqlType) -> Option<String> {
             Some("Binder Error: precision for type float must be less than 54 bits".into())
         }
         SqlType::Decimal(_) | SqlType::Numeric(_) | SqlType::Dec(_) => decimal_error(t),
+        SqlType::Timestamp(Some(_), sq::TimezoneInfo::WithTimeZone | sq::TimezoneInfo::Tz) => {
+            Some("Parser Error: TIMESTAMP WITH TIME ZONE does not take a precision".into())
+        }
         SqlType::Int(Some(_)) | SqlType::Integer(Some(_)) => {
             Some("Parser Error: syntax error at or near \"(\"".into())
         }

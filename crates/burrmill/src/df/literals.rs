@@ -256,6 +256,28 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_word_is_no_bare_alias() {
+        use crate::df::dialect::parse_statements as p;
+        for sql in [
+            "SELECT 1 year",
+            "SELECT 1 days, 2",
+            "SELECT 1 filter",
+            "SELECT 1 asof",
+        ] {
+            assert!(p(sql).is_err(), "{sql}");
+        }
+        for sql in [
+            "SELECT 1 AS year",
+            "SELECT 1 \"year\"",
+            "SELECT INTERVAL 1 year",
+            "SELECT 1 value, 2 type",
+            "SELECT extract(year FROM DATE '2020-01-01')",
+        ] {
+            assert!(p(sql).is_ok(), "{sql}");
+        }
+    }
+
+    #[test]
     fn an_escape_string_keeps_the_backslashes_of_the_literal_it_takes() {
         assert_eq!(joined("SELECT E'a\\n'\n'b\\n'"), "SELECT E'a\\nb\\\\n'");
     }
