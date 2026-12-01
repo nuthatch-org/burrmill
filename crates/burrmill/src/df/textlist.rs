@@ -278,7 +278,10 @@ impl TextToList {
                 continue;
             }
             let s = text.value(i);
-            match split(s) {
+            // A NULL element cannot go in a list whose element is not nullable: refuse the row
+            // as a text that is not a list, rather than let the array builder fail.
+            let split = split(s).filter(|p| field.is_nullable() || p.iter().all(Option::is_some));
+            match split {
                 Some(p) => {
                     for part in &p {
                         parts.append_option(part.as_deref());
@@ -386,6 +389,29 @@ mod tests {
             p,
             vec![None, Some("null".into()), None, Some("NULL".into())]
         );
+    }
+
+    #[test]
+    fn non_nullable_element_refuses_a_null_part_instead_of_failing_the_builder() {
+        use super::TextToList;
+        use arrow::array::{Array, StringArray};
+        use arrow::datatypes::{DataType, Field};
+        let to = DataType::List(std::sync::Arc::new(Field::new(
+            "item",
+            DataType::Utf8,
+            false,
+        )));
+        let text = StringArray::from(vec![Some("[a, b]"), Some("[a, NULL]")]);
+        let err = TextToList::new(to.clone(), (1, "VARCHAR"), false)
+            .build(&text, &to)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Conversion Error"), "{err}");
+        let out = TextToList::new(to.clone(), (1, "VARCHAR"), true)
+            .build(&text, &to)
+            .unwrap();
+        assert_eq!(out.null_count(), 1);
+        assert!(!out.is_null(0) && out.is_null(1));
     }
 
     #[test]
