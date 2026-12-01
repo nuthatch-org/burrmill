@@ -55,6 +55,7 @@ pub(crate) fn parse_statements_until(
     let expanded = crate::listcomp::before_parse(sql);
     super::depth::refuse_deep_tokens(&expanded)?;
     refuse_join_syntax(&expanded)?;
+    let expanded = super::literals::join_adjacent(&expanded)?;
     let (expanded, asof_at) = super::asof::blank(&expanded);
     let parsed = bounded(&expanded, token, || {
         DFParser::parse_sql_with_dialect(expanded.as_str(), &Duck)

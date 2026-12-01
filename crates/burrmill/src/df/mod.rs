@@ -33,6 +33,7 @@ mod depth;
 mod dialect;
 mod emptysets;
 mod latest;
+mod literals;
 mod narrow;
 mod nullsub;
 mod onerow;
