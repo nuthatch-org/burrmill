@@ -70,6 +70,25 @@ fn is_text(t: &DataType) -> bool {
 }
 
 fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
+    // Text to a list of text is read as DuckDB reads it (#424), not as one element.
+    let list_cast = match &e {
+        Expr::Cast(Cast { expr, field }) => Some((expr, field, false)),
+        Expr::TryCast(datafusion_expr::TryCast { expr, field }) => Some((expr, field, true)),
+        _ => None,
+    };
+    if let Some((inner, field, safe)) = list_cast
+        && let Some(depth) = super::textlist::text_list_depth(field.data_type())
+        && is_text(&inner.get_type(schema)?)
+    {
+        let udf = Arc::new(ScalarUDF::from(super::textlist::TextToList::new(
+            field.data_type().clone(),
+            depth,
+            safe,
+        )));
+        return Ok(Transformed::yes(Expr::ScalarFunction(
+            ScalarFunction::new_udf(udf, vec![inner.as_ref().clone()]),
+        )));
+    }
     // `TRY_CAST` to an integer reads hex as `CAST` does, with NULL for what it cannot; this runs
     // after the checked rule that looks for `TRY_CAST`, so replacing it here hides nothing.
     if let Expr::TryCast(datafusion_expr::TryCast { expr, field }) = &e
