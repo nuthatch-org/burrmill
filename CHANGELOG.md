@@ -8,7 +8,14 @@ version number promises.
 A release that changes any receipt in `corpus/receipts/receipts.jsonl` says which, and why, in its
 entry: a receipt someone kept stops verifying on that release (`tests/receipt_corpus.rs`).
 
-## Unreleased
+## 0.5.3 - 2026-12-01
+
+Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.2 (#484, #485, #486):
+
+- Security: pseudonymised mode no longer sends the raw values of a column it withholds when the statement is written FROM-first (#475). 0.5.2 and earlier are affected; update.
+- TPC-H Q10 at SF10 runs at 1.71x to 1.84x DuckDB 2.0.1, from 2.37x to 2.45x.
+- Wrong answers in DuckDB's sqllogictest suite fall from 411 to 376.
+- Receipts made on 0.5.2 do not verify on 0.5.3: the engine string is now "burrmill 0.5.3".
 
 The tab (`burrmill-wasm`, `demo/`)
 
@@ -50,6 +57,10 @@ Engine (`burrmill`, feature `datafusion`)
   a quarter's 573.2K orders, 16.7 MB, and their filter cuts the `customer` scan to 427.0K rows. Of
   the 22 TPC-H plans only Q10's changes. Q10 at SF10 went from 655–683 ms to 492–510 ms, from
   2.37x–2.45x DuckDB 2.0.1 to 1.71x–1.84x.
+
+A receipt still verifies only on the release that made it. `corpus/receipts` and `demo/receipt.json`
+are regenerated for 0.5.3: every receipt's engine string and digest change; every statement, input
+and answer is unchanged.
 
 ## 0.5.2 - 2026-11-29
 
