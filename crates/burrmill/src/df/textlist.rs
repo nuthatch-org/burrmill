@@ -5,7 +5,7 @@
 //! included: a backslash outside quotes only escapes a quote, `[...]`, `{...}` and `(...)` inside a
 //! part are kept whole, and an unquoted `null` in any case is NULL. A text that is not a list
 //! refuses as DuckDB refuses it, or is NULL under `TRY_CAST`. Lists of other element types are not
-//! handled here.
+//! handled here, but integers: each element is read as the integer cast reads it.
 
 use std::sync::Arc;
 
@@ -16,12 +16,21 @@ use arrow::datatypes::{DataType, Field};
 use datafusion_common::{Result, ScalarValue, exec_datafusion_err, plan_err};
 use datafusion_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility};
 
-/// The depth of `target` when it is lists of text (`VARCHAR[][]` is 2), else `None`.
-pub(super) fn text_list_depth(target: &DataType) -> Option<usize> {
+/// The depth of `target` when it is lists of text or of integers (`VARCHAR[][]` is 2), and DuckDB's
+/// name for the element type; else `None`.
+pub(super) fn list_shape(target: &DataType) -> Option<(usize, &'static str)> {
     match target {
         DataType::List(f) => match f.data_type() {
-            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Some(1),
-            inner => text_list_depth(inner).map(|d| d + 1),
+            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Some((1, "VARCHAR")),
+            DataType::Int8 => Some((1, "TINYINT")),
+            DataType::Int16 => Some((1, "SMALLINT")),
+            DataType::Int32 => Some((1, "INTEGER")),
+            DataType::Int64 => Some((1, "BIGINT")),
+            DataType::UInt8 => Some((1, "UTINYINT")),
+            DataType::UInt16 => Some((1, "USMALLINT")),
+            DataType::UInt32 => Some((1, "UINTEGER")),
+            DataType::UInt64 => Some((1, "UBIGINT")),
+            inner => list_shape(inner).map(|(d, n)| (d + 1, n)),
         },
         _ => None,
     }
@@ -235,18 +244,20 @@ pub(super) fn split(text: &str) -> Option<Vec<Option<String>>> {
 pub(super) struct TextToList {
     sig: Signature,
     to: DataType,
-    /// How many lists deep `to` is, for the refusal's type name.
+    /// How many lists deep `to` is, and its element type, for the refusal's type name.
     depth: usize,
+    leaf: &'static str,
     /// `TRY_CAST`: NULL where `CAST` would refuse.
     safe: bool,
 }
 
 impl TextToList {
-    pub(super) fn new(to: DataType, depth: usize, safe: bool) -> Self {
+    pub(super) fn new(to: DataType, shape: (usize, &'static str), safe: bool) -> Self {
         Self {
             sig: Signature::any(1, Volatility::Immutable),
             to,
-            depth,
+            depth: shape.0,
+            leaf: shape.1,
             safe,
         }
     }
@@ -285,7 +296,8 @@ impl TextToList {
                 }
                 None => {
                     return Err(exec_datafusion_err!(
-                        "Conversion Error: Type VARCHAR with value '{s}' can't be cast to the destination type VARCHAR{}",
+                        "Conversion Error: Type VARCHAR with value '{s}' can't be cast to the destination type {}{}",
+                        self.leaf,
                         "[]".repeat(self.depth)
                     ));
                 }
@@ -294,6 +306,9 @@ impl TextToList {
         let parts: ArrayRef = Arc::new(parts.finish());
         let child = match field.data_type() {
             inner @ DataType::List(_) => self.build(parts.as_ref(), inner)?,
+            leaf if leaf.is_integer() => {
+                super::fastcast::TextToInt::new(leaf.clone(), self.safe).convert(&parts)?
+            }
             leaf => cast_with_options(&parts, leaf, &CastOptions::default())?,
         };
         let field = Arc::new(Field::new(

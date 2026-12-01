@@ -62,6 +62,7 @@ pub use receipt::Receipt;
 mod distinct;
 mod distinctrows;
 mod doubles;
+mod doubletext;
 mod duckfns;
 pub mod encode;
 mod errors;

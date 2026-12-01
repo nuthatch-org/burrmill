@@ -70,6 +70,19 @@ fn is_text(t: &DataType) -> bool {
 }
 
 fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
+    // A DOUBLE past FLOAT's range refuses where Arrow answers infinity (#424).
+    if let Expr::Cast(Cast { expr, field })
+    | Expr::TryCast(datafusion_expr::TryCast { expr, field }) = &e
+        && field.data_type() == &DataType::Float32
+        && expr.get_type(schema)? == DataType::Float64
+    {
+        let udf = Arc::new(ScalarUDF::from(super::doubletext::DoubleToFloat::new(
+            matches!(e, Expr::TryCast(_)),
+        )));
+        return Ok(Transformed::yes(Expr::ScalarFunction(
+            ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
+        )));
+    }
     // Text to a list of text is read as DuckDB reads it (#424), not as one element.
     let list_cast = match &e {
         Expr::Cast(Cast { expr, field }) => Some((expr, field, false)),
@@ -77,12 +90,12 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
         _ => None,
     };
     if let Some((inner, field, safe)) = list_cast
-        && let Some(depth) = super::textlist::text_list_depth(field.data_type())
+        && let Some(shape) = super::textlist::list_shape(field.data_type())
         && is_text(&inner.get_type(schema)?)
     {
         let udf = Arc::new(ScalarUDF::from(super::textlist::TextToList::new(
             field.data_type().clone(),
-            depth,
+            shape,
             safe,
         )));
         return Ok(Transformed::yes(Expr::ScalarFunction(
@@ -137,6 +150,15 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     let Expr::Cast(Cast { expr, field }) = &e else {
         return Ok(Transformed::no(e));
     };
+    // A float written as text is laid out as DuckDB lays it out (#424).
+    if is_text(field.data_type()) && expr.get_type(schema)? == DataType::Float64 {
+        let udf = Arc::new(ScalarUDF::from(super::doubletext::DoubleToText::new(
+            field.data_type().clone(),
+        )));
+        return Ok(Transformed::yes(Expr::ScalarFunction(
+            ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
+        )));
+    }
     if !is_text(&expr.get_type(schema)?) {
         return Ok(Transformed::no(e));
     }
@@ -291,7 +313,7 @@ mod tests {
 /// underscores between digits and surrounding spaces, no sign, and refuses what does not fit, as
 /// measured with `burrmill-bench duck-eval`. A column with no such prefix goes to Arrow's cast.
 #[derive(Debug, PartialEq, Eq, Hash)]
-struct TextToInt {
+pub(super) struct TextToInt {
     sig: Signature,
     to: DataType,
     /// `TRY_CAST`: NULL where `CAST` would refuse.
@@ -368,21 +390,34 @@ impl ScalarUDFImpl for TextToInt {
         Ok(self.to.clone())
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
-        use arrow::array::{Int64Array, UInt64Array};
         let scalar = matches!(args.args[0], ColumnarValue::Scalar(_));
         let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
+        let out = self.convert(&a)?;
+        Ok(if scalar {
+            ColumnarValue::Scalar(ScalarValue::try_from_array(&out, 0)?)
+        } else {
+            ColumnarValue::Array(out)
+        })
+    }
+}
+
+impl TextToInt {
+    pub(super) fn new(to: DataType, safe: bool) -> Self {
+        Self {
+            sig: Signature::any(1, Volatility::Immutable),
+            to,
+            safe,
+        }
+    }
+
+    /// `a` read as `self.to`, a refused value an error or, if `safe`, NULL.
+    pub(super) fn convert(&self, a: &ArrayRef) -> Result<ArrayRef> {
+        use arrow::array::{Int64Array, UInt64Array};
         let strict = CastOptions {
             safe: self.safe,
             ..Default::default()
         };
-        let wrap = |out: ArrayRef| -> Result<ColumnarValue> {
-            Ok(if scalar {
-                ColumnarValue::Scalar(ScalarValue::try_from_array(&out, 0)?)
-            } else {
-                ColumnarValue::Array(out)
-            })
-        };
-        let text = cast_with_options(&a, &DataType::Utf8, &CastOptions::default())?;
+        let text = cast_with_options(a, &DataType::Utf8, &CastOptions::default())?;
         let text = text.as_string::<i32>();
         let signed = matches!(
             self.to,
@@ -439,7 +474,7 @@ impl ScalarUDFImpl for TextToInt {
                 vals.iter().map(|v| v.map(|v| v as u64)),
             ))
         };
-        wrap(cast_with_options(&wide, &self.to, &strict)?)
+        Ok(cast_with_options(&wide, &self.to, &strict)?)
     }
 }
 
