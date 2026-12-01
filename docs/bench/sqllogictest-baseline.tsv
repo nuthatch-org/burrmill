@@ -6,7 +6,7 @@ aggregate	882	914	1	74	1657
 alter	170	16	0	2	1448
 attach	2	4	0	0	1657
 binder	155	29	19	74	175
-cast	288	252	83	115	319
+cast	391	252	0	95	319
 catalog	204	71	0	16	3613
 collate	38	117	0	10	396
 conjunction	44	0	0	0	1
@@ -38,9 +38,9 @@ multi_file	0	0	0	0	89
 optimizer	667	109	19	78	2129
 order	103	25	1	16	214
 ordinality	4	6	0	0	16
-overflow	93	14	3	62	13
+overflow	94	14	2	62	13
 parallelism	31	5	1	1	131
-parser	201	177	21	150	584
+parser	203	177	19	150	584
 peg_parser	61	13	3	64	477
 pg_catalog	5	19	0	24	99
 pivot	97	145	0	57	64
@@ -68,7 +68,7 @@ tpcds	0	0	0	0	50
 tpch	0	0	0	0	51
 transactions	41	2	0	0	1194
 trigger	50	0	0	0	1639
-types	2728	1427	49	790	3431
+types	2729	1427	49	789	3431
 unnest	2	0	0	0	0
 update	85	4	0	0	564
 upsert	80	1	0	6	497
