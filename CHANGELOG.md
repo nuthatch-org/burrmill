@@ -24,7 +24,7 @@ Engine (`burrmill`, feature `datafusion`)
 - Text cast to a list reads DuckDB's list syntax (#424): `'[a, "b,c"]'::VARCHAR[]` is two elements,
   with quotes, escapes, nested brackets and `NULL` read as DuckDB reads them, and a text that is not a
   list refuses (NULL under `TRY_CAST`). It answered one element holding the whole text. Lists of
-  text, of integers and lists of those; other element types are unchanged.
+  text or integers, nested or not; other element types are unchanged.
 - `^` is power, as DuckDB's is, and binds tighter than `*`: `2::DOUBLE ^ 81` answered 83, the bitwise
   XOR.
 - A DOUBLE cast to VARCHAR is written as DuckDB writes it: `1e+100`, not `1e100`, and positional
