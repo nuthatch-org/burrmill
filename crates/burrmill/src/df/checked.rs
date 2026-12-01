@@ -929,14 +929,8 @@ impl ScalarUDFImpl for CheckedBinary {
                         DataType::Decimal128(p1, _),
                         DataType::Decimal128(p2, _),
                     ) => {
-                        // Two operands DuckDB holds in 64 bits give a 64-bit product, so one
-                        // past 18 digits is an overflow there, not a wider DECIMAL.
-                        let cap = if *p1 <= 18 && *p2 <= 18 {
-                            18
-                        } else {
-                            Decimal128Type::MAX_PRECISION
-                        };
-                        DataType::Decimal128((p1 + p2).min(cap), *s)
+                        // Past the sum of the widths a product is an overflow, as in DuckDB.
+                        DataType::Decimal128((p1 + p2).min(Decimal128Type::MAX_PRECISION), *s)
                     }
                     _ => t,
                 })
