@@ -2,10 +2,10 @@
 //!
 //! DuckDB casts a DECIMAL to DOUBLE directly while the unscaled integer is within 2^53, and
 //! otherwise as the integer part plus the fraction over 10^scale. Above DECIMAL(18) the unscaled
-//! value is a hugeint, which DuckDB converts as `lower + upper * 2^64`, rounding twice. arrow rounds
-//! once, correctly, and so disagreed with DuckDB in the last place on 24 of 3,011 HUGEINTs sampled,
-//! enough to move a DOUBLE fold over a delegation ledger by 16,384 wei. Modelled on DuckDB 1.5 and
-//! checked against it on 3,011 HUGEINTs and 1,458 DECIMAL(38,9)s, all equal.
+//! value is a hugeint, which DuckDB 2.0 converts to the nearest double, once (DuckDB 1.5 rounded
+//! `lower + upper * 2^64`, twice; test/sql/types/hugeint/test_hugeint_to_floating_rounding.test
+//! holds the 2.0 answers). The integer-part-plus-fraction rule for a positive scale is as in 1.5,
+//! checked against it on 1,458 DECIMAL(38,9)s.
 //!
 //! The rule runs last, after the passes that add casts of their own.
 
@@ -23,14 +23,9 @@ use datafusion_expr::{
 };
 use datafusion_optimizer::analyzer::AnalyzerRule;
 
-/// DuckDB's `Hugeint::Cast<double>`.
+/// DuckDB's `Hugeint::Cast<double>`: the nearest double, rounded once.
 fn hugeint(v: i128) -> f64 {
-    let (upper, lower) = ((v >> 64) as i64, v as u64);
-    if upper == -1 {
-        -((u64::MAX - lower) as f64) - 1.0
-    } else {
-        lower as f64 + upper as f64 * 18446744073709551616.0
-    }
+    v as f64
 }
 
 /// DuckDB's `TryCastDecimalToFloatingPoint`, for a DECIMAL of `precision` and `scale`.
@@ -183,10 +178,14 @@ mod tests {
 
     #[test]
     fn rounds_as_duckdb_does() {
-        // Correctly rounded, this is 4.758202831081925e19; DuckDB's two roundings give ...926e19.
+        // Rounded once, to the nearest double (DuckDB 1.5 rounded twice and gave ...926e19).
         assert_eq!(
             decimal_to_double(47582028310819253533, 38, 0),
-            4.758202831081926e19
+            4.758202831081925e19
+        );
+        assert_eq!(
+            decimal_to_double(-18014398509481987, 38, 0),
+            -1.8014398509481988e16
         );
         assert_eq!(decimal_to_double(-1, 38, 0), -1.0);
         assert_eq!(decimal_to_double(1743532650, 38, 9), 1.74353265);
