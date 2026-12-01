@@ -46,6 +46,79 @@ fn at(sql: &str, lines: &[usize], line: u64, column: u64) -> Option<usize> {
     }
 }
 
+/// The end of the number written at `from`, where `_` may stand between two digits: `1_000.000_5e1_0`.
+fn number_end(b: &[u8], from: usize) -> usize {
+    let digits = |mut i: usize| {
+        while let Some(c) = b.get(i) {
+            if c.is_ascii_digit() {
+                i += 1;
+            } else if *c == b'_'
+                && i > 0
+                && b[i - 1].is_ascii_digit()
+                && b.get(i + 1).is_some_and(u8::is_ascii_digit)
+            {
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        i
+    };
+    let mut i = digits(from);
+    if b.get(i) == Some(&b'.') {
+        i = digits(i + 1);
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(b.get(i + 1), Some(b'+' | b'-')));
+        let after = digits(i + 1 + sign);
+        if after > i + 1 + sign {
+            i = after;
+        }
+    }
+    i
+}
+
+/// `sql` with each number written with digit separators, as `1_000`, written without them.
+/// DuckDB reads one `_` between digits; sqlparser ended the number at it and took the rest as an
+/// alias, so `SELECT 1_000_000` was 1.
+pub(crate) fn strip_separators(sql: &str) -> String {
+    if !sql.contains('_') || !sql.bytes().any(|b| b.is_ascii_digit()) {
+        return sql.to_string();
+    }
+    let Ok(tokens) = Tokenizer::new(&Duck, sql).tokenize_with_location() else {
+        return sql.to_string();
+    };
+    let lines = offsets(sql);
+    let b = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut copied = 0;
+    for t in &tokens {
+        if !matches!(t.token, Token::Number(..)) {
+            continue;
+        }
+        let Some(from) = at(sql, &lines, t.span.start.line, t.span.start.column) else {
+            return sql.to_string();
+        };
+        if from < copied
+            || b.get(from) == Some(&b'0')
+                && matches!(
+                    b.get(from + 1),
+                    Some(b'x' | b'X' | b'b' | b'B' | b'o' | b'O')
+                )
+        {
+            continue;
+        }
+        let to = number_end(b, from);
+        if sql[from..to].contains('_') {
+            out.push_str(&sql[copied..from]);
+            out.push_str(&sql[from..to].replace('_', ""));
+            copied = to;
+        }
+    }
+    out.push_str(&sql[copied..]);
+    out
+}
+
 /// Whether the quote at `from` opens an `E'..'` literal that the tokenizer left as the word `E`.
 fn escape_prefix(sql: &str, from: usize) -> bool {
     let before = sql[..from].as_bytes();
@@ -166,6 +239,22 @@ mod tests {
         );
         assert_eq!(joined("SELECT X'48'\n'49'"), "SELECT X'4849'");
         assert_eq!(joined("SELECT 'é'\n'ü' AS x"), "SELECT 'éü' AS x");
+    }
+
+    #[test]
+    fn separators_between_digits_are_dropped() {
+        use super::strip_separators as s;
+        assert_eq!(s("SELECT 1_2, 1_000_000"), "SELECT 12, 1000000");
+        assert_eq!(s("SELECT 1_2.1_2E1_0"), "SELECT 12.12E10");
+        assert_eq!(s("SELECT 1_2e-1_0 + .5_5"), "SELECT 12e-10 + .55");
+        assert_eq!(
+            s("SELECT 1__2, 20e10_, 12._12, 0x1_F"),
+            "SELECT 1__2, 20e10_, 12._12, 0x1_F"
+        );
+        assert_eq!(
+            s("SELECT '1_2', a_1, \"1_2\", 1 -- 1_2"),
+            "SELECT '1_2', a_1, \"1_2\", 1 -- 1_2"
+        );
     }
 
     #[test]
