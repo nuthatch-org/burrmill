@@ -39,6 +39,8 @@ Engine (`burrmill`, feature `datafusion`)
 - A DOUBLE cast to FLOAT refuses a finite value past FLOAT's range (NULL under `TRY_CAST`) where it
   answered infinity.
 - A text integer with an exponent past 16 bits (`'1e-100000'::INT`) refuses, as `'1e100000'` did.
+- A text cast to a list whose element is not nullable refuses a `NULL` part like a text that is not a
+  list (NULL under `TRY_CAST`), where it failed inside the array builder (#424).
 - Cut wrong answers in DuckDB's `test/sql/function` from 151 to 117 (#420): `concat_ws` flattens
   list arguments and skips NULL elements; `substr` refuses an offset or length outside 32 bits;
   `regexp_extract` refuses a group index the pattern lacks or a non-constant one, and a NULL group
