@@ -7,6 +7,14 @@ version number promises.
 
 A release that changes any receipt in `corpus/receipts/receipts.jsonl` says which, and why, in its
 entry: a receipt someone kept stops verifying on that release (`tests/receipt_corpus.rs`).
+## Unreleased
+
+Wrong answers in DuckDB's `test/sql/types` fall from 49 to 43, and in the whole sqllogictest suite from 290 to 284 (#419):
+
+- A HUGEINT or DECIMAL(19..38, 0) cast to DOUBLE rounds once, to the nearest value, as DuckDB 2.0 does; 1.5 rounded twice.
+- The product of two DECIMALs has the operands' widths added, `DECIMAL(5,2)` for `DECIMAL(2,1) * DECIMAL(3,1)`, where Arrow's has one more.
+- `TIMESTAMPTZ` and `TIMESTAMP WITH TIME ZONE` are a timestamp in UTC, shown as `2021-11-15 02:30:00+00` and typed `TIMESTAMP WITH TIME ZONE`; they were read as a plain TIMESTAMP.
+
 
 ## 0.5.3 - 2026-12-01
 
