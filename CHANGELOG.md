@@ -28,6 +28,13 @@ The tab (`burrmill-wasm`, `demo/`)
 
 Engine (`burrmill`, feature `datafusion`)
 
+- Cut wrong answers in DuckDB's `test/sql/parser` from 19 to 1 (#426): two string literals with a
+  newline between them are one (`'foo'` newline `'bar'` is `foobar`) and on one line, past a block
+  comment or around a dollar-quoted literal are a syntax error, where the second was the first's
+  alias; `1_000_000` and `1_2.1_2E1_0` read their digit separators, and `'0x0__F'::INT` refuses a
+  doubled one; `typeof(-128)` is `INTEGER`; `SELECT 1 year` (the interval units, `filter`, `over`,
+  `escape`, `asof` and their kind) is a syntax error, as `SELECT 1 AS year` is not; and
+  `TIMESTAMP(3) WITH TIME ZONE` refuses. Left: the harness compares `1_000_000_000` as text.
 - Text cast to a list reads DuckDB's list syntax (#424): `'[a, "b,c"]'::VARCHAR[]` is two elements,
   with quotes, escapes, nested brackets and `NULL` read as DuckDB reads them, and a text that is not a
   list refuses (NULL under `TRY_CAST`). It answered one element holding the whole text. Lists of

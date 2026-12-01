@@ -105,7 +105,7 @@ Each file runs in its own process on one thread, each statement under a 30-secon
 | ordinality | 4 | 6 | 0 | 0 | 16 | 40.0% |
 | overflow | 94 | 14 | 2 | 62 | 13 | 54.7% |
 | parallelism | 31 | 5 | 1 | 1 | 131 | 81.6% |
-| parser | 203 | 177 | 19 | 150 | 584 | 37.0% |
+| parser | 224 | 178 | 1 | 146 | 584 | 40.8% |
 | peg_parser | 61 | 13 | 3 | 64 | 477 | 43.3% |
 | pg_catalog | 5 | 19 | 0 | 24 | 99 | 10.4% |
 | pivot | 97 | 145 | 0 | 57 | 64 | 32.4% |

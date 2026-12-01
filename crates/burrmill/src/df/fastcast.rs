@@ -341,7 +341,11 @@ pub(crate) fn prefixed(s: &str) -> Option<Option<u128>> {
         Some("0b" | "0B") => (2, &t[2..]),
         _ => return None,
     };
-    if digits.is_empty() || digits.starts_with('_') || digits.ends_with('_') {
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
+    {
         return Some(None);
     }
     let mut v: u128 = 0;
@@ -520,6 +524,10 @@ mod hex_tests {
         assert_eq!(prefixed("0X1f"), Some(Some(31)));
         assert_eq!(prefixed(" 0x1f"), Some(Some(31)));
         assert_eq!(prefixed("0b101"), Some(Some(5)));
+        assert_eq!(prefixed("0b1_01"), Some(Some(5)));
+        for s in ["0b0__1", "0xF__F", "0b_1", "0b1_"] {
+            assert_eq!(prefixed(s), Some(None), "{s:?}");
+        }
         assert_eq!(prefixed("0x1_f"), Some(Some(31)));
         assert_eq!(prefixed("0x"), Some(None));
         assert_eq!(prefixed("0xg1"), Some(None));

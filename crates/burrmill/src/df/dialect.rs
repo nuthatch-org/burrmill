@@ -55,6 +55,8 @@ pub(crate) fn parse_statements_until(
     let expanded = crate::listcomp::before_parse(sql);
     super::depth::refuse_deep_tokens(&expanded)?;
     refuse_join_syntax(&expanded)?;
+    let expanded = super::literals::strip_separators(&expanded);
+    let expanded = super::literals::join_adjacent(&expanded)?;
     let (expanded, asof_at) = super::asof::blank(&expanded);
     let parsed = bounded(&expanded, token, || {
         DFParser::parse_sql_with_dialect(expanded.as_str(), &Duck)
@@ -403,6 +405,52 @@ pub fn parse(
     Ok((stmt, names))
 }
 
+/// Words DuckDB does not take as a column alias without `AS` (bare_label_keyword.list leaves them
+/// out): units that trail an interval, and the keywords that trail an expression, a call or a type, but `EXPORT_STATE`, which the rewrite refuses by name.
+const NOT_BARE_LABELS: &[&str] = &[
+    "year",
+    "years",
+    "month",
+    "months",
+    "day",
+    "days",
+    "hour",
+    "hours",
+    "minute",
+    "minutes",
+    "second",
+    "seconds",
+    "millisecond",
+    "milliseconds",
+    "microsecond",
+    "microseconds",
+    "week",
+    "weeks",
+    "quarter",
+    "quarters",
+    "decade",
+    "decades",
+    "century",
+    "centuries",
+    "millennium",
+    "millennia",
+    "filter",
+    "over",
+    "within",
+    "ignore",
+    "respect",
+    "escape",
+    "varying",
+    "precision",
+    "without",
+    "exclude",
+    "replace",
+    "rename",
+    "at",
+    "asof",
+    "positional",
+];
+
 /// DuckDB's dialect with `IS [NOT] DISTINCT FROM` bound as DuckDB binds it. sqlparser reads its
 /// right side as a whole expression, so `a IS DISTINCT FROM b OR c = d` became
 /// `a IS DISTINCT FROM (b OR c = d)`; here it stops where `IS` does, as in Postgres.
@@ -448,6 +496,46 @@ impl sqlparser::dialect::Dialect for Duck {
         supports_select_wildcard_replace,
         supports_comma_separated_trim,
     );
+
+    /// DuckDB takes no bare alias that is a word which may follow an expression, a call, a type or
+    /// a star: `SELECT 1 year` is a syntax error, `SELECT 1 AS year` and `"year"` are not.
+    fn is_select_item_alias(
+        &self,
+        explicit: bool,
+        kw: &sqlparser::keywords::Keyword,
+        parser: &mut sqlparser::parser::Parser,
+    ) -> bool {
+        if explicit {
+            return true;
+        }
+        if let sqlparser::tokenizer::Token::Word(w) = &parser.get_current_token().token
+            && w.quote_style.is_none()
+            && NOT_BARE_LABELS.contains(&w.value.to_ascii_lowercase().as_str())
+        {
+            return false;
+        }
+        // `f(x) EXPORT_STATE` is read as an alias and refused by name afterwards; after anything
+        // but a call it is a syntax error.
+        if let sqlparser::tokenizer::Token::Word(w) = &parser.get_current_token().token
+            && w.quote_style.is_none()
+            && w.value.eq_ignore_ascii_case("export_state")
+        {
+            let mut i = parser.index().saturating_sub(2);
+            while i > 0
+                && matches!(
+                    parser.token_at(i).token,
+                    sqlparser::tokenizer::Token::Whitespace(_)
+                )
+            {
+                i -= 1;
+            }
+            return matches!(
+                parser.token_at(i).token,
+                sqlparser::tokenizer::Token::RParen
+            );
+        }
+        DuckDbDialect {}.is_select_item_alias(explicit, kw, parser)
+    }
 
     /// `last_value(x IGNORE NULLS)`, as DuckDB spells it; sqlparser's DuckDB dialect only reads it
     /// after the call.
@@ -1247,6 +1335,37 @@ pub const DUCKDB_SPELLINGS: &[&str] = &[
 /// DuckDB's names for functions DataFusion has under another: the date-part shorthands
 /// (`year(t)` is `date_part('year', t)`), `regexp_matches`, which is `regexp_like`, and the
 /// aggregates `first` and `last`, which are `first_value` and `last_value`, NULLs included.
+/// DuckDB types an integer literal by its size: `typeof(-128)` is `INTEGER` and only a magnitude past
+/// 2147483647 is `BIGINT`, where every literal here is 64 bits wide. Said for the literal in
+/// `typeof` alone, as a cast it names; every other use of a literal keeps its width.
+fn typeof_literal(f: &mut sq::Function) {
+    fn small(e: &SqlExpr) -> bool {
+        match e {
+            SqlExpr::Nested(e)
+            | SqlExpr::UnaryOp {
+                op: sq::UnaryOperator::Minus | sq::UnaryOperator::Plus,
+                expr: e,
+            } => small(e),
+            SqlExpr::Value(v) => {
+                matches!(&v.value, sq::Value::Number(n, false) if n.parse::<u32>().is_ok_and(|n| n <= i32::MAX as u32))
+            }
+            _ => false,
+        }
+    }
+    if let sq::FunctionArguments::List(l) = &mut f.args
+        && let [sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(a))] = l.args.as_mut_slice()
+        && small(a)
+    {
+        *a = SqlExpr::Cast {
+            kind: sq::CastKind::Cast,
+            expr: Box::new(a.clone()),
+            data_type: SqlType::Int(None),
+            array: false,
+            format: None,
+        };
+    }
+}
+
 fn rename_function(f: &mut sq::Function) {
     let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
         return;
@@ -1254,6 +1373,10 @@ fn rename_function(f: &mut sq::Function) {
     let lower = name.value.to_ascii_lowercase();
     if matches!(lower.as_str(), "arg_max" | "max_by" | "arg_min" | "min_by") {
         arg_extreme(f, lower.ends_with("max") || lower == "max_by");
+        return;
+    }
+    if lower == "typeof" {
+        typeof_literal(f);
         return;
     }
     if lower == "struct_pack" {
@@ -2160,6 +2283,9 @@ fn type_error(t: &SqlType) -> Option<String> {
             Some("Binder Error: precision for type float must be less than 54 bits".into())
         }
         SqlType::Decimal(_) | SqlType::Numeric(_) | SqlType::Dec(_) => decimal_error(t),
+        SqlType::Timestamp(Some(_), sq::TimezoneInfo::WithTimeZone | sq::TimezoneInfo::Tz) => {
+            Some("Parser Error: TIMESTAMP WITH TIME ZONE does not take a precision".into())
+        }
         SqlType::Int(Some(_)) | SqlType::Integer(Some(_)) => {
             Some("Parser Error: syntax error at or near \"(\"".into())
         }
