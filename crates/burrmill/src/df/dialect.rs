@@ -514,7 +514,7 @@ impl sqlparser::dialect::Dialect for Duck {
         }
     }
 
-    /// `^@` binds as DuckDB binds it; `GLOB` too, so it can be refused by name.
+    /// `^@` and `^` bind as DuckDB binds them; `GLOB` too, so it can be refused by name.
     fn get_next_precedence(
         &self,
         parser: &sqlparser::parser::Parser,
@@ -522,6 +522,8 @@ impl sqlparser::dialect::Dialect for Duck {
         use sqlparser::dialect::Precedence;
         match &parser.peek_token().token {
             sqlparser::tokenizer::Token::CaretAt => Some(Ok(self.prec_value(Precedence::Like))),
+            // `^` binds tighter than `*`, as DuckDB's power does.
+            sqlparser::tokenizer::Token::Caret => Some(Ok(self.prec_value(Precedence::AtTz))),
             sqlparser::tokenizer::Token::Word(w)
                 if w.quote_style.is_none() && w.value.eq_ignore_ascii_case("glob") =>
             {
@@ -3013,6 +3015,21 @@ impl VisitorMut for Rewriter {
                     root: Box::new(root),
                     access_chain,
                 };
+            }
+            // DuckDB's `^` is the power of two DOUBLEs; the parser reads it as bitwise XOR.
+            SqlExpr::BinaryOp {
+                left,
+                op: BinaryOperator::BitwiseXor,
+                right,
+            } => {
+                let double = |x: &SqlExpr| SqlExpr::Cast {
+                    kind: sq::CastKind::Cast,
+                    expr: Box::new(x.clone()),
+                    data_type: SqlType::Double(ExactNumberInfo::None),
+                    array: false,
+                    format: None,
+                };
+                *e = call("power", vec![double(left), double(right)]);
             }
             SqlExpr::BinaryOp {
                 left,

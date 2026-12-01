@@ -292,7 +292,7 @@ pub fn duck_number(s: &str) -> Option<DuckNumber> {
             if digits.is_empty() || !part(digits) {
                 return None;
             }
-            (&t[..i], e.replace('_', "").parse::<i32>().ok()?)
+            (&t[..i], e.replace('_', "").parse::<i16>().ok()?)
         }
         None => (t, 0),
     };
@@ -306,7 +306,7 @@ pub fn duck_number(s: &str) -> Option<DuckNumber> {
         .filter(|&c| c != '_')
         .map(|c| c as u8 - b'0')
         .collect();
-    let point = exp as i64 - frac.chars().filter(|&c| c != '_').count() as i64;
+    let point = i64::from(exp) - frac.chars().filter(|&c| c != '_').count() as i64;
     if point >= 0 {
         return Some(DuckNumber {
             neg,
