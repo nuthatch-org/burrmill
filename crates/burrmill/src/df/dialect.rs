@@ -406,7 +406,7 @@ pub fn parse(
 }
 
 /// Words DuckDB does not take as a column alias without `AS` (bare_label_keyword.list leaves them
-/// out): units that trail an interval, and the keywords that trail an expression, a call or a type.
+/// out): units that trail an interval, and the keywords that trail an expression, a call or a type, but `EXPORT_STATE`, which the rewrite refuses by name.
 const NOT_BARE_LABELS: &[&str] = &[
     "year",
     "years",
@@ -437,7 +437,6 @@ const NOT_BARE_LABELS: &[&str] = &[
     "filter",
     "over",
     "within",
-    "export_state",
     "ignore",
     "respect",
     "escape",
@@ -514,6 +513,26 @@ impl sqlparser::dialect::Dialect for Duck {
             && NOT_BARE_LABELS.contains(&w.value.to_ascii_lowercase().as_str())
         {
             return false;
+        }
+        // `f(x) EXPORT_STATE` is read as an alias and refused by name afterwards; after anything
+        // but a call it is a syntax error.
+        if let sqlparser::tokenizer::Token::Word(w) = &parser.get_current_token().token
+            && w.quote_style.is_none()
+            && w.value.eq_ignore_ascii_case("export_state")
+        {
+            let mut i = parser.index().saturating_sub(2);
+            while i > 0
+                && matches!(
+                    parser.token_at(i).token,
+                    sqlparser::tokenizer::Token::Whitespace(_)
+                )
+            {
+                i -= 1;
+            }
+            return matches!(
+                parser.token_at(i).token,
+                sqlparser::tokenizer::Token::RParen
+            );
         }
         DuckDbDialect {}.is_select_item_alias(explicit, kw, parser)
     }
