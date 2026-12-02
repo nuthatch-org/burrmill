@@ -10,19 +10,22 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## 0.5.4 - 2026-12-02
 
-Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.3 (#490, #491, #492):
+Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.3 (#487, #490, #491, #492):
 
 - Wrong answers in DuckDB v2.0.1's sqllogictest suite fall from 376 at 0.5.3 to 264 (the committed baseline, `docs/bench/sqllogictest-baseline.tsv`).
+- `test/sql/cast`: wrong answers fall from 83 to 0 (#487).
 - Parser tests: wrong answers fall from 19 to 1 (#491).
 - `test/sql/types`: wrong answers fall from 49 to 43 (#490).
 - Explicit MARK join conditions DuckDB cannot plan are refused in DuckDB's own words (#492).
 - Receipts made on 0.5.3 do not verify on 0.5.4: the engine string is now "burrmill 0.5.4".
 
+Engine (`burrmill`, feature `datafusion`)
+
 An explicit MARK join whose condition DuckDB 2.0.1 itself cannot plan (a conjunction with an ordering comparison or `IS DISTINCT FROM`, an `OR`, a `NOT`) fails with DuckDB's words, `Unsupported explicit MARK join conditions`, where it was refused as unsupported syntax. Other `JOIN BY (TYPE MARK)` joins are still refused by name. In `test/sql/join` passes rise from 1178 to 1184, with wrong answers unchanged at 1 (#423):
 
 - The one wrong, `asof/test_asof_join_doubles.test:296`, is the file's own expectation: DuckDB 2.0.1 returns the NULL row first under `ORDER BY ... NULLS FIRST`, as burrmill does, and the file lists it last.
 
-Wrong answers in DuckDB's `test/sql/types` fall from 49 to 43, (#419):
+In `test/sql/types`, wrong answers fall from 49 to 43 (#419):
 
 - A HUGEINT or DECIMAL(19..38, 0) cast to DOUBLE rounds once, to the nearest value, as DuckDB 2.0 does; 1.5 rounded twice.
 - The product of two DECIMALs has the operands' widths added, `DECIMAL(5,2)` for `DECIMAL(2,1) * DECIMAL(3,1)`, where Arrow's has one more.
