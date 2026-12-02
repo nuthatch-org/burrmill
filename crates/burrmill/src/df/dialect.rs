@@ -1367,6 +1367,7 @@ fn rewrite(stmt: &mut DfStatement, known: &Known, names: &mut [Option<String>]) 
     let mut rw = Rewriter {
         refused: None,
         binder: None,
+        windows: Vec::new(),
         lambda: vec![],
         known,
         ctes,
@@ -1393,6 +1394,8 @@ struct Rewriter {
     ctes: std::collections::HashSet<String>,
     /// The relations of the `SELECT`s the walk is inside, for `COUNT(t.*)`.
     counts: super::rowcounts::Frames,
+    /// The named windows of the `SELECT`s the walk is inside, innermost last.
+    windows: Vec<super::namedwindow::Scope>,
 }
 
 struct CteNames<'a>(&'a mut std::collections::HashSet<String>);
@@ -3215,6 +3218,13 @@ impl VisitorMut for Rewriter {
 
     fn pre_visit_select(&mut self, s: &mut sq::Select) -> ControlFlow<()> {
         self.counts.enter_select(s);
+        match super::namedwindow::scope(s) {
+            Ok(scope) => self.windows.push(scope),
+            Err(why) => {
+                self.binder = Some(why);
+                return ControlFlow::Break(());
+            }
+        }
         name_null_separators(s);
         match export_state(s).and_then(|()| distinct_on(s)) {
             Ok(()) => {}
@@ -3232,6 +3242,7 @@ impl VisitorMut for Rewriter {
 
     fn post_visit_select(&mut self, _: &mut sq::Select) -> ControlFlow<()> {
         self.counts.leave_select();
+        self.windows.pop();
         ControlFlow::Continue(())
     }
 
@@ -3376,6 +3387,12 @@ impl VisitorMut for Rewriter {
         }
         if let SqlExpr::Function(f) = e {
             if let Some(sq::WindowType::WindowSpec(w)) = f.over.as_mut() {
+                if let Some(scope) = self.windows.last()
+                    && let Err(why) = super::namedwindow::merge(w, scope)
+                {
+                    self.binder = Some(why);
+                    return ControlFlow::Break(());
+                }
                 nulls_last(&mut w.order_by);
             }
             if let sq::FunctionArguments::List(l) = &mut f.args {
