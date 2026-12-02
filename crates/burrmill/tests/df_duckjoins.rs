@@ -257,3 +257,24 @@ fn explicit_join_types_and_nearest_joins_are_refused_by_name() {
     );
     assert_eq!(got, vec![json!({"nearest": 1, "type": 2})]);
 }
+
+/// `USING KEY` in a recursive CTE header is refused by name; sqlparser has no such clause
+/// (test/sql/cte/recursive_cte_column_pruning.test:113).
+#[test]
+fn using_key_in_a_cte_header_is_refused_by_name() {
+    let e = Engine::open_empty().unwrap();
+    for sql in [
+        "WITH RECURSIVE t(a, b) USING KEY (a) AS (SELECT 1, 2 UNION SELECT a, b + 1 FROM t WHERE b < 3) SELECT * FROM t",
+        "with recursive t(a) using key (a) as (select 1) select * from t",
+    ] {
+        let err = e.sql(sql).unwrap_err().to_string();
+        assert!(err.contains("USING KEY is not supported"), "{sql}: {err}");
+    }
+    // A column called key, a string and a comment are no clause.
+    let got = rows(
+        &e,
+        "WITH a(key) AS (VALUES (1)), b(key) AS (VALUES (1)) \
+         SELECT 'USING KEY (x) AS' AS s, a.key FROM a JOIN b USING (key) -- USING KEY (k) AS",
+    );
+    assert_eq!(got, vec![json!({"s": "USING KEY (x) AS", "key": 1})]);
+}

@@ -177,7 +177,7 @@ pub(crate) fn parse_written(sql: &str) -> Result<Vec<sq::Statement>> {
 fn refuse_join_syntax(sql: &str) -> Result<()> {
     use sqlparser::keywords::Keyword;
     use sqlparser::tokenizer::{Token, Tokenizer};
-    if !may_hold_keyword(sql, &["positional", "nearest", "type"]) {
+    if !may_hold_keyword(sql, &["positional", "nearest", "type", "key"]) {
         return Ok(());
     }
     let Ok(tokens) = Tokenizer::new(&Duck, sql).tokenize() else {
@@ -211,6 +211,18 @@ fn refuse_join_syntax(sql: &str) -> Result<()> {
         "right_anti",
     ];
     for i in 0..words.len() {
+        // `WITH RECURSIVE t(a) USING KEY (a) AS (...)`: the key list sits between the header and `AS`.
+        if keyword(i, Keyword::USING)
+            && bare(i + 1, "key")
+            && matches!(words.get(i + 2), Some(Token::LParen))
+            && using_key_header(&words[i + 2..])
+        {
+            return Err(BurrmillError::Parse(
+                "USING KEY is not supported here".into(),
+            ));
+        }
+    }
+    for i in 0..words.len() {
         let refused = if bare(i, "positional") && keyword(i + 1, Keyword::JOIN) {
             "POSITIONAL JOIN".to_string()
         } else if keyword(i, Keyword::JOIN)
@@ -237,6 +249,26 @@ fn refuse_join_syntax(sql: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Whether `words`, starting at a `(`, is a balanced list followed by `AS`: a CTE header's key list.
+fn using_key_header(words: &[&sqlparser::tokenizer::Token]) -> bool {
+    use sqlparser::keywords::Keyword;
+    use sqlparser::tokenizer::Token;
+    let mut depth = 0i32;
+    for (n, t) in words.iter().enumerate() {
+        match t {
+            Token::LParen => depth += 1,
+            Token::RParen => {
+                depth -= 1;
+                if depth == 0 {
+                    return matches!(words.get(n + 1), Some(Token::Word(w)) if w.keyword == Keyword::AS);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// DuckDB's own words for an explicit MARK join whose condition it cannot plan.
