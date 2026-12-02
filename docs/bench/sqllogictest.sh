@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # DuckDB's sqllogictest suite against Burrmill (#386). Fetches DuckDB's test/sql at TAG, as data and
 # into a temporary directory, runs every .test file through the sqllogictest example, and holds the
-# per-directory counts to docs/bench/sqllogictest-baseline.tsv. Nothing of DuckDB's is committed.
+# per-directory counts to docs/bench/sqllogictest-baseline.tsv and every passing record to
+# docs/bench/sqllogictest-passes.tsv. Nothing of DuckDB's is committed.
 #
 #   docs/bench/sqllogictest.sh            run, and fail if any directory's wrong answers rose or
-#                                         its passes fell (what CI runs)
+#                                         any passing record stopped passing (what CI runs)
 #   docs/bench/sqllogictest.sh --update   run, and rewrite the baseline and docs/bench/sqllogictest.md
 #
 # DUCKDB_DIR=<checkout at TAG> reuses a checkout rather than fetching one. SLT_JOBS sets how many
