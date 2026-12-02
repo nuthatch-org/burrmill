@@ -2,9 +2,9 @@
 #
 # `burrmill`'s default graph is pure Rust - no DuckDB, no DataFusion, no C++. DataFusion enters
 # only behind the optional `datafusion` feature (roadmap 6.0 route C). `burrmill-bench` is where
-# the oracles live, and it is `publish = false` precisely so that the incumbent engines we are
-# measuring against can never reach the release graph. RFC-0042 §3a's binary rule, expressed as a
-# workspace layout rather than as a promise.
+# the oracles live, and it is `publish = false` precisely so that the engines we are measuring
+# against can never reach the release graph. DuckDB is in no graph at all; the bench runs its CLI
+# (#496). RFC-0042 §3a's binary rule, expressed as a workspace layout rather than as a promise.
 #
 # `burrmill-ingest` is the browser tab's reader (docs/browser.md). It never depends on the engine, so nuthatch can take the
 # reader without taking the query layer. `burrmill-wasm` is the JS package for the

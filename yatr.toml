@@ -52,7 +52,7 @@ sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "vendor/**", "corp
 watch = ["crates/burrmill/**"]
 
 [tasks.bench-lint]
-desc = "Clippy on the bench, which builds a bundled DuckDB"
+desc = "Clippy on the bench, which builds the umbrella DataFusion"
 run = ["cargo clippy --locked -p burrmill-bench --all-targets --all-features -- -D warnings"]
 sources = ["crates/burrmill/**", "crates/burrmill-bench/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
