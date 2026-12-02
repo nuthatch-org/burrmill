@@ -67,6 +67,7 @@ mod doubletext;
 mod duckfns;
 pub mod encode;
 mod errors;
+mod exclude;
 mod extreme;
 mod fastcast;
 mod files;

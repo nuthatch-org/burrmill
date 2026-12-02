@@ -55,6 +55,7 @@ pub(crate) fn parse_statements_until(
     let expanded = crate::listcomp::before_parse(sql);
     super::depth::refuse_deep_tokens(&expanded)?;
     refuse_join_syntax(&expanded)?;
+    let expanded = super::exclude::blank(&expanded).map_err(BurrmillError::Parse)?;
     let expanded = super::literals::strip_separators(&expanded);
     let expanded = super::literals::join_adjacent(&expanded)?;
     let (expanded, asof_at) = super::asof::blank(&expanded);
