@@ -6,8 +6,8 @@
 //! many threads, DuckDB through `CREATE TABLE AS SELECT * FROM read_csv(...)`.
 //!
 //! `BYTES` of CSV (1,000,000,000), `THREADS` (8), `RUNS` (3), `BUDGET` in bytes (4 GiB, the CLI's
-//! default `--memory`). `DUCKDB=<path to the duckdb CLI>` runs DuckDB as that CLI rather than the
-//! bundled library, for its answer and its times (`duckcli`, #414).
+//! default `--memory`). `DUCKDB=<path to the duckdb CLI>` runs DuckDB as that CLI, for its answer
+//! and its times (`duckcli`, #414); without it only Burrmill is timed.
 
 use std::io::Write;
 use std::path::Path;
@@ -104,75 +104,61 @@ pub fn run() -> anyhow::Result<()> {
         .map(|f| format!("{} {}", f.name(), f.data_type()))
         .collect();
     drop((all, engine));
-    let duck_cli = std::env::var("DUCKDB").ok();
-    let duck = duckdb::Connection::open_in_memory()?;
-    duck.execute_batch(&format!("SET threads = {threads};"))?;
-    let duck_version = match &duck_cli {
-        Some(bin) => format!("CLI {bin}, {}", crate::duckcli::version(bin)?),
-        None => duck.query_row("SELECT version()", [], |r| r.get::<_, String>(0))?,
-    };
-    // DuckDB reads the amount as DOUBLE; summed as the two-place decimal it was written as.
-    let parity = statement(
-        &format!("read_csv('{shown}')"),
-        "CAST(amount AS DECIMAL(18,2))",
-    );
-    let theirs: Vec<String> = match &duck_cli {
-        None => duck.query_row(&parity, [], |r| {
-            (0..COLUMNS).map(|i| r.get::<_, String>(i)).collect()
-        })?,
-        Some(bin) => {
-            // Named c0 to c6, so the row's columns can be taken in order.
-            let names: Vec<String> = (0..COLUMNS).map(|i| format!("c{i}")).collect();
-            let named = format!("SELECT * FROM ({parity}) AS s({})", names.join(", "));
-            let rows = crate::duckcli::rows(bin, &format!("SET threads = {threads};"), &named)
-                .map_err(|e| anyhow::anyhow!("DuckDB: {e}"))?;
-            anyhow::ensure!(rows.len() == 1, "DuckDB gave {} rows", rows.len());
-            let row: serde_json::Value = serde_json::from_str(&rows[0])?;
-            names
-                .iter()
-                .map(|c| row.get(c).and_then(|v| v.as_str()).map(str::to_string))
-                .collect::<Option<_>>()
-                .ok_or_else(|| anyhow::anyhow!("DuckDB's answer is not text: {}", rows[0]))?
-        }
-    };
-    anyhow::ensure!(
-        ours == theirs,
-        "the answers differ: burrmill {ours:?}, duckdb {theirs:?}"
-    );
-    let answer = ours;
-
     let ours_at = |n: usize| {
         best(runs, || {
             open(n)?;
             Ok(())
         })
     };
+    let duck = match std::env::var("DUCKDB").ok() {
+        None => None,
+        Some(bin) => {
+            let version = crate::duckcli::version(&bin)?;
+            // DuckDB reads the amount as DOUBLE; summed as the two-place decimal it was written as.
+            let parity = statement(
+                &format!("read_csv('{shown}')"),
+                "CAST(amount AS DECIMAL(18,2))",
+            );
+            // Named c0 to c6, so the row's columns can be taken in order.
+            let names: Vec<String> = (0..COLUMNS).map(|i| format!("c{i}")).collect();
+            let named = format!("SELECT * FROM ({parity}) AS s({})", names.join(", "));
+            let rows = crate::duckcli::rows(&bin, &format!("SET threads = {threads};"), &named)
+                .map_err(|e| anyhow::anyhow!("DuckDB: {e}"))?;
+            anyhow::ensure!(rows.len() == 1, "DuckDB gave {} rows", rows.len());
+            let row: serde_json::Value = serde_json::from_str(&rows[0])?;
+            let theirs: Vec<String> = names
+                .iter()
+                .map(|c| row.get(c).and_then(|v| v.as_str()).map(str::to_string))
+                .collect::<Option<_>>()
+                .ok_or_else(|| anyhow::anyhow!("DuckDB's answer is not text: {}", rows[0]))?;
+            anyhow::ensure!(
+                ours == theirs,
+                "the answers differ: burrmill {ours:?}, duckdb {theirs:?}"
+            );
+            Some((bin, version))
+        }
+    };
+    let answer = ours;
+
     let ours = ours_at(threads)?;
     let ours_one = ours_at(1)?;
-    let duck_at = |n: usize| -> anyhow::Result<Duration> {
-        if let Some(bin) = &duck_cli {
-            return crate::duckcli::best(
-                bin,
-                &format!("SET threads = {n};"),
-                &[
-                    &format!("CREATE OR REPLACE TABLE t AS SELECT * FROM read_csv('{shown}')"),
-                    "DROP TABLE t",
-                ],
-                runs,
-            )
-            .map(|(d, _)| d)
-            .map_err(|e| anyhow::anyhow!("DuckDB: {e}"));
-        }
-        duck.execute_batch(&format!("SET threads = {n};"))?;
-        best(runs, || {
-            duck.execute_batch(&format!(
-                "CREATE OR REPLACE TABLE t AS SELECT * FROM read_csv('{shown}'); DROP TABLE t;"
-            ))?;
-            Ok(())
-        })
+    let duck_at = |bin: &str, n: usize| -> anyhow::Result<Duration> {
+        crate::duckcli::best(
+            bin,
+            &format!("SET threads = {n};"),
+            &[
+                &format!("CREATE OR REPLACE TABLE t AS SELECT * FROM read_csv('{shown}')"),
+                "DROP TABLE t",
+            ],
+            runs,
+        )
+        .map(|(d, _)| d)
+        .map_err(|e| anyhow::anyhow!("DuckDB: {e}"))
     };
-    let theirs = duck_at(threads)?;
-    let theirs_one = duck_at(1)?;
+    let theirs = match &duck {
+        Some((bin, _)) => Some((duck_at(bin, threads)?, duck_at(bin, 1)?)),
+        None => None,
+    };
 
     let mb = size as f64 / 1e6;
     let line = |who: &str, d: Duration| {
@@ -186,20 +172,28 @@ pub fn run() -> anyhow::Result<()> {
         "CSV of {size} bytes, {rows} rows, best of {runs}; burrmill budget {} MiB",
         memory >> 20
     );
-    println!("duckdb: {duck_version}");
+    match &duck {
+        Some((bin, version)) => println!("duckdb: CLI {bin}, {version}"),
+        None => println!("duckdb: not run; set DUCKDB=<path to the duckdb CLI>"),
+    }
     println!("burrmill types: {}", types.join(", "));
-    println!("answers agree: {answer:?}");
+    match theirs {
+        Some(_) => println!("answers agree: {answer:?}"),
+        None => println!("answer: {answer:?}"),
+    }
     line(
         &format!("burrmill EngineBuilder::csv ({threads} threads)"),
         ours,
     );
-    line(&format!("duckdb read_csv ({threads} threads)"), theirs);
     line("burrmill EngineBuilder::csv (1 thread)", ours_one);
-    line("duckdb read_csv (1 thread)", theirs_one);
-    println!(
-        "burrmill / duckdb: {:.2} at {threads} threads, {:.2} at 1",
-        ours.as_secs_f64() / theirs.as_secs_f64(),
-        ours_one.as_secs_f64() / theirs_one.as_secs_f64()
-    );
+    if let Some((theirs, theirs_one)) = theirs {
+        line(&format!("duckdb read_csv ({threads} threads)"), theirs);
+        line("duckdb read_csv (1 thread)", theirs_one);
+        println!(
+            "burrmill / duckdb: {:.2} at {threads} threads, {:.2} at 1",
+            ours.as_secs_f64() / theirs.as_secs_f64(),
+            ours_one.as_secs_f64() / theirs_one.as_secs_f64()
+        );
+    }
     Ok(())
 }

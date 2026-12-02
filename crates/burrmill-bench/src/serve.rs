@@ -7,25 +7,16 @@
 //! mutex. Burrmill takes no global lock, so this ought to be the easiest headline in the project -
 //! which is exactly why it gets measured rather than asserted.
 //!
-//! Three arms, because "DuckDB is slow under load" is only true of one way of embedding it and
-//! saying so without the other would be the kind of flattering comparison this repo spends its time
-//! catching:
+//! The DuckDB arms, `duck_shared` and `duck_multi`, left with DuckDB (#496). Two arms remain:
 //!
-//! - **`duck_shared`** - one `Connection` behind a `Mutex`, which is what nuthatch actually does and
-//!   what #986 measured. The mutex is the finding, not a handicap invented here.
-//! - **`duck_multi`** - one database, one connection per client via `try_clone`. This is DuckDB's
-//!   own concurrent model and the fair comparison. The first version opened a fresh
-//!   `Connection::open_in_memory()` per client, which is a fresh **database** per client - four
-//!   independent DuckDB instances with eight threads each, rather than one server with four
-//!   clients. It read as DuckDB scaling beautifully and was a strawman in its favour, caught on the
-//!   first run because four clients produced 221 qps against eight threads' worth of work.
 //! - **`burrmill`** - one handle, cloned. It holds an `Arc<ThreadPool>` of `max_threads`, so every
 //!   client shares **one** eight-thread pool however many clients there are. That is the serving
 //!   model the thread budget was chosen for (roadmap 1.2c), and if the choice was wrong this is
 //!   where it shows.
+//! - **`engine`** - one `burrmill::Engine` shared by every client, as a server holds it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const SQL: &str = "SELECT addr, SUM(d) AS net FROM (\
@@ -88,10 +79,7 @@ impl Sample {
     }
 }
 
-/// One client's work: a closure it calls in a loop.
-///
-/// Built by the caller **before** the threads start, because `duckdb::Connection` is `Send` but not
-/// `Sync`: a client's connection has to be moved into its thread rather than shared into it.
+/// One client's work: a closure it calls in a loop, built by the caller before the threads start.
 type Runner = Box<dyn FnMut() -> anyhow::Result<usize> + Send>;
 
 /// Run one thread per runner for `secs` and collect every latency.
@@ -108,8 +96,8 @@ fn drive(secs: f64, runners: Vec<Runner>) -> Sample {
             let stop = stop.clone();
             handles.push(scope.spawn(move || {
                 let mut lat = Vec::new();
-                // One untimed call first: the first query on a fresh DuckDB connection binds the
-                // Parquet view, and charging that to the sweep would measure setup.
+                // One untimed call first: the first query reads the footers, and charging that to
+                // the sweep would measure setup.
                 //
                 // **How long that took is recorded**, because a client still inside its warm-up when
                 // the window closes reports zero queries and reads as starved. Whether "served
@@ -149,29 +137,6 @@ fn drive(secs: f64, runners: Vec<Runner>) -> Sample {
         per_client,
         warmups,
     }
-}
-
-fn duck_conn(dir: &str) -> anyhow::Result<duckdb::Connection> {
-    let conn = duckdb::Connection::open_in_memory()?;
-    conn.execute_batch(&format!(
-        "SET threads TO {};",
-        crate::oracles::thread_budget()
-    ))?;
-    conn.execute_batch(&format!(
-        "CREATE VIEW t AS SELECT * FROM read_parquet('{dir}/*.parquet');"
-    ))?;
-    Ok(conn)
-}
-
-fn duck_query(conn: &duckdb::Connection) -> anyhow::Result<usize> {
-    let sql = SQL.replace("SUM(d) AS net", "SUM(d)::VARCHAR AS net");
-    let mut stmt = conn.prepare(&sql)?;
-    let mut n = 0usize;
-    let mut rows = stmt.query([])?;
-    while rows.next()?.is_some() {
-        n += 1;
-    }
-    Ok(n)
 }
 
 pub fn run(dir: &str) -> anyhow::Result<()> {
@@ -218,12 +183,6 @@ pub fn run(dir: &str) -> anyhow::Result<()> {
         hosted == ours,
         "PARITY FAILED: Engine {hosted} rows against the fold's {ours}"
     );
-    let theirs = duck_query(&duck_conn(dir)?)?;
-    anyhow::ensure!(
-        ours == theirs,
-        "PARITY FAILED before the sweep: Burrmill {ours} rows against DuckDB's {theirs}. No \
-         throughput is reported."
-    );
     println!(
         "parity:  verified on {ours} parties, {secs}s per point, {} threads per query\n",
         crate::oracles::thread_budget()
@@ -234,23 +193,6 @@ pub fn run(dir: &str) -> anyhow::Result<()> {
     );
 
     for &n in &counts {
-        let shared = Arc::new(Mutex::new(duck_conn(dir)?));
-        let runners: Vec<Runner> = (0..n)
-            .map(|_| {
-                let c = shared.clone();
-                Box::new(move || duck_query(&c.lock().expect("poisoned"))) as Runner
-            })
-            .collect();
-        report(n, "duck_shared", &drive(secs, runners));
-
-        let base = duck_conn(dir)?;
-        let mut runners: Vec<Runner> = Vec::with_capacity(n);
-        for _ in 0..n {
-            let conn = base.try_clone()?;
-            runners.push(Box::new(move || duck_query(&conn)));
-        }
-        report(n, "duck_multi", &drive(secs, runners));
-
         let runners: Vec<Runner> = (0..n)
             .map(|_| {
                 let db = db.clone();
@@ -280,12 +222,9 @@ pub fn run(dir: &str) -> anyhow::Result<()> {
 }
 
 /// `serve-views <nest>`: the concurrency sweep over nuthatch's real authored views. Each client
-/// cycles through every view that both engines answer identically, starting at its own offset.
-/// DuckDB is its fair best here, one connection per client; Burrmill is one shared `Engine`.
+/// cycles through every view the engine answers, starting at its own offset, on one shared
+/// `Engine`.
 pub fn run_views(root: &str) -> anyhow::Result<()> {
-    // ARMS=duck or ARMS=engine runs one engine alone, so the process's peak RSS is that engine's.
-    let arms = std::env::var("ARMS").unwrap_or_else(|_| "duck,engine".into());
-    let arm = |a: &str| arms.split(',').any(|x| x.trim() == a);
     let secs: f64 = std::env::var("SECONDS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -295,40 +234,15 @@ pub fn run_views(root: &str) -> anyhow::Result<()> {
         .split(',')
         .filter_map(|s| s.trim().parse().ok())
         .collect();
-    let (conn, engine, views) = crate::engine_views::both_engines(root)?;
+    let (engine, views) = crate::engine_views::burrmill_views(root)?;
     let engine = Arc::new(engine);
     let views = Arc::new(views);
-    println!(
-        "views:   {} answered identically by both, {secs}s per point\n",
-        views.len()
-    );
+    println!("views:   {} answered, {secs}s per point\n", views.len());
     println!(
         "{:<8} {:<12} {:>8} {:>8} {:>10} {:>7}  queries per client: min..max",
         "clients", "engine", "qps", "p50_ms", "worstp99", "fair"
     );
     for &n in &counts {
-        let mut runners: Vec<Runner> = Vec::with_capacity(n);
-        for c in 0..n {
-            let conn = conn.try_clone()?;
-            let views = Arc::clone(&views);
-            let mut i = c;
-            runners.push(Box::new(move || {
-                let sql = format!("SELECT * FROM \"{}\"", views[i % views.len()]);
-                i += 1;
-                let mut stmt = conn.prepare(&sql)?;
-                let mut n = 0;
-                for b in stmt.query_arrow([])? {
-                    n += b.num_rows();
-                }
-                Ok(n)
-            }));
-        }
-        if arm("duck") {
-            report(n, "duck_multi", &drive(secs, runners));
-        }
-        if !arm("engine") {
-            continue;
-        }
         let runners: Vec<Runner> = (0..n)
             .map(|c| {
                 let e = Arc::clone(&engine);

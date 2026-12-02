@@ -1,19 +1,17 @@
 //! Every authored view, whole, on the engine Burrmill intends to rent.
 //!
-//! `views` runs the fold sub-plans Burrmill owns. This runs **every statement** in a nest's
-//! `views/*.sql` on DataFusion and on DuckDB, and asks the questions that decide whether renting
-//! is viable: does it parse, does it plan, does it agree with DuckDB, and where does the time go
-//! when it does not keep up.
+//! This runs **every statement** in a nest's `views/*.sql` on DataFusion, and asks the questions
+//! that decided whether renting is viable: does it parse, does it plan, and where does the time go.
+//! The DuckDB arm that checked each answer and timed it beside DataFusion left with DuckDB (#496);
+//! `engine-views` checks answers now.
 //!
-//! The rules are the ones the rest of the harness lives by. Both engines get an explicit file list
-//! (roadmap 1.1: a glob over a 38,429-file directory measures the directory), the same thread
-//! budget, and a footer cache - DuckDB's is off by default and worth about 9% on the curation
-//! fold, so `views` leaving it off flattered Burrmill. Parity is checked before any timing, and a
-//! statement without it is reported with the difference and never timed.
+//! The rules are the ones the rest of the harness lives by: an explicit file list (roadmap 1.1: a
+//! glob over a 38,429-file directory measures the directory), the thread budget, and a footer
+//! cache.
 //!
-//! Tables the nest declares in `schema.json` but has not sealed are registered **empty** in both
-//! engines, which is what nuthatch itself serves for them. A view over an unsealed table is still
-//! a statement the engine has to plan.
+//! Tables the nest declares in `schema.json` but has not sealed are registered **empty**, which is
+//! what nuthatch itself serves for them. A view over an unsealed table is still a statement the
+//! engine has to plan.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
@@ -21,10 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use datafusion::arrow::array::{Array, AsArray};
-use datafusion::arrow::datatypes::{
-    DataType, Decimal128Type, Field, Float32Type, Float64Type, Schema, SchemaRef,
-};
+use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::DFSchema;
@@ -78,7 +73,7 @@ pub(crate) struct Table {
 pub(crate) struct View {
     pub(crate) name: String,
     pub(crate) file: String,
-    /// The statement as authored, for DuckDB and for the parity record.
+    /// The statement as authored.
     pub(crate) text: String,
     /// The body after `AS`, which is what a serving path runs.
     pub(crate) body: String,
@@ -672,156 +667,6 @@ async fn df_session(cfg: &DfConfig, nest: &Nest, budget: usize) -> anyhow::Resul
     })
 }
 
-fn duck_session(nest: &Nest, budget: usize) -> anyhow::Result<duckdb::Connection> {
-    let conn = duckdb::Connection::open_in_memory()?;
-    conn.execute_batch(&format!(
-        "SET threads TO {budget}; SET parquet_metadata_cache = true;"
-    ))?;
-    for t in &nest.tables {
-        let dec: Vec<String> = if nest.wants_dec {
-            t.wide
-                .iter()
-                .map(|c| format!(", TRY_CAST(\"{c}\" AS HUGEINT) AS \"{c}_dec\""))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if t.files.is_empty() {
-            let cols: Vec<String> = t
-                .schema
-                .fields()
-                .iter()
-                .map(|f| {
-                    format!(
-                        "\"{}\" {}",
-                        f.name(),
-                        if *f.data_type() == DataType::UInt64 {
-                            "UBIGINT"
-                        } else {
-                            "VARCHAR"
-                        }
-                    )
-                })
-                .collect();
-            conn.execute_batch(&format!(
-                "CREATE TABLE \"{}__raw\" ({});",
-                t.name,
-                cols.join(", ")
-            ))?;
-            conn.execute_batch(&format!(
-                "CREATE VIEW \"{}\" AS SELECT *{} FROM \"{}__raw\";",
-                t.name,
-                dec.join(""),
-                t.name
-            ))?;
-        } else {
-            let list = t
-                .files
-                .iter()
-                .map(|(p, _)| format!("'{}'", p.display()))
-                .collect::<Vec<_>>()
-                .join(",");
-            conn.execute_batch(&format!(
-                "CREATE VIEW \"{}\" AS SELECT *{} FROM read_parquet([{list}]);",
-                t.name,
-                dec.join("")
-            ))?;
-        }
-    }
-    Ok(conn)
-}
-
-// ---------------------------------------------------------------------------------------------
-// Running and rendering
-
-/// One value as canonical text, so the comparison is about data and not about two libraries'
-/// formatting. Floats go through `f64` on both sides; a 128-bit integer is its digits.
-fn duck_cell(v: &duckdb::types::Value) -> String {
-    use duckdb::types::Value as V;
-    match v {
-        V::Null => "NULL".into(),
-        V::Boolean(b) => b.to_string(),
-        V::Text(t) => t.clone(),
-        V::TinyInt(n) => n.to_string(),
-        V::SmallInt(n) => n.to_string(),
-        V::Int(n) => n.to_string(),
-        V::BigInt(n) => n.to_string(),
-        V::HugeInt(n) => n.to_string(),
-        V::UTinyInt(n) => n.to_string(),
-        V::USmallInt(n) => n.to_string(),
-        V::UInt(n) => n.to_string(),
-        V::UBigInt(n) => n.to_string(),
-        V::Float(f) => (*f as f64).to_string(),
-        V::Double(f) => f.to_string(),
-        V::Decimal(d) => d.normalize().to_string(),
-        other => format!("{other:?}"),
-    }
-}
-
-fn duck_rows(conn: &duckdb::Connection, sql: &str) -> anyhow::Result<Vec<String>> {
-    let mut stmt = conn.prepare(sql)?;
-    let mut q = stmt.query([])?;
-    let mut out = Vec::new();
-    while let Some(r) = q.next()? {
-        let mut cells = Vec::new();
-        let mut i = 0;
-        while let Ok(v) = r.get::<_, duckdb::types::Value>(i) {
-            cells.push(duck_cell(&v));
-            i += 1;
-        }
-        out.push(cells.join("\u{1f}"));
-    }
-    out.sort();
-    Ok(out)
-}
-
-/// The timed DuckDB call. Arrow out, like `df_run`'s `collect`: `duck_rows` boxes, formats and sorts
-/// every cell, which charged 600k rows of client work to DuckDB alone.
-fn duck_arrow(conn: &duckdb::Connection, sql: &str) -> anyhow::Result<usize> {
-    let mut stmt = conn.prepare(sql)?;
-    Ok(stmt.query_arrow([])?.map(|b| b.num_rows()).sum())
-}
-
-fn df_rows(batches: &[RecordBatch]) -> anyhow::Result<Vec<String>> {
-    let mut out = Vec::new();
-    for b in batches {
-        let cols: Vec<Vec<String>> = b
-            .columns()
-            .iter()
-            .map(|c| -> anyhow::Result<Vec<String>> {
-                let mut v = Vec::with_capacity(c.len());
-                for i in 0..c.len() {
-                    if c.is_null(i) {
-                        v.push("NULL".into());
-                        continue;
-                    }
-                    v.push(match c.data_type() {
-                        DataType::Decimal128(_, 0) => {
-                            c.as_primitive::<Decimal128Type>().value(i).to_string()
-                        }
-                        DataType::Float64 => c.as_primitive::<Float64Type>().value(i).to_string(),
-                        DataType::Float32 => {
-                            (c.as_primitive::<Float32Type>().value(i) as f64).to_string()
-                        }
-                        _ => datafusion::arrow::util::display::array_value_to_string(c, i)?,
-                    });
-                }
-                Ok(v)
-            })
-            .collect::<anyhow::Result<_>>()?;
-        for i in 0..b.num_rows() {
-            out.push(
-                cols.iter()
-                    .map(|c| c[i].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\u{1f}"),
-            );
-        }
-    }
-    out.sort();
-    Ok(out)
-}
-
 /// Where a DataFusion run's time went. Wall for the two planning phases; the rest are the plan's
 /// own metrics summed over partitions, and since file opens are async the sums overlap and can
 /// exceed the wall total several times over. They rank costs; they do not add up to the total.
@@ -935,11 +780,10 @@ fn first_line(s: &str) -> String {
     l.chars().take(90).collect()
 }
 
-/// A view that ran on DataFusion with parity, kept so the diagnosis can run it again.
+/// A view that ran on DataFusion, kept so the diagnosis can run it again.
 struct Runnable {
     pub(crate) name: String,
     stmt: sq::Statement,
-    duck_ms: u128,
     df_ms: u128,
 }
 
@@ -964,8 +808,8 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
         if nest.wants_dec { ", _dec companions synthesised" } else { "" }
     );
 
-    // The deliberate DataFusion configuration. Statistics are off because DuckDB collects none at
-    // plan time either and a fair scan is the question; the footer cache is sized so that every
+    // The deliberate DataFusion configuration. Statistics are off, as they were when DuckDB, which
+    // collects none at plan time, was beside it; the footer cache is sized so that every
     // segment on the nest fits, because a cache that evicts under the working set is the same as
     // no cache with extra steps. The diagnosis below runs DataFusion's own defaults for comparison.
     let main_cfg = DfConfig {
@@ -973,13 +817,8 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
         collect_statistics: false,
         metadata_cache_bytes: 1 << 30,
     };
-    let duck_version: String = duckdb::Connection::open_in_memory()?.query_row(
-        "SELECT library_version FROM pragma_version()",
-        [],
-        |r| r.get(0),
-    )?;
     println!(
-        "duckdb {duck_version}: threads={budget} parquet_metadata_cache=true, explicit file lists\ndatafusion {}: target_partitions={budget} \
+        "datafusion {}: target_partitions={budget} \
          collect_statistics={} metadata_cache={}MiB ({}) enable_ident_normalization=false schema_force_view_types=true\n",
         datafusion::DATAFUSION_VERSION,
         main_cfg.collect_statistics,
@@ -987,13 +826,12 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
         main_cfg.label().trim()
     );
 
-    let duck = duck_session(&nest, budget)?;
     let df = df_session(&main_cfg, &nest, budget).await?;
     println!("registered in {} ms\n", df.register_ms);
 
     println!(
-        "{:<34} {:<10} {:<20} {:>7} {:>8} {:>8} {:>6}  {:<8} plan/list wall, footers/open/scan/agg+join/other summed ms",
-        "statement", "outcome", "rewrites", "rows", "duck_ms", "df_ms", "ratio", "dominant"
+        "{:<34} {:<10} {:<20} {:>7} {:>8}  {:<8} plan/list wall, footers/open/scan/agg+join/other summed ms",
+        "statement", "outcome", "rewrites", "rows", "df_ms", "dominant"
     );
 
     let mut runnable: Vec<Runnable> = Vec::new();
@@ -1012,23 +850,6 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
     }
 
     for v in &nest.views {
-        // DuckDB first, untimed; it is also the oracle, so a view it refuses is not a comparison.
-        let d_rows = match duck_rows(&duck, &v.body) {
-            Ok(r) => r,
-            Err(e) => {
-                note(
-                    &mut outcomes,
-                    &v.name,
-                    "duck fail",
-                    "",
-                    first_line(&e.to_string()),
-                );
-                failed.insert(v.name.clone());
-                continue;
-            }
-        };
-        duck.execute_batch(&v.text)?;
-
         let (stmt, rules) = match translate(&v.text) {
             Translated::Ok { stmt, rules } => (*stmt, rules),
             Translated::ParseFail(e) => {
@@ -1069,46 +890,14 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
                 continue;
             }
         };
-        let f_rows = df_rows(&batches)?;
-        if d_rows != f_rows {
-            let diff = d_rows
-                .iter()
-                .zip(f_rows.iter())
-                .find(|(a, b)| a != b)
-                .map(|(a, b)| {
-                    format!(
-                        "duck[{}] df[{}]",
-                        a.replace('\u{1f}', "|"),
-                        b.replace('\u{1f}', "|")
-                    )
-                })
-                .unwrap_or_default();
-            note(
-                &mut outcomes,
-                &v.name,
-                "mismatch",
-                &rules_s,
-                format!("{} rows vs {}: {}", d_rows.len(), f_rows.len(), diff),
-            );
-            failed.insert(v.name.clone());
-            continue;
-        }
+        let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
         df.ctx
             .register_table(&v.name, Arc::new(ViewTable::new(logical, None)))?;
 
-        // Parity held, so time it: both warmed by the parity pass, three interleaved repeats.
-        let (mut ds, mut fs) = (Vec::new(), Vec::new());
+        // Warmed by the first run, then three repeats.
+        let mut fs = Vec::new();
         let mut last = Breakdown::default();
         for _ in 0..REPEATS {
-            let t = Instant::now();
-            let n = duck_arrow(&duck, &v.body)?;
-            ds.push(t.elapsed().as_millis());
-            anyhow::ensure!(
-                n == d_rows.len(),
-                "{}: DuckDB returned {n} rows timed, {} at parity",
-                v.name,
-                d_rows.len()
-            );
             let (_, _, b) = df_run(&df.ctx, &stmt).await.map_err(|e| match e {
                 DfErr::Plan(m) | DfErr::Exec(m) => {
                     anyhow::anyhow!("{}: repeat failed: {m}", v.name)
@@ -1117,17 +906,15 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
             fs.push(b.total().as_millis());
             last = b;
         }
-        let (dm, fm) = (median(ds), median(fs));
-        *outcomes.entry("parity".into()).or_default() += 1;
+        let fm = median(fs);
+        *outcomes.entry("ran".into()).or_default() += 1;
         println!(
-            "{:<34} {:<10} {:<20} {:>7} {:>8} {:>8} {:>6.2}  {:<8} {}/{}/{}/{}/{}/{}/{}",
+            "{:<34} {:<10} {:<20} {:>7} {:>8}  {:<8} {}/{}/{}/{}/{}/{}/{}",
             v.name,
-            "parity",
+            "ran",
             rules_s,
-            d_rows.len(),
-            dm,
+            rows,
             fm,
-            fm as f64 / dm.max(1) as f64,
             last.dominant(),
             last.plan.as_millis(),
             last.physical.as_millis(),
@@ -1140,21 +927,15 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
         runnable.push(Runnable {
             name: v.name.clone(),
             stmt,
-            duck_ms: dm,
             df_ms: fm,
         });
     }
 
-    let (sd, sf): (u128, u128) = runnable
-        .iter()
-        .fold((0, 0), |(a, b), r| (a + r.duck_ms, b + r.df_ms));
     println!(
-        "\n{}/{} statements run on DataFusion with parity; time-weighted ratio {:.2} ({} ms DataFusion against {} ms DuckDB)",
+        "\n{}/{} statements run on DataFusion, {} ms in all",
         runnable.len(),
         nest.views.len(),
-        sf as f64 / sd.max(1) as f64,
-        sf,
-        sd
+        runnable.iter().map(|r| r.df_ms).sum::<u128>()
     );
     println!(
         "outcomes: {}",
@@ -1187,26 +968,22 @@ pub async fn run(nest_dir: &str) -> anyhow::Result<()> {
     diagnose(&nest, &runnable, budget).await
 }
 
-/// The worst ratios, re-run under every remedy on the list, against DataFusion's own defaults.
+/// The slowest statements, re-run under every remedy on the list, against DataFusion's own defaults.
 async fn diagnose(nest: &Nest, runnable: &[Runnable], budget: usize) -> anyhow::Result<()> {
     let worst_n = std::env::var("DF_WORST")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(6);
-    // A statement DuckDB answers in a millisecond has a ratio made of timer noise.
-    let mut worst: Vec<&Runnable> = runnable.iter().filter(|r| r.duck_ms >= 20).collect();
-    worst.sort_by(|a, b| {
-        let ra = a.df_ms as f64 / a.duck_ms.max(1) as f64;
-        let rb = b.df_ms as f64 / b.duck_ms.max(1) as f64;
-        rb.partial_cmp(&ra).unwrap()
-    });
+    // A statement answered in a millisecond has a time made of timer noise.
+    let mut worst: Vec<&Runnable> = runnable.iter().filter(|r| r.df_ms >= 20).collect();
+    worst.sort_by_key(|r| std::cmp::Reverse(r.df_ms));
     worst.truncate(worst_n);
 
     if worst.is_empty() {
         return Ok(());
     }
     println!(
-        "\nDIAGNOSIS: the {} worst ratios (DuckDB >= 20 ms) under each remedy, median of {REPEATS} after a warm-up, df_ms per statement",
+        "\nDIAGNOSIS: the {} slowest statements (>= 20 ms) under each remedy, median of {REPEATS} after a warm-up, df_ms per statement",
         worst.len()
     );
     println!("  DataFusion's defaults first (ListingTable, statistics on, 50 MiB footer cache); each row changes one thing.");
@@ -1267,16 +1044,6 @@ async fn diagnose(nest: &Nest, runnable: &[Runnable], budget: usize) -> anyhow::
     }
     header.push_str(&format!(" {:>7} {:>6}", "sum_ms", "ratio"));
     println!("{header}");
-    let mut duck_line = format!("{:<34} {:>7}", "duckdb", "");
-    for w in &worst {
-        duck_line.push_str(&format!(" {:>21}", w.duck_ms));
-    }
-    duck_line.push_str(&format!(
-        " {:>7} {:>6}",
-        worst.iter().map(|w| w.duck_ms).sum::<u128>(),
-        "1.00"
-    ));
-    println!("{duck_line}");
 
     let mut baseline: Option<u128> = None;
     for cfg in &configs {

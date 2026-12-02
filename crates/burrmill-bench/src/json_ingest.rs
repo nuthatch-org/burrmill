@@ -7,7 +7,9 @@
 //! through `CREATE TABLE AS SELECT * FROM read_ndjson(...)` or `read_json(..., format = 'array')`.
 //!
 //! `BYTES` of NDJSON (1,000,000,000), `THREADS` (8), `RUNS` (3), `BUDGET` in bytes (4 GiB, the
-//! CLI's default `--memory`). `json-ingest PATH` only writes the NDJSON file to `PATH`.
+//! CLI's default `--memory`). `DUCKDB=<path to the duckdb CLI>` runs DuckDB as that CLI, for its
+//! answers and its times (`duckcli`); without it only Burrmill is timed. `json-ingest PATH` only
+//! writes the NDJSON file to `PATH`.
 
 use std::io::Write;
 use std::path::Path;
@@ -90,8 +92,12 @@ pub fn run() -> anyhow::Result<()> {
     let runs = crate::env_usize("RUNS", 3);
     let memory = crate::env_usize("BUDGET", 4 << 30);
     let dir = tempfile::tempdir()?;
-    let duck = duckdb::Connection::open_in_memory()?;
+    let duck_cli = std::env::var("DUCKDB").ok();
     let mut lines = Vec::new();
+    lines.push(match &duck_cli {
+        Some(bin) => format!("duckdb: CLI {bin}, {}", crate::duckcli::version(bin)?),
+        None => "duckdb: not run; set DUCKDB=<path to the duckdb CLI>".into(),
+    });
     for (shape, array, reader) in [
         ("NDJSON", false, "read_ndjson('{}')"),
         ("JSON array", true, "read_json('{}', format = 'array')"),
@@ -129,17 +135,26 @@ pub fn run() -> anyhow::Result<()> {
             .map(|f| format!("{} {}", f.name(), f.data_type()))
             .collect();
         drop((all, engine));
-        duck.execute_batch(&format!("SET threads = {threads};"))?;
-        // DuckDB reads the amount as DOUBLE; summed as the two-place decimal it was written as.
-        let theirs: Vec<String> = duck.query_row(
-            &statement(&reader, "CAST(amount AS DECIMAL(18,2))"),
-            [],
-            |r| (0..COLUMNS).map(|i| r.get::<_, String>(i)).collect(),
-        )?;
-        anyhow::ensure!(
-            ours == theirs,
-            "{shape}: the answers differ: burrmill {ours:?}, duckdb {theirs:?}"
-        );
+        if let Some(bin) = &duck_cli {
+            // DuckDB reads the amount as DOUBLE; summed as the two-place decimal it was written as.
+            let parity = statement(&reader, "CAST(amount AS DECIMAL(18,2))");
+            // Named c0 to c6, so the row's columns can be taken in order.
+            let names: Vec<String> = (0..COLUMNS).map(|i| format!("c{i}")).collect();
+            let named = format!("SELECT * FROM ({parity}) AS s({})", names.join(", "));
+            let rows = crate::duckcli::rows(bin, &format!("SET threads = {threads};"), &named)
+                .map_err(|e| anyhow::anyhow!("DuckDB on {shape}: {e}"))?;
+            anyhow::ensure!(rows.len() == 1, "DuckDB gave {} rows", rows.len());
+            let row: serde_json::Value = serde_json::from_str(&rows[0])?;
+            let theirs: Vec<String> = names
+                .iter()
+                .map(|c| row.get(c).and_then(|v| v.as_str()).map(str::to_string))
+                .collect::<Option<_>>()
+                .ok_or_else(|| anyhow::anyhow!("DuckDB's answer is not text: {}", rows[0]))?;
+            anyhow::ensure!(
+                ours == theirs,
+                "{shape}: the answers differ: burrmill {ours:?}, duckdb {theirs:?}"
+            );
+        }
 
         let ours_at = |n: usize| {
             best(runs, || {
@@ -149,17 +164,23 @@ pub fn run() -> anyhow::Result<()> {
         };
         let ours_many = ours_at(threads)?;
         let ours_one = ours_at(1)?;
-        let duck_at = |n: usize| -> anyhow::Result<Duration> {
-            duck.execute_batch(&format!("SET threads = {n};"))?;
-            best(runs, || {
-                duck.execute_batch(&format!(
-                    "CREATE OR REPLACE TABLE t AS SELECT * FROM {reader}; DROP TABLE t;"
-                ))?;
-                Ok(())
-            })
+        let duck_at = |bin: &str, n: usize| -> anyhow::Result<Duration> {
+            crate::duckcli::best(
+                bin,
+                &format!("SET threads = {n};"),
+                &[
+                    &format!("CREATE OR REPLACE TABLE t AS SELECT * FROM {reader}"),
+                    "DROP TABLE t",
+                ],
+                runs,
+            )
+            .map(|(d, _)| d)
+            .map_err(|e| anyhow::anyhow!("DuckDB on {shape}: {e}"))
         };
-        let theirs_many = duck_at(threads)?;
-        let theirs_one = duck_at(1)?;
+        let theirs = match &duck_cli {
+            Some(bin) => Some((duck_at(bin, threads)?, duck_at(bin, 1)?)),
+            None => None,
+        };
         std::fs::remove_file(&path)?;
 
         let mb = size as f64 / 1e6;
@@ -176,22 +197,27 @@ pub fn run() -> anyhow::Result<()> {
             memory >> 20
         ));
         lines.push(format!("burrmill types: {}", types.join(", ")));
-        lines.push(format!("answers agree: {ours:?}"));
+        lines.push(match theirs {
+            Some(_) => format!("answers agree: {ours:?}"),
+            None => format!("answer: {ours:?}"),
+        });
         lines.push(line(
             &format!("burrmill EngineBuilder::json ({threads} threads)"),
             ours_many,
         ));
-        lines.push(line(
-            &format!("duckdb {duck_name} ({threads} threads)"),
-            theirs_many,
-        ));
         lines.push(line("burrmill EngineBuilder::json (1 thread)", ours_one));
-        lines.push(line(&format!("duckdb {duck_name} (1 thread)"), theirs_one));
-        lines.push(format!(
-            "burrmill / duckdb: {:.2} at {threads} threads, {:.2} at 1",
-            ours_many.as_secs_f64() / theirs_many.as_secs_f64(),
-            ours_one.as_secs_f64() / theirs_one.as_secs_f64()
-        ));
+        if let Some((theirs_many, theirs_one)) = theirs {
+            lines.push(line(
+                &format!("duckdb {duck_name} ({threads} threads)"),
+                theirs_many,
+            ));
+            lines.push(line(&format!("duckdb {duck_name} (1 thread)"), theirs_one));
+            lines.push(format!(
+                "burrmill / duckdb: {:.2} at {threads} threads, {:.2} at 1",
+                ours_many.as_secs_f64() / theirs_many.as_secs_f64(),
+                ours_one.as_secs_f64() / theirs_one.as_secs_f64()
+            ));
+        }
     }
     for l in lines {
         println!("{l}");

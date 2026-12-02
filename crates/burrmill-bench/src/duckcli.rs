@@ -1,8 +1,7 @@
-//! DuckDB as a CLI process rather than the bundled library, for `tpch` and `csv-ingest` when
-//! `DUCKDB=<path to the duckdb CLI>` is set (#414): the bundled crate is pinned to the 1.5 line,
-//! and the comparison has to be against the current release. Answers come back through a Parquet
-//! file the CLI writes, read with this workspace's Arrow and encoded as Burrmill's rows are; times
-//! are what the CLI's `.timer` reports for each statement, as datafusion-cli's are.
+//! DuckDB as a CLI process, for `tpch`, `csv-ingest` and `json-ingest` when `DUCKDB=<path to the
+//! duckdb CLI>` is set (#414); the workspace links no DuckDB (#496). Answers come back through a
+//! Parquet file the CLI writes, read with this workspace's Arrow and encoded as Burrmill's rows
+//! are; times are what the CLI's `.timer` reports for each statement, as datafusion-cli's are.
 
 use std::path::Path;
 use std::process::Command;
@@ -93,7 +92,7 @@ pub(crate) fn best(
     Ok((Duration::from_secs_f64(best), rss))
 }
 
-/// `sql`'s rows after `setup`, encoded as [`crate::fuzz::burrmill_rows`] encodes Burrmill's, in
+/// `sql`'s rows after `setup`, encoded as [`crate::tpch::burrmill_rows`] encodes Burrmill's, in
 /// the order DuckDB gave them. DuckDB writes a `HUGEINT` to Parquet as a `DOUBLE`, so each such
 /// column is cast first to `DECIMAL(38,0)`, which is what Burrmill's `HUGEINT` is.
 pub(crate) fn rows(bin: &str, setup: &str, sql: &str) -> Result<Vec<String>, String> {

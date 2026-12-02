@@ -8,7 +8,8 @@
 //! duration in nanoseconds, `i:` an interval as months, days and nanoseconds. Structs are lists by
 //! position, maps lists of pairs.
 //!
-//! Shared with `burrmill-bench`, which writes the fixtures, by `#[path]`.
+//! The fixtures change only through `BURRMILL_BLESS=1`. Shared with `burrmill-bench`'s `tpch` by
+//! `#[path]`.
 
 #![allow(dead_code)]
 

@@ -1,8 +1,8 @@
-//! DuckDB and DataFusion running the same question, so the answer can be checked and the time
+//! DataFusion and Burrmill running the same question, so the answer can be checked and the time
 //! compared.
 //!
-//! Both of them are **dev-only oracles**, not fallbacks. Nothing in this file is reachable from the
-//! shipped library.
+//! DataFusion here is a **dev-only oracle**, not a fallback. Nothing in this file is reachable from
+//! the shipped library.
 
 use std::path::Path;
 use std::time::Instant;
@@ -26,32 +26,6 @@ pub fn thread_budget() -> usize {
         .unwrap_or_else(|| burrmill::Limits::default().max_threads)
 }
 
-/// The incumbent. `HUGEINT` is DuckDB's 128-bit integer and it **errors** on overflow rather than
-/// wrapping, which is the behaviour Burrmill matches deliberately.
-pub fn duckdb(seg: &Path) -> anyhow::Result<(Rows, u128)> {
-    let conn = duckdb::Connection::open_in_memory()?;
-    conn.execute_batch(&format!("SET threads TO {};", thread_budget()))?;
-    let glob = format!("{}/*.parquet", seg.display());
-    conn.execute_batch(&format!(
-        "CREATE VIEW t AS SELECT * FROM read_parquet('{glob}');"
-    ))?;
-    let sql = "SELECT addr, SUM(d)::VARCHAR AS net FROM (\
-                 SELECT \"to\" AS addr, TRY_CAST(\"value\" AS HUGEINT) AS d FROM t \
-                 UNION ALL \
-                 SELECT \"from\" AS addr, -TRY_CAST(\"value\" AS HUGEINT) AS d FROM t\
-               ) GROUP BY addr HAVING SUM(d) <> 0 ORDER BY addr";
-    let t = Instant::now();
-    let mut stmt = conn.prepare(sql)?;
-    let mut out = Vec::new();
-    let mut rows = stmt.query([])?;
-    while let Some(r) = rows.next()? {
-        let addr: String = r.get(0)?;
-        let net: String = r.get(1)?;
-        out.push((addr, net.parse::<i128>()?));
-    }
-    Ok((out, t.elapsed().as_millis()))
-}
-
 /// General DataFusion on the same shape: the "rent execution" arm.
 ///
 /// The dialect difference is stated rather than papered over. DataFusion has no `HUGEINT`;
@@ -64,7 +38,7 @@ pub async fn datafusion(seg: &Path) -> anyhow::Result<(Rows, u128)> {
     config = config.with_target_partitions(thread_budget());
     let ctx = SessionContext::new_with_config(config);
     // The **directory**, not a file: with many segments, registering one would silently compare all
-    // of DuckDB's rows against one of DataFusion's.
+    // of Burrmill's rows against one of DataFusion's.
     ctx.register_parquet("t", seg.to_str().unwrap(), ParquetReadOptions::default())
         .await?;
     let sql = "SELECT addr, CAST(SUM(d) AS VARCHAR) AS net FROM (\

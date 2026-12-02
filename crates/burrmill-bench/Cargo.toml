@@ -6,20 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-# **The oracles live here and nowhere else.** DuckDB and DataFusion are the incumbents Burrmill is
-# measured against, so they must never reach the shipped library's dependency graph - not for the
-# licence audit, not for the build-time numbers, and not for the C++-free claim. `publish = false`
-# plus a separate member is that rule expressed as a manifest rather than as a note in a README.
+# **The oracles live here and nowhere else.** The umbrella DataFusion is what Burrmill is measured
+# against in process, so it must never reach the shipped library's dependency graph. DuckDB is
+# compared from outside, as the CLI named by `DUCKDB`, and links into nothing (#496). `publish =
+# false` plus a separate member is that rule expressed as a manifest rather than as a note.
 [dependencies]
 # `datafusion` for `df-fold`, the 6.3 memory gate on the hosted path.
 burrmill = { path = "../burrmill", features = ["datafusion"] }
 arrow = { workspace = true, features = ["ipc"] }
 parquet.workspace = true
 datafusion = "55"
-duckdb = { version = "=1.10504.0", features = ["bundled"] }
-# duckdb-rs's own Arrow, with `ipc` switched on, so `encode-parity` can move DuckDB's batches into
-# Burrmill's Arrow version unchanged. Pinned to what duckdb-rs resolves; bench-only.
-arrow58 = { package = "arrow", version = "=58.4.1", default-features = false, features = ["ipc"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 anyhow = "1"
 tempfile = "3"
@@ -28,9 +24,6 @@ tempfile = "3"
 libc = "0.2"
 # For the order-dependence probe, which varies the pool size inside one process.
 rayon.workspace = true
-# The same corpus, pointed at the other engine. This is the reason 2.3 uses a standard format
-# instead of a bespoke one.
-sqllogictest = "0.29"
 # Experiment A4: parsing a real workload to count the plan shapes it produces.
 sqlparser.workspace = true
 walkdir = "2"
