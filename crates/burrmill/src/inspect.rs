@@ -796,4 +796,258 @@ mod tests {
         );
         assert!(!reach("SELECT * FROM main.t").unwrap().surveys);
     }
+
+    enum Want {
+        Reach(&'static [&'static str], bool),
+        Refused,
+        /// `reach` is pinned by a test above.
+        Pinned,
+    }
+    use Want::*;
+
+    /// What the bench's `reach-parity` and `refs-parity` compared against nuthatch's walk over
+    /// DuckDB's `json_serialize_sql` (38 the same and 8 stricter at `35be4bf`), as Burrmill answers
+    /// it: `reach`, then `base_tables` with `refs`'s table functions.
+    #[allow(clippy::type_complexity)]
+    const PARITY: &[(&str, Want, Option<(&[&str], &[&str])>)] = &[
+        (
+            "SELECT count(*) FROM transfer",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM Transfer t JOIN label l ON l.addr = t.\"to\"",
+            Reach(&["label", "transfer"], false),
+            Some((&["label", "transfer"], &[])),
+        ),
+        (
+            "WITH c AS (SELECT * FROM transfer) SELECT * FROM c",
+            Reach(&["c", "transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "WITH c AS (SELECT * FROM transfer), d AS (SELECT * FROM c) SELECT * FROM d JOIN mint USING (addr)",
+            Reach(&["c", "d", "mint", "transfer"], false),
+            Some((&["mint", "transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM transfer WHERE x IN (SELECT y FROM burn) AND EXISTS (SELECT 1 FROM mint)",
+            Reach(&["burn", "mint", "transfer"], false),
+            Some((&["burn", "mint", "transfer"], &[])),
+        ),
+        (
+            "SELECT (SELECT max(v) FROM mint) AS m FROM transfer",
+            Reach(&["mint", "transfer"], false),
+            Some((&["mint", "transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM transfer UNION ALL SELECT * FROM mint EXCEPT SELECT * FROM burn",
+            Reach(&["burn", "mint", "transfer"], false),
+            Some((&["burn", "mint", "transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM (SELECT * FROM (SELECT * FROM deep) a) b",
+            Reach(&["deep"], false),
+            Some((&["deep"], &[])),
+        ),
+        (
+            "SELECT * FROM range(10)",
+            Reach(&[], false),
+            Some((&[], &["range"])),
+        ),
+        (
+            "SELECT * FROM generate_series(1, 3) g(x)",
+            Reach(&[], false),
+            Some((&[], &["generate_series"])),
+        ),
+        (
+            "SELECT * FROM unnest([1, 2]) u(x)",
+            Reach(&[], false),
+            Some((&[], &["unnest"])),
+        ),
+        (
+            "SELECT * FROM transfer, unnest([1,2]) u(x)",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &["unnest"])),
+        ),
+        (
+            "SELECT * FROM read_csv('/etc/passwd')",
+            Pinned,
+            Some((&[], &["read_csv"])),
+        ),
+        (
+            "SELECT * FROM \"read_csv\"('/etc/passwd')",
+            Pinned,
+            Some((&[], &["read_csv"])),
+        ),
+        (
+            "SELECT * FROM READ_CSV_AUTO('/etc/passwd')",
+            Refused,
+            Some((&[], &["read_csv_auto"])),
+        ),
+        (
+            "SELECT * FROM read_parquet(['a.parquet'])",
+            Refused,
+            Some((&[], &["read_parquet"])),
+        ),
+        ("SELECT * FROM glob('/*')", Refused, Some((&[], &["glob"]))),
+        (
+            "SELECT * FROM duckdb_tables()",
+            Pinned,
+            Some((&[], &["duckdb_tables"])),
+        ),
+        (
+            "SELECT * FROM duckdb_settings()",
+            Refused,
+            Some((&[], &["duckdb_settings"])),
+        ),
+        (
+            "SELECT * FROM '/etc/passwd'",
+            Pinned,
+            Some((&["/etc/passwd"], &[])),
+        ),
+        (
+            "SELECT * FROM 'data.parquet'",
+            Refused,
+            Some((&["data.parquet"], &[])),
+        ),
+        (
+            "SELECT * FROM \"weird-name\"",
+            Refused,
+            Some((&["weird-name"], &[])),
+        ),
+        (
+            "SELECT * FROM \"/etc/passwd\"",
+            Refused,
+            Some((&["/etc/passwd"], &[])),
+        ),
+        (
+            "SELECT table_name FROM information_schema.tables",
+            Reach(&["tables"], true),
+            Some((&["tables"], &[])),
+        ),
+        (
+            "SELECT * FROM main.transfer",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM memory.main.transfer",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM pg_catalog.pg_class",
+            Reach(&["pg_class"], true),
+            Some((&["pg_class"], &[])),
+        ),
+        (
+            "SELECT 'FROM read_csv(x)' AS s FROM transfer",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        ("SELECT 1", Reach(&[], false), Some((&[], &[]))),
+        (
+            "SELECT * FROM transfer -- FROM read_csv('/x')",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM transfer /* FROM '/etc/passwd' */",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM transfer t1, transfer t2",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM transfer POSITIONAL JOIN mint",
+            Reach(&["mint", "transfer"], false),
+            Some((&["mint", "transfer"], &[])),
+        ),
+        (
+            "FROM transfer SELECT *",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        (
+            "SELECT * FROM transfer QUALIFY row_number() OVER () = 1",
+            Reach(&["transfer"], false),
+            Some((&["transfer"], &[])),
+        ),
+        ("SELECT 1; SELECT 2", Pinned, None),
+        ("COPY (SELECT 1) TO '/tmp/x'", Pinned, None),
+        ("ATTACH '/tmp/x.db'", Refused, None),
+        ("INSTALL httpfs", Refused, None),
+        ("PIVOT transfer ON addr USING sum(v)", Refused, None),
+        (
+            "SELECT * FROM (VALUES (1), (2)) v(x)",
+            Reach(&[], false),
+            Some((&[], &[])),
+        ),
+        ("SELECT * FROM transfer AS OF 1", Refused, None),
+        ("SELECT * FROM transfer TABLESAMPLE 10%", Refused, None),
+        (
+            "SELECT * FROM lateral_fn() l",
+            Refused,
+            Some((&[], &["lateral_fn"])),
+        ),
+        (
+            "SELECT * FROM LATERAL (SELECT * FROM mint) m",
+            Reach(&["mint"], false),
+            Some((&["mint"], &[])),
+        ),
+        (
+            "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
+            Reach(&["r"], false),
+            Some((&[], &[])),
+        ),
+        (
+            "WITH c AS (SELECT 1) SELECT * FROM c WHERE EXISTS (WITH d AS (SELECT * FROM c) SELECT * FROM d, e)",
+            Reach(&["c", "d", "e"], false),
+            Some((&["e"], &[])),
+        ),
+        (
+            "SELECT * FROM t WHERE x IN (WITH t AS (SELECT 1 AS x) SELECT x FROM t)",
+            Reach(&["t"], false),
+            Some((&["t"], &[])),
+        ),
+    ];
+
+    #[test]
+    fn the_reach_parity_corpus_keeps_its_verdicts() {
+        let v = |s: BTreeSet<String>| s.into_iter().collect::<Vec<_>>();
+        let o = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        for (sql, want, want_refs) in PARITY {
+            match (want, reach(sql)) {
+                (Reach(tables, surveys), Ok(r)) => {
+                    assert_eq!((v(r.tables), r.surveys), (o(tables), *surveys), "{sql}")
+                }
+                (Refused, Err(_)) | (Pinned, _) => {}
+                (_, got) => panic!("{sql}: {got:?}"),
+            }
+            let got = base_tables(sql).zip(refs(sql).map(|r| r.functions));
+            let got = got.map(|(t, f)| (v(t), v(f)));
+            let want = want_refs.map(|(t, f)| (o(t), o(f)));
+            assert_eq!(got, want, "{sql}");
+        }
+    }
+
+    /// The default graph's parser does not read DuckDB's `ASOF ... ON`, so there it is refused.
+    #[test]
+    fn an_asof_join_reaches_both_sides() {
+        let sql = "SELECT * FROM transfer ASOF JOIN label l ON t.a = l.a AND t.k >= l.k";
+        if cfg!(feature = "datafusion") {
+            let r = reach(sql).unwrap();
+            assert_eq!(
+                r.tables.into_iter().collect::<Vec<_>>(),
+                ["label", "transfer"]
+            );
+            assert_eq!(base_tables(sql).unwrap().len(), 2);
+        } else {
+            assert!(reach(sql).is_err());
+        }
+    }
 }
