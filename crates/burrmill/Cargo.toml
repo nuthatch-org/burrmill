@@ -518,3 +518,13 @@ required-features = ["datafusion"]
 name = "sandbox_corpus"
 path = "tests/sandbox_corpus.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "frozen_dialect"
+path = "tests/frozen_dialect.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "frozen_fuzz"
+path = "tests/frozen_fuzz.rs"
+required-features = ["datafusion"]
