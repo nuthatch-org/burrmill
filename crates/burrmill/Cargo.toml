@@ -543,3 +543,8 @@ required-features = ["datafusion"]
 name = "generated_asof"
 path = "tests/generated_asof.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "generated_determinism"
+path = "tests/generated_determinism.rs"
+required-features = ["datafusion"]
