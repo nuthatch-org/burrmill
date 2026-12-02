@@ -11,6 +11,7 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 ## Unreleased
 
 - `test/sql/cte`: wrong answers fall from 8 to 0 and errors from 166 to 54, `USING KEY` and `ORDER BY` or `LIMIT` on a recursive union being refused as DuckDB does (#425).
+- `test/sql/window`: a frame's `EXCLUDE NO OTHERS` reads as the frame it follows; `EXCLUDE CURRENT ROW`, `GROUP` and `TIES` are refused by name (DuckDB's words for `lead`, `lag`, `row_number` and the rank functions) rather than as a syntax error (#427).
 - `test/sql/function`: wrong answers fall from 117 to 100, and the suite's from 264 to 247 (#420).
 - `ORDER BY` an INTERVAL orders as DuckDB compares: `1 month` before `31 days`.
 - `length` of a list is its element count and `cardinality` its outer count; `epoch` of an INTERVAL counts a year as 365.25 days.
