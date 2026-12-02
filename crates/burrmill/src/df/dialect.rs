@@ -2071,7 +2071,7 @@ fn null_list_guard(f: &sq::Function) -> Option<SqlExpr> {
         )),
         ("list_has_all" | "array_has_all", [a, b]) => Some(case_when(
             vec![(binop(is_null(a), BinaryOperator::Or, is_null(b)), null())],
-            marked("array_has_all", vec![a.clone(), b.clone()]),
+            marked("array_has_all", vec![a.clone(), without_nulls(f, b)]),
         )),
         ("list_intersect" | "array_intersect", [a, b]) => {
             let none = {
@@ -4102,7 +4102,12 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
         // ... and `guard_zero`.
         Expr::ScalarFunction(f) => matches!(
             f.func.name(),
-            "to_timestamp" | "date_trunc" | "try" | "burrmill_hugeint" | "burrmill_intdiv"
+            "to_timestamp"
+                | "date_trunc"
+                | "date_part"
+                | "try"
+                | "burrmill_hugeint"
+                | "burrmill_intdiv"
         ),
         // `round_before_int_cast`, `timestamp_as_text`, `case_nullability`, `hugeint_null_test`.
         Expr::Cast(_) | Expr::TryCast(_) | Expr::Case(_) | Expr::IsNull(_) | Expr::IsNotNull(_) => {

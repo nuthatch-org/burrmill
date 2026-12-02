@@ -778,13 +778,15 @@ impl ScalarUDFImpl for Cardinality {
         let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
         let mut b = Int64Builder::with_capacity(a.len());
         for i in 0..a.len() {
-            b.append_option(a.is_valid(i).then(|| match a.data_type() {
-                DataType::List(_) => a.as_list::<i32>().value_length(i) as i64,
-                DataType::LargeList(_) => a.as_list::<i64>().value_length(i),
-                DataType::FixedSizeList(..) => i64::from(a.as_fixed_size_list().value_length()),
-                DataType::Map(..) => a.as_map().value_length(i) as i64,
-                _ => 0,
-            }));
+            b.append_option(
+                (a.data_type() != &DataType::Null && a.is_valid(i)).then(|| match a.data_type() {
+                    DataType::List(_) => a.as_list::<i32>().value_length(i) as i64,
+                    DataType::LargeList(_) => a.as_list::<i64>().value_length(i),
+                    DataType::FixedSizeList(..) => i64::from(a.as_fixed_size_list().value_length()),
+                    DataType::Map(..) => a.as_map().value_length(i) as i64,
+                    _ => 0,
+                }),
+            );
         }
         scalar_out(scalar, Arc::new(b.finish()))
     }

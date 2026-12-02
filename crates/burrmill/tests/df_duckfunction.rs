@@ -69,12 +69,14 @@ fn has_any_and_has_all_of_a_null_list_are_null() {
     let got = rows(
         &e,
         "SELECT list_has_any(NULL::INT[], [1]) AS a, list_has_any([1], NULL::INT[]) AS b, \
-         list_has_all(NULL::INT[], NULL::INT[]) AS c, list_has_any([1, NULL], [NULL, 3]) AS d, \
+         list_has_all(NULL::INT[], NULL::INT[]) AS c, list_has_all([1, 2, 3], [2, 3, NULL]) AS g, cardinality(NULL) AS h, list_has_any([1, NULL], [NULL, 3]) AS d, \
          list_has_any([1, 2], [2, 3]) AS e, list_has_all([1, 2], [2, 3]) AS f",
     );
     assert_eq!(
         got,
-        vec![json!({"a": null, "b": null, "c": null, "d": false, "e": true, "f": false})]
+        vec![
+            json!({"a": null, "b": null, "c": null, "d": false, "e": true, "f": false, "g": true, "h": null})
+        ]
     );
 }
 
@@ -98,5 +100,21 @@ fn intersect_and_flatten_drop_nulls() {
             "a": "[b, c]", "b": "[]", "c": null, "d": "[[1, 2, 3]]",
             "e": "[]", "f": "[1, 2]", "g": null
         })]
+    );
+}
+
+/// `epoch` of an INTERVAL counts a year as 365.25 days and a month as 30
+/// (test/sql/function/interval/test_extract.test:95, test_date_part.test:53).
+#[test]
+fn epoch_of_an_interval() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT date_part('epoch', INTERVAL '2 years') AS a, EXTRACT(epoch FROM INTERVAL '16 months') AS b, \
+         date_part('epoch', INTERVAL '42 days') AS c, date_part('epoch', INTERVAL '2066343400 microseconds') AS d",
+    );
+    assert_eq!(
+        got,
+        vec![json!({"a": 63115200.0, "b": 41925600.0, "c": 3628800.0, "d": 2066.3434})]
     );
 }
