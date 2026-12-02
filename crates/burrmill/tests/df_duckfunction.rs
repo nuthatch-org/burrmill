@@ -1,0 +1,44 @@
+//! Answers from DuckDB's `test/sql/function` that Burrmill gave wrong (#420), each as DuckDB gives it.
+
+use burrmill::Engine;
+use serde_json::{Value, json};
+
+fn rows(e: &Engine, sql: &str) -> Vec<Value> {
+    e.sql(sql)
+        .unwrap_or_else(|err| panic!("{sql}: {err}"))
+        .iter()
+        .flat_map(|b| burrmill::df::encode::rows(b).unwrap())
+        .collect()
+}
+
+/// ORDER BY an INTERVAL orders as DuckDB compares: a month is 30 days, so 1 month sorts before 31
+/// days and -31 days before -1 month (test/sql/function/list/list_sort_interval.test:10, :76).
+/// Arrow sorts the months, days and nanoseconds fields one by one.
+#[test]
+fn order_by_interval_normalizes() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT i FROM (VALUES (INTERVAL '31 days'), (INTERVAL '1 month')) t(i) \
+         ORDER BY i",
+    );
+    assert_eq!(
+        got,
+        vec![
+            json!({"i": "Interval { months: 1, days: 0, nanos: 0 }"}),
+            json!({"i": "Interval { months: 0, days: 31, nanos: 0 }"})
+        ]
+    );
+    let got = rows(
+        &e,
+        "SELECT i FROM (VALUES (INTERVAL '-1 month'), (INTERVAL '-31 days')) t(i) \
+         ORDER BY i",
+    );
+    assert_eq!(
+        got,
+        vec![
+            json!({"i": "Interval { months: 0, days: -31, nanos: 0 }"}),
+            json!({"i": "Interval { months: -1, days: 0, nanos: 0 }"})
+        ]
+    );
+}

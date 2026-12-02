@@ -21,6 +21,7 @@ use arrow::datatypes::{
 };
 use datafusion_common::tree_node::Transformed;
 use datafusion_common::{DFSchema, DataFusionError, Result, ScalarValue, exec_err};
+use datafusion_expr::LogicalPlan;
 use datafusion_expr::expr::{Between, ScalarFunction};
 use datafusion_expr::{
     BinaryExpr, Cast, ColumnarValue, Expr, ExprSchemable, Operator, ScalarFunctionArgs, ScalarUDF,
@@ -532,6 +533,28 @@ fn is_interval(t: &DataType) -> bool {
 
 fn length_of(e: Expr) -> Expr {
     IntervalFn::call(Kind::Length, e)
+}
+
+/// A sort's INTERVAL keys by their normalized length, so ORDER BY agrees with the comparisons above:
+/// `1 month` sorts before `31 days`. Arrow sorts the three fields one by one.
+pub fn sort_keys_as_duckdb(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+    let LogicalPlan::Sort(mut s) = p else {
+        return Ok(Transformed::no(p));
+    };
+    let schema = Arc::clone(s.input.schema());
+    let mut changed = false;
+    for k in &mut s.expr {
+        if is_interval(&k.expr.get_type(&schema)?) {
+            k.expr = length_of(k.expr.clone());
+            changed = true;
+        }
+    }
+    let p = LogicalPlan::Sort(s);
+    Ok(if changed {
+        Transformed::yes(p)
+    } else {
+        Transformed::no(p)
+    })
 }
 
 /// One expression, once types are coerced: see the module.

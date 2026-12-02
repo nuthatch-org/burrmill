@@ -3900,8 +3900,10 @@ impl AnalyzerRule for DuckSemantics {
 
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> DFResult<LogicalPlan> {
         super::dag::transform_up(plan, |p, _| {
+            let keyed = super::intervals::sort_keys_as_duckdb(p)?;
+            let (p, keyed) = (keyed.data, keyed.transformed);
             if !super::dag::holds(&p, semantics_may_rewrite) {
-                return Ok(Transformed::no(p));
+                return Ok(Transformed::new_transformed(p, keyed));
             }
             let schema = super::dag::input_schema(&p);
             let names_matter = matches!(
@@ -3942,7 +3944,7 @@ impl AnalyzerRule for DuckSemantics {
             if t.transformed {
                 Ok(Transformed::yes(t.data.recompute_schema()?))
             } else {
-                Ok(t)
+                Ok(Transformed::new_transformed(t.data, keyed))
             }
         })
         .map(|t| t.data)
