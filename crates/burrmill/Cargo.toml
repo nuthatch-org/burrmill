@@ -214,6 +214,11 @@ path = "tests/df_ducktypes.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_duckfunction"
+path = "tests/df_duckfunction.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_buildside"
 path = "tests/df_buildside.rs"
 required-features = ["datafusion"]

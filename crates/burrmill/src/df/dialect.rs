@@ -2083,7 +2083,7 @@ fn null_list_guard(f: &sq::Function) -> Option<SqlExpr> {
                         SqlExpr::Lambda(lam),
                     ))) = gl.args.get_mut(1)
                 {
-                    lam.body = Box::new(SqlExpr::Value(sq::Value::Boolean(false).into()));
+                    *lam.body = SqlExpr::Value(sq::Value::Boolean(false).into());
                 }
                 x
             };
