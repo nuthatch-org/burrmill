@@ -86,7 +86,7 @@ fn statement(r: &mut Rng) -> String {
 const KNOWN: &[(u64, &str)] = &[(
     381,
     "LIMIT over a UNION ALL: at 1 thread the first branch fills it and the second, whose \
-     DECIMAL(10, 3) cast overflows, is never read; at 2 threads it is, and the statement fails",
+     DECIMAL(10, 3) cast overflows, is never read; at 2 threads it is, and the statement fails (#497)",
 )];
 
 /// `Ok(true)` where every engine answered the same bytes, `Ok(false)` where every one refused.
