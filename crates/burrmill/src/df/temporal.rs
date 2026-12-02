@@ -667,13 +667,15 @@ pub fn temporal_as_duckdb(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr
     let made = match (&from, &to) {
         (f, DataType::Date32) if is_text(f) => call(Kind::Date, try_, arg),
         (f, DataType::Time64(u)) if is_text(f) => call(Kind::Time(*u), try_, arg),
-        (f, DataType::Timestamp(u, None)) if is_text(f) => call(Kind::Timestamp(*u), try_, arg),
+        (f, DataType::Timestamp(u, _)) if is_text(f) => call(Kind::Timestamp(*u), try_, arg),
         (DataType::Date32, t) if is_text(t) => call(Kind::DateText, false, arg),
         (DataType::Time64(_), t) if is_text(t) => call(Kind::TimeText, false, arg),
         _ => return Ok(Transformed::no(e)),
     };
     let made_type = match &to {
         t if is_text(t) => DataType::Utf8,
+        // The parse is of a TIMESTAMP; a zone is put on it after.
+        DataType::Timestamp(u, _) => DataType::Timestamp(*u, None),
         t => t.clone(),
     };
     Ok(Transformed::yes(if made_type == to {
