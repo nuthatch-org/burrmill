@@ -60,6 +60,7 @@ const SAFE_SCALARS: &[&str] = &[
     "array_element",
     "array_length",
     "cardinality",
+    "burrmill_cardinality",
     "array_max",
     "array_min",
     "array_position",

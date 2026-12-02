@@ -1495,6 +1495,15 @@ fn rename_function(f: &mut sq::Function) {
         arg_extreme(f, lower.ends_with("max") || lower == "max_by");
         return;
     }
+    if matches!(lower.as_str(), "length" | "cardinality") {
+        let to = if lower == "length" {
+            "len"
+        } else {
+            "burrmill_cardinality"
+        };
+        f.name = sq::ObjectName::from(vec![sq::Ident::new(to)]);
+        return;
+    }
     if lower == "typeof" {
         typeof_literal(f);
         return;

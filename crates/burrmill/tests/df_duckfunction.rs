@@ -42,3 +42,21 @@ fn order_by_interval_normalizes() {
         ]
     );
 }
+
+/// `length` of a list is its element count, and `cardinality` of a list its outer count
+/// (test/sql/function/list/array_length.test:5, :10, cardinality_list.test:25). `length` counted the
+/// characters of the list's text (9 for `[1, 2, 3]`) and `cardinality` every element at every depth.
+#[test]
+fn length_and_cardinality_count_the_outer_list() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT length([1,2,3]) AS a, length([]) AS b, length('héllo') AS c, \
+         cardinality([[1, 2], [3]]) AS d, cardinality([]) AS e, cardinality(['a', NULL, 'c']) AS f, \
+         cardinality(NULL::INTEGER[]) AS g, cardinality(MAP {'a': 1, 'b': 2}) AS h",
+    );
+    assert_eq!(
+        got,
+        vec![json!({"a": 3, "b": 0, "c": 5, "d": 2, "e": 0, "f": 3, "g": null, "h": 2})]
+    );
+}
