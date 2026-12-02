@@ -533,3 +533,8 @@ required-features = ["datafusion"]
 name = "frozen_fuzz"
 path = "tests/frozen_fuzz.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "df_errorclass"
+path = "tests/df_errorclass.rs"
+required-features = ["datafusion"]
