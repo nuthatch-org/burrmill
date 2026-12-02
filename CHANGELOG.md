@@ -10,9 +10,10 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## 0.5.4 - 2026-12-02
 
-Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.3 (#490, #491, #492):
+Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.3 (#487, #490, #491, #492):
 
-- Wrong answers in DuckDB v2.0.1's sqllogictest suite fall from 290 at 0.5.3 to 264 (the committed baseline, `docs/bench/sqllogictest-baseline.tsv`).
+- Wrong answers in DuckDB v2.0.1's sqllogictest suite fall from 376 at 0.5.3 to 264 (the committed baseline, `docs/bench/sqllogictest-baseline.tsv`).
+- `test/sql/cast`: wrong answers fall from 83 to 0 (#487).
 - Parser tests: wrong answers fall from 19 to 1 (#491).
 - `test/sql/types`: wrong answers fall from 49 to 43 (#490).
 - Explicit MARK join conditions DuckDB cannot plan are refused in DuckDB's own words (#492).
