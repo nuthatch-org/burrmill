@@ -518,3 +518,8 @@ required-features = ["datafusion"]
 name = "sandbox_corpus"
 path = "tests/sandbox_corpus.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "df_errorclass"
+path = "tests/df_errorclass.rs"
+required-features = ["datafusion"]
