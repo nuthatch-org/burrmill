@@ -219,6 +219,9 @@ fn refuse_join_syntax(sql: &str) -> Result<()> {
             && bare(i + 3, "type")
             && let Some(t) = TYPES.iter().find(|t| bare(i + 4, t))
         {
+            if *t == "mark" && mark_condition_refused(&words[i + 5..]) {
+                return Err(BurrmillError::Parse(MARK_CONDITIONS.into()));
+            }
             format!("JOIN BY (TYPE {})", t.to_uppercase())
         } else if bare(i, "nearest")
             && matches!(words.get(i + 1), Some(Token::Number(..)))
@@ -234,6 +237,123 @@ fn refuse_join_syntax(sql: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// DuckDB's own words for an explicit MARK join whose condition it cannot plan.
+const MARK_CONDITIONS: &str = "Unsupported explicit MARK join conditions";
+
+/// Whether the `ON` condition that follows `JOIN BY (TYPE MARK` is one DuckDB v2.0.1 itself
+/// refuses: a conjunction of two or more terms with an ordering comparison (`<`, `<=`, `>`, `>=`,
+/// `<>`) or `IS DISTINCT FROM` among them (`a = b AND c > d`), or an `OR` or `NOT` at the top.
+/// Every case was run on DuckDB v2.0.1; a condition not matched here is not claimed either way.
+/// `words` starts at the `)` that closes the join type.
+fn mark_condition_refused(words: &[&sqlparser::tokenizer::Token]) -> bool {
+    use sqlparser::keywords::Keyword;
+    use sqlparser::tokenizer::Token;
+    let kw = |t: &Token, k: Keyword| matches!(t, Token::Word(w) if w.keyword == k);
+    // The relation after `)` runs to its `ON`, at depth 0.
+    let mut depth = 0i32;
+    let mut at = None;
+    for (n, t) in words.iter().enumerate().skip(1) {
+        match t {
+            Token::LParen => depth += 1,
+            Token::RParen => depth -= 1,
+            _ if depth == 0 && kw(t, Keyword::ON) => {
+                at = Some(n + 1);
+                break;
+            }
+            _ => {}
+        }
+        if depth < 0 {
+            return false;
+        }
+    }
+    let Some(at) = at else { return false };
+    // The condition runs to the first token that ends it, at depth 0.
+    let mut terms: Vec<Vec<&Token>> = vec![Vec::new()];
+    depth = 0;
+    for t in &words[at..] {
+        match t {
+            Token::LParen => depth += 1,
+            Token::RParen => depth -= 1,
+            Token::SemiColon | Token::EOF => break,
+            _ => {}
+        }
+        if depth < 0 {
+            break;
+        }
+        if depth == 0
+            && [
+                Keyword::WHERE,
+                Keyword::GROUP,
+                Keyword::ORDER,
+                Keyword::LIMIT,
+                Keyword::HAVING,
+                Keyword::UNION,
+                Keyword::EXCEPT,
+                Keyword::INTERSECT,
+                Keyword::JOIN,
+                Keyword::LEFT,
+                Keyword::RIGHT,
+                Keyword::INNER,
+                Keyword::FULL,
+                Keyword::CROSS,
+                Keyword::NATURAL,
+                Keyword::WINDOW,
+                Keyword::QUALIFY,
+            ]
+            .iter()
+            .any(|k| kw(t, *k))
+        {
+            break;
+        }
+        if depth == 0 && kw(t, Keyword::BETWEEN) {
+            return false;
+        }
+        if depth == 0 && kw(t, Keyword::AND) {
+            terms.push(Vec::new());
+        } else if let Some(last) = terms.last_mut() {
+            last.push(t);
+        }
+    }
+    let top = |term: &[&Token], k: Keyword| {
+        let mut d = 0i32;
+        term.iter().enumerate().any(|(n, t)| {
+            match t {
+                Token::LParen => d += 1,
+                Token::RParen => d -= 1,
+                _ => {}
+            }
+            d == 0 && kw(t, k) && (k != Keyword::NOT || n == 0)
+        })
+    };
+    if terms.iter().any(|t| top(t, Keyword::OR))
+        || terms.first().is_some_and(|t| top(t, Keyword::NOT))
+    {
+        return true;
+    }
+    let ordering = |term: &Vec<&Token>| {
+        let mut d = 0i32;
+        let mut found = false;
+        for (n, t) in term.iter().enumerate() {
+            match t {
+                Token::LParen => d += 1,
+                Token::RParen => d -= 1,
+                Token::Lt | Token::Gt | Token::LtEq | Token::GtEq | Token::Neq if d == 0 => {
+                    found = true;
+                }
+                _ if d == 0
+                    && kw(t, Keyword::IS)
+                    && term.get(n + 1).is_some_and(|t| kw(t, Keyword::DISTINCT)) =>
+                {
+                    found = true;
+                }
+                _ => {}
+            }
+        }
+        found
+    };
+    terms.len() >= 2 && terms.iter().all(|t| !t.is_empty()) && terms.iter().any(ordering)
 }
 
 /// Whether `sql` may hold one of `words` as a keyword: false only for ASCII text that does not
