@@ -60,6 +60,7 @@ const SAFE_SCALARS: &[&str] = &[
     "array_element",
     "array_length",
     "cardinality",
+    "burrmill_cardinality",
     "array_max",
     "array_min",
     "array_position",
@@ -74,6 +75,8 @@ const SAFE_SCALARS: &[&str] = &[
     "burrmill_round_int",
     // `intervals::IntervalFn`: an interval's length in nanoseconds, under 10^26.
     "burrmill_interval_length",
+    // `intervals::IntervalFn`: an interval in seconds, a double.
+    "burrmill_interval_epoch",
     "burrmill_text_to_int",
     "burrmill_text_to_decimal",
     // `strict::Div` and `strict::Rescale`: past 38 digits or a dropped digit, refused.

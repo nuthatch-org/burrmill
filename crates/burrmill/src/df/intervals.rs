@@ -21,6 +21,7 @@ use arrow::datatypes::{
 };
 use datafusion_common::tree_node::Transformed;
 use datafusion_common::{DFSchema, DataFusionError, Result, ScalarValue, exec_err};
+use datafusion_expr::LogicalPlan;
 use datafusion_expr::expr::{Between, ScalarFunction};
 use datafusion_expr::{
     BinaryExpr, Cast, ColumnarValue, Expr, ExprSchemable, Operator, ScalarFunctionArgs, ScalarUDF,
@@ -377,6 +378,8 @@ enum Kind {
     Length,
     /// DURATION to INTERVAL, as days and the rest.
     FromDuration,
+    /// INTERVAL to `epoch`, DOUBLE seconds with a year as 365.25 days and a month as 30.
+    Epoch,
 }
 
 /// `burrmill_interval` and its kin: see [`Kind`].
@@ -406,6 +409,7 @@ impl ScalarUDFImpl for IntervalFn {
             Kind::ToText => "burrmill_interval_text",
             Kind::Length => "burrmill_interval_length",
             Kind::FromDuration => "burrmill_duration_interval",
+            Kind::Epoch => "burrmill_interval_epoch",
         }
     }
     fn signature(&self) -> &Signature {
@@ -416,6 +420,7 @@ impl ScalarUDFImpl for IntervalFn {
             Kind::FromText | Kind::TryFromText | Kind::FromDuration => MDN,
             Kind::ToText => DataType::Utf8,
             Kind::Length => DataType::Decimal128(38, 0),
+            Kind::Epoch => DataType::Float64,
         })
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
@@ -462,6 +467,22 @@ impl ScalarUDFImpl for IntervalFn {
                     .map(|v| v.map(length))
                     .collect();
                 Arc::new(out.with_precision_and_scale(38, 0)?)
+            }
+            Kind::Epoch => {
+                let a = arrow::compute::cast(&a, &MDN)?;
+                let out: arrow::array::Float64Array = a
+                    .as_primitive::<IntervalMonthDayNanoType>()
+                    .iter()
+                    .map(|v| {
+                        v.map(|v| {
+                            f64::from(v.months / 12) * 31_557_600.0
+                                + f64::from(v.months % 12) * 2_592_000.0
+                                + f64::from(v.days) * 86_400.0
+                                + v.nanoseconds as f64 / 1e9
+                        })
+                    })
+                    .collect();
+                Arc::new(out)
             }
             Kind::FromDuration => {
                 let nanos: Vec<Option<i128>> = match a.data_type() {
@@ -534,6 +555,28 @@ fn length_of(e: Expr) -> Expr {
     IntervalFn::call(Kind::Length, e)
 }
 
+/// A sort's INTERVAL keys by their normalized length, so ORDER BY agrees with the comparisons above:
+/// `1 month` sorts before `31 days`. Arrow sorts the three fields one by one.
+pub fn sort_keys_as_duckdb(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+    let LogicalPlan::Sort(mut s) = p else {
+        return Ok(Transformed::no(p));
+    };
+    let schema = Arc::clone(s.input.schema());
+    let mut changed = false;
+    for k in &mut s.expr {
+        if is_interval(&k.expr.get_type(&schema)?) {
+            k.expr = length_of(k.expr.clone());
+            changed = true;
+        }
+    }
+    let p = LogicalPlan::Sort(s);
+    Ok(if changed {
+        Transformed::yes(p)
+    } else {
+        Transformed::no(p)
+    })
+}
+
 /// One expression, once types are coerced: see the module.
 pub fn intervals_as_duckdb(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     match e {
@@ -598,6 +641,20 @@ pub fn intervals_as_duckdb(e: Expr, schema: &DFSchema) -> Result<Transformed<Exp
                 return Ok(Transformed::yes(IntervalFn::call(Kind::FromDuration, e)));
             }
             Ok(Transformed::no(e))
+        }
+        Expr::ScalarFunction(ScalarFunction { ref func, ref args })
+            if func.name() == "date_part"
+                && args.len() == 2
+                && matches!(
+                    &args[0],
+                    Expr::Literal(ScalarValue::Utf8(Some(p)), _) if p.eq_ignore_ascii_case("epoch")
+                )
+                && is_interval(&args[1].get_type(schema)?) =>
+        {
+            Ok(Transformed::yes(IntervalFn::call(
+                Kind::Epoch,
+                args[1].clone(),
+            )))
         }
         Expr::Between(Between {
             expr,

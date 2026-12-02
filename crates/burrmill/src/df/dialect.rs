@@ -1495,6 +1495,15 @@ fn rename_function(f: &mut sq::Function) {
         arg_extreme(f, lower.ends_with("max") || lower == "max_by");
         return;
     }
+    if matches!(lower.as_str(), "length" | "cardinality") {
+        let to = if lower == "length" {
+            "len"
+        } else {
+            "burrmill_cardinality"
+        };
+        f.name = sq::ObjectName::from(vec![sq::Ident::new(to)]);
+        return;
+    }
     if lower == "typeof" {
         typeof_literal(f);
         return;
@@ -1977,6 +1986,118 @@ fn unsupported_function(f: &sq::Function) -> Option<String> {
         Some(instead) => format!("{} is not supported here; {instead}", name.value),
         None => format!("{} is not supported here", name.value),
     })
+}
+
+/// `list_filter(x, e -> e IS NOT NULL)`: the elements of `x` that are not NULL.
+fn without_nulls(f: &sq::Function, x: &SqlExpr) -> SqlExpr {
+    let arg = |e: SqlExpr| sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(e));
+    let e = sq::Ident::new("burrmill_e");
+    SqlExpr::Function(sq::Function {
+        name: sq::ObjectName::from(vec![sq::Ident::new("list_filter")]),
+        args: sq::FunctionArguments::List(sq::FunctionArgumentList {
+            duplicate_treatment: None,
+            args: vec![
+                arg(x.clone()),
+                arg(SqlExpr::Lambda(sq::LambdaFunction {
+                    params: sq::OneOrManyWithParens::One(sq::LambdaFunctionParameter {
+                        name: e.clone(),
+                        data_type: None,
+                    }),
+                    body: Box::new(SqlExpr::IsNotNull(Box::new(SqlExpr::Identifier(e)))),
+                    syntax: sq::LambdaSyntax::Arrow,
+                })),
+            ],
+            clauses: vec![],
+        }),
+        ..f.clone()
+    })
+}
+
+fn case_when(conditions: Vec<(SqlExpr, SqlExpr)>, otherwise: SqlExpr) -> SqlExpr {
+    SqlExpr::Case {
+        case_token: sq::helpers::attached_token::AttachedToken::empty(),
+        end_token: sq::helpers::attached_token::AttachedToken::empty(),
+        operand: None,
+        conditions: conditions
+            .into_iter()
+            .map(|(condition, result)| sq::CaseWhen { condition, result })
+            .collect(),
+        else_result: Some(Box::new(otherwise)),
+    }
+}
+
+/// DuckDB's NULL rules for list functions, which DataFusion's differ from:
+/// - `list_has_any(a, b)` and `list_has_all(a, b)` are NULL for a NULL list, and `has_any` takes a
+///   NULL element for no match, not for one equal to another;
+/// - `list_intersect(a, b)` is NULL for a NULL `a`, empty for a NULL `b`, and leaves out NULLs;
+/// - `flatten` leaves out the NULL lists it holds.
+///
+/// The call inside is marked by a quoted name, so it is not rewritten again.
+fn null_list_guard(f: &sq::Function) -> Option<SqlExpr> {
+    let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
+        return None;
+    };
+    let sq::FunctionArguments::List(l) = &f.args else {
+        return None;
+    };
+    if name.quote_style.is_some() || f.over.is_some() || f.filter.is_some() {
+        return None;
+    }
+    let unnamed = |a: &sq::FunctionArg| match a {
+        sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(e)) => Some(e.clone()),
+        _ => None,
+    };
+    let args: Vec<SqlExpr> = l.args.iter().map(unnamed).collect::<Option<_>>()?;
+    let lower = name.value.to_ascii_lowercase();
+    let marked = |inner: &str, args: Vec<SqlExpr>| {
+        let mut call = f.clone();
+        call.name = sq::ObjectName::from(vec![sq::Ident::with_quote('"', inner)]);
+        if let sq::FunctionArguments::List(l) = &mut call.args {
+            l.args = args
+                .into_iter()
+                .map(|e| sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(e)))
+                .collect();
+        }
+        SqlExpr::Function(call)
+    };
+    let null = || SqlExpr::Value(sq::Value::Null.into());
+    match (lower.as_str(), args.as_slice()) {
+        ("list_has_any" | "array_has_any", [a, b]) => Some(case_when(
+            vec![(binop(is_null(a), BinaryOperator::Or, is_null(b)), null())],
+            marked(
+                "array_has_any",
+                vec![without_nulls(f, a), without_nulls(f, b)],
+            ),
+        )),
+        ("list_has_all" | "array_has_all", [a, b]) => Some(case_when(
+            vec![(binop(is_null(a), BinaryOperator::Or, is_null(b)), null())],
+            marked("array_has_all", vec![a.clone(), without_nulls(f, b)]),
+        )),
+        ("list_intersect" | "array_intersect", [a, b]) => {
+            let none = {
+                // `a` with every element filtered out: an empty list of `a`'s type.
+                let mut x = without_nulls(f, a);
+                if let SqlExpr::Function(g) = &mut x
+                    && let sq::FunctionArguments::List(gl) = &mut g.args
+                    && let Some(sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(
+                        SqlExpr::Lambda(lam),
+                    ))) = gl.args.get_mut(1)
+                {
+                    *lam.body = SqlExpr::Value(sq::Value::Boolean(false).into());
+                }
+                x
+            };
+            Some(case_when(
+                vec![(is_null(a), null()), (is_null(b), none)],
+                without_nulls(f, &marked("array_intersect", vec![a.clone(), b.clone()])),
+            ))
+        }
+        ("flatten", [a]) => Some(case_when(
+            vec![(is_null(a), null())],
+            marked("flatten", vec![without_nulls(f, a)]),
+        )),
+        _ => None,
+    }
 }
 
 /// DuckDB's `if(c, a, b)`, which is `CASE WHEN c THEN a ELSE b END`.
@@ -3165,6 +3286,8 @@ impl VisitorMut for Rewriter {
             }
             if let Some(case) = if_as_case(f) {
                 *e = case;
+            } else if let Some(case) = null_list_guard(f) {
+                *e = case;
             }
         }
         if let SqlExpr::Function(f) = e {
@@ -3900,8 +4023,10 @@ impl AnalyzerRule for DuckSemantics {
 
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> DFResult<LogicalPlan> {
         super::dag::transform_up(plan, |p, _| {
+            let keyed = super::intervals::sort_keys_as_duckdb(p)?;
+            let (p, keyed) = (keyed.data, keyed.transformed);
             if !super::dag::holds(&p, semantics_may_rewrite) {
-                return Ok(Transformed::no(p));
+                return Ok(Transformed::new_transformed(p, keyed));
             }
             let schema = super::dag::input_schema(&p);
             let names_matter = matches!(
@@ -3942,7 +4067,7 @@ impl AnalyzerRule for DuckSemantics {
             if t.transformed {
                 Ok(Transformed::yes(t.data.recompute_schema()?))
             } else {
-                Ok(t)
+                Ok(Transformed::new_transformed(t.data, keyed))
             }
         })
         .map(|t| t.data)
@@ -3977,7 +4102,12 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
         // ... and `guard_zero`.
         Expr::ScalarFunction(f) => matches!(
             f.func.name(),
-            "to_timestamp" | "date_trunc" | "try" | "burrmill_hugeint" | "burrmill_intdiv"
+            "to_timestamp"
+                | "date_trunc"
+                | "date_part"
+                | "try"
+                | "burrmill_hugeint"
+                | "burrmill_intdiv"
         ),
         // `round_before_int_cast`, `timestamp_as_text`, `case_nullability`, `hugeint_null_test`.
         Expr::Cast(_) | Expr::TryCast(_) | Expr::Case(_) | Expr::IsNull(_) | Expr::IsNotNull(_) => {

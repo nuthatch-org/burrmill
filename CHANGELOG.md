@@ -8,6 +8,13 @@ version number promises.
 A release that changes any receipt in `corpus/receipts/receipts.jsonl` says which, and why, in its
 entry: a receipt someone kept stops verifying on that release (`tests/receipt_corpus.rs`).
 
+## Unreleased
+
+- `test/sql/function`: wrong answers fall from 117 to 100, and the suite's from 264 to 247 (#420).
+- `ORDER BY` an INTERVAL orders as DuckDB compares: `1 month` before `31 days`.
+- `length` of a list is its element count and `cardinality` its outer count; `epoch` of an INTERVAL counts a year as 365.25 days.
+- `list_has_any` and `list_has_all` of a NULL list are NULL and ignore NULL elements; `list_intersect` and `flatten` leave NULLs out.
+
 ## 0.5.4 - 2026-12-02
 
 Prebuilt `burrmill` binaries for five targets, as a GitHub Release. What changed since 0.5.3 (#487, #490, #491, #492):
