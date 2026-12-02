@@ -528,3 +528,18 @@ required-features = ["datafusion"]
 name = "frozen_fuzz"
 path = "tests/frozen_fuzz.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "df_errorclass"
+path = "tests/df_errorclass.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "generated_asof"
+path = "tests/generated_asof.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "generated_determinism"
+path = "tests/generated_determinism.rs"
+required-features = ["datafusion"]
