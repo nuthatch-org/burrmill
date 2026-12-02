@@ -1988,6 +1988,80 @@ fn unsupported_function(f: &sq::Function) -> Option<String> {
     })
 }
 
+/// `list_has_any(a, b)` and `list_has_all(a, b)` are NULL for a NULL list, as DuckDB answers them;
+/// DataFusion's answer false or true. The call inside is marked by a quoted name, so it is not
+/// guarded again.
+fn null_list_guard(f: &sq::Function) -> Option<SqlExpr> {
+    let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
+        return None;
+    };
+    let sq::FunctionArguments::List(l) = &f.args else {
+        return None;
+    };
+    let inner = match name.value.to_ascii_lowercase().as_str() {
+        "list_has_any" | "array_has_any" => "array_has_any",
+        "list_has_all" | "array_has_all" => "array_has_all",
+        _ => return None,
+    };
+    if name.quote_style.is_some() || f.over.is_some() || f.filter.is_some() {
+        return None;
+    }
+    let [
+        sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(a)),
+        sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(b)),
+    ] = l.args.as_slice()
+    else {
+        return None;
+    };
+    let strip = |x: &SqlExpr| {
+        if inner == "array_has_any" {
+            SqlExpr::Function(sq::Function {
+                name: sq::ObjectName::from(vec![sq::Ident::new("list_filter")]),
+                args: sq::FunctionArguments::List(sq::FunctionArgumentList {
+                    duplicate_treatment: None,
+                    args: vec![
+                        sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(x.clone())),
+                        sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(SqlExpr::Lambda(
+                            sq::LambdaFunction {
+                                params: sq::OneOrManyWithParens::One(sq::LambdaFunctionParameter {
+                                    name: sq::Ident::new("burrmill_e"),
+                                    data_type: None,
+                                }),
+                                body: Box::new(SqlExpr::IsNotNull(Box::new(SqlExpr::Identifier(
+                                    sq::Ident::new("burrmill_e"),
+                                )))),
+                                syntax: sq::LambdaSyntax::Arrow,
+                            },
+                        ))),
+                    ],
+                    clauses: vec![],
+                }),
+                ..f.clone()
+            })
+        } else {
+            x.clone()
+        }
+    };
+    let mut call = f.clone();
+    if let sq::FunctionArguments::List(l) = &mut call.args {
+        l.args = vec![
+            sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(strip(a))),
+            sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(strip(b))),
+        ];
+    }
+    call.name = sq::ObjectName::from(vec![sq::Ident::with_quote('"', inner)]);
+    Some(SqlExpr::Case {
+        case_token: sq::helpers::attached_token::AttachedToken::empty(),
+        end_token: sq::helpers::attached_token::AttachedToken::empty(),
+        operand: None,
+        conditions: vec![sq::CaseWhen {
+            condition: binop(is_null(a), BinaryOperator::Or, is_null(b)),
+            result: SqlExpr::Value(sq::Value::Null.into()),
+        }],
+        else_result: Some(Box::new(SqlExpr::Function(call))),
+    })
+}
+
 /// DuckDB's `if(c, a, b)`, which is `CASE WHEN c THEN a ELSE b END`.
 fn if_as_case(f: &sq::Function) -> Option<SqlExpr> {
     let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
@@ -3173,6 +3247,8 @@ impl VisitorMut for Rewriter {
                 return ControlFlow::Break(());
             }
             if let Some(case) = if_as_case(f) {
+                *e = case;
+            } else if let Some(case) = null_list_guard(f) {
                 *e = case;
             }
         }

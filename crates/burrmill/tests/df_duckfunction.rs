@@ -60,3 +60,20 @@ fn length_and_cardinality_count_the_outer_list() {
         vec![json!({"a": 3, "b": 0, "c": 5, "d": 2, "e": 0, "f": 3, "g": null, "h": 2})]
     );
 }
+
+/// `list_has_any` and `list_has_all` of a NULL list are NULL, a NULL element still matches nothing
+/// (test/sql/function/list/list_has_any_and_has_all.test:44, :56).
+#[test]
+fn has_any_and_has_all_of_a_null_list_are_null() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT list_has_any(NULL::INT[], [1]) AS a, list_has_any([1], NULL::INT[]) AS b, \
+         list_has_all(NULL::INT[], NULL::INT[]) AS c, list_has_any([1, NULL], [NULL, 3]) AS d, \
+         list_has_any([1, 2], [2, 3]) AS e, list_has_all([1, 2], [2, 3]) AS f",
+    );
+    assert_eq!(
+        got,
+        vec![json!({"a": null, "b": null, "c": null, "d": false, "e": true, "f": false})]
+    );
+}
