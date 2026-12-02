@@ -77,3 +77,26 @@ fn has_any_and_has_all_of_a_null_list_are_null() {
         vec![json!({"a": null, "b": null, "c": null, "d": false, "e": true, "f": false})]
     );
 }
+
+/// `list_intersect` leaves out NULLs and is empty for a NULL right side, `flatten` leaves out NULL
+/// lists (test/sql/function/list/list_intersect.test:30, :51, :72, flatten.test:48).
+#[test]
+fn intersect_and_flatten_drop_nulls() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT CAST(list_intersect([NULL, 'a', 'b', 'c'], [NULL, 'b', 'c', 'd']) AS VARCHAR) AS a, \
+         CAST(list_intersect([1, 2, 3], NULL::INT[]) AS VARCHAR) AS b, \
+         CAST(list_intersect(NULL::INT[], [1]) AS VARCHAR) AS c, \
+         CAST(list_intersect([[1, 2, 3], NULL, [3, 2, 1]], [[2, 3, 4], NULL, [1, 2, 3]]) AS VARCHAR) AS d, \
+         CAST(flatten([NULL]) AS VARCHAR) AS e, CAST(flatten([[1], NULL, [2]]) AS VARCHAR) AS f, \
+         CAST(flatten(NULL) AS VARCHAR) AS g",
+    );
+    assert_eq!(
+        got,
+        vec![json!({
+            "a": "[b, c]", "b": "[]", "c": null, "d": "[[1, 2, 3]]",
+            "e": "[]", "f": "[1, 2]", "g": null
+        })]
+    );
+}
