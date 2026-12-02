@@ -10,6 +10,10 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+An explicit MARK join whose condition DuckDB 2.0.1 itself cannot plan (a conjunction with an ordering comparison or `IS DISTINCT FROM`, an `OR`, a `NOT`) fails with DuckDB's words, `Unsupported explicit MARK join conditions`, where it was refused as unsupported syntax. Other `JOIN BY (TYPE MARK)` joins are still refused by name. In `test/sql/join` passes rise from 1178 to 1184, with wrong answers unchanged at 1 (#423):
+
+- The one wrong, `asof/test_asof_join_doubles.test:296`, is the file's own expectation: DuckDB 2.0.1 returns the NULL row first under `ORDER BY ... NULLS FIRST`, as burrmill does, and the file lists it last.
+
 Wrong answers in DuckDB's `test/sql/types` fall from 49 to 43, and in the whole sqllogictest suite from 290 to 284 (#419):
 
 - A HUGEINT or DECIMAL(19..38, 0) cast to DOUBLE rounds once, to the nearest value, as DuckDB 2.0 does; 1.5 rounded twice.
