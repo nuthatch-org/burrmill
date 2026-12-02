@@ -84,6 +84,15 @@ pub(crate) fn parse_statements_until(
     if asof {
         return Err(BurrmillError::Parse(ASOF_REFUSAL.into()));
     }
+    for s in &parsed {
+        if let DfStatement::Statement(s) = s
+            && crate::walk::walk(s.as_ref(), &mut OrderedRecursion).is_break()
+        {
+            return Err(BurrmillError::Parse(
+                "ORDER BY, LIMIT and OFFSET are not allowed on a recursive query (Parser Error: recursive query is not allowed)".into(),
+            ));
+        }
+    }
     let mut parsed: Vec<DfStatement> = parsed.into_iter().collect();
     for s in &mut parsed {
         if let DfStatement::Statement(s) = s {
@@ -432,6 +441,45 @@ fn asof_error(msg: &str) -> bool {
 
 fn asof_refusal() -> sqlparser::parser::ParserError {
     sqlparser::parser::ParserError::ParserError(ASOF_REFUSAL.into())
+}
+
+/// A `WITH RECURSIVE` CTE whose union carries ORDER BY, LIMIT or OFFSET and reads itself: DuckDB
+/// refuses it, and DataFusion plans it (test/sql/cte/test_recursive_cte_union_all.test:117).
+struct OrderedRecursion;
+
+struct ReadsName<'a>(&'a sq::Ident);
+
+impl sq::Visitor for ReadsName<'_> {
+    type Break = ();
+
+    fn pre_visit_relation(&mut self, r: &sq::ObjectName) -> ControlFlow<()> {
+        match r.0.as_slice() {
+            [sq::ObjectNamePart::Identifier(i)] if i.value.eq_ignore_ascii_case(&self.0.value) => {
+                ControlFlow::Break(())
+            }
+            _ => ControlFlow::Continue(()),
+        }
+    }
+}
+
+impl sq::Visitor for OrderedRecursion {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, q: &sq::Query) -> ControlFlow<()> {
+        let Some(with) = q.with.as_ref().filter(|w| w.recursive) else {
+            return ControlFlow::Continue(());
+        };
+        for cte in &with.cte_tables {
+            let q = &cte.query;
+            if matches!(q.body.as_ref(), sq::SetExpr::SetOperation { .. })
+                && (q.order_by.is_some() || q.limit_clause.is_some())
+                && crate::walk::walk(&q.body, &mut ReadsName(&cte.alias.name)).is_break()
+            {
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
 }
 
 struct HasAsof;
