@@ -211,6 +211,37 @@ fn explicit_join_types_and_nearest_joins_are_refused_by_name() {
         let err = e.sql(sql).unwrap_err().to_string();
         assert!(err.contains(name), "{sql}: {err}");
     }
+    // A MARK condition DuckDB v2.0.1 itself refuses gets DuckDB's words (join/mark/explicit_conditions).
+    for on in [
+        "a = b AND c > d",
+        "a < b AND c > d",
+        "a < 2 AND a > 2",
+        "a IS DISTINCT FROM b AND c IS DISTINCT FROM d",
+        "a = b OR c = d",
+        "NOT a = b",
+    ] {
+        let sql = format!(
+            "SELECT __mark_join_marker FROM (VALUES (1, 2)) p(a, c) \
+             JOIN BY(TYPE MARK) (VALUES (1, 3)) b(b, d) ON {on}"
+        );
+        let err = e.sql(&sql).unwrap_err().to_string();
+        assert!(
+            err.contains("Unsupported explicit MARK join conditions"),
+            "{sql}: {err}"
+        );
+    }
+    // One that DuckDB plans is not claimed unsupported.
+    for on in ["a = b", "a < b", "a = b AND c = d", "a BETWEEN b AND d"] {
+        let sql = format!(
+            "SELECT __mark_join_marker FROM (VALUES (1, 2)) p(a, c) \
+             JOIN BY(TYPE MARK) (VALUES (1, 3)) b(b, d) ON {on}"
+        );
+        let err = e.sql(&sql).unwrap_err().to_string();
+        assert!(
+            err.contains("JOIN BY (TYPE MARK) is not supported"),
+            "{sql}: {err}"
+        );
+    }
     // DuckDB's syntax errors stay syntax errors.
     for sql in [
         "SELECT 1 FROM (VALUES (1)) q(x) JOIN (VALUES (2)) t(y) NEAREST 1 BY abs(q.x - t.y)",

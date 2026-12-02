@@ -28,12 +28,12 @@ function	2303	2183	117	277	4710
 generated_columns	21	15	0	0	254
 index	333	2	0	9	1604
 insert	47	0	0	0	116
-join	1178	303	1	120	1548
+join	1184	298	1	119	1548
 json	3	0	0	0	2455
 keywords	0	0	0	0	32
-limit	14	0	0	3	10
+limit	15	0	0	3	9
 logging	1	4	0	6	367
-merge	68	0	0	3	209
+merge	69	0	0	2	209
 multi_file	0	0	0	0	89
 optimizer	667	109	19	78	2129
 order	103	25	1	16	214
@@ -58,7 +58,7 @@ setops	159	18	3	11	195
 settings	15	39	0	7	638
 show_select	22	22	0	37	71
 sql_export	444	280	5	75	1649
-storage	51	27	0	4	6742
+storage	53	28	0	3	6740
 storage_version	0	0	0	0	19
 subquery	356	233	0	265	800
 table_function	54	79	0	34	613
@@ -68,7 +68,7 @@ tpcds	0	0	0	0	50
 tpch	0	0	0	0	51
 transactions	41	2	0	0	1194
 trigger	50	0	0	0	1639
-types	2735	1427	43	789	3431
+types	2737	1427	41	789	3431
 unnest	2	0	0	0	0
 update	85	4	0	0	564
 upsert	80	1	0	6	497
@@ -76,4 +76,4 @@ vacuum	0	0	0	0	28
 variables	0	0	0	0	61
 variant	0	0	0	0	29
 vector_types	0	17	0	0	0
-window	336	81	17	139	364
+window	336	82	17	138	364
