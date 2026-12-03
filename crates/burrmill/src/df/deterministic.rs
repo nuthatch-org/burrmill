@@ -4,15 +4,15 @@
 //! independent of the order rows arrive in is refused by name; and the answer's batches are cut to
 //! one size. SUM and AVG over DOUBLE are already exact whatever the partitioning (#77).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, AsArray};
 use arrow::datatypes::{DataType, SchemaRef};
 use arrow::record_batch::RecordBatch;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
-use datafusion_common::{Column, DFSchema, Result, plan_err};
+use datafusion_common::{plan_err, Column, DFSchema, Result};
 use datafusion_expr::expr::{ScalarFunction, Sort, WindowFunction};
 use datafusion_expr::logical_plan::{Limit, Sort as SortPlan};
 use datafusion_expr::{Expr, ExprSchemable, LogicalPlan, Volatility, WindowFrameUnits};
@@ -256,22 +256,17 @@ fn window(mut w: WindowFunction, schema: &DFSchema) -> Result<Transformed<Expr>>
 
 /// A LIMIT over a UNION may stop before it reads every branch, and how soon depends on how many
 /// partitions read at once, so a branch that can fail is reached at some thread counts and not
-/// others. A DECIMAL cast overflows on a value of the rows, so such a statement is refused at
-/// every thread count rather than answered at some.
+/// others. A statement whose UNION branch holds an expression that can fail on a value of the
+/// rows is refused at every thread count rather than answered at some: a cast that can narrow or
+/// parse (to DECIMAL, a narrower integer, DATE, ...) or exact integer or DECIMAL arithmetic. A
+/// cast that widens cannot fail and is spared, as is float arithmetic.
 fn limit_reads_every_branch(input: &LogicalPlan) -> Result<()> {
-    fn casts_to_decimal(p: &LogicalPlan) -> Result<bool> {
+    fn can_fail(p: &LogicalPlan) -> Result<bool> {
         let mut found = false;
         p.apply(|n| {
+            let schema = input_schema(n);
             n.apply_expressions(|e| {
-                found |= e.exists(|x| {
-                    Ok(matches!(
-                        x,
-                        Expr::Cast(c) if matches!(
-                            c.field.data_type(),
-                            &DataType::Decimal128(..) | &DataType::Decimal256(..)
-                        )
-                    ))
-                })?;
+                found |= e.exists(|x| Ok(expr_can_fail(x, &schema)))?;
                 Ok(TreeNodeRecursion::Continue)
             })?;
             Ok(TreeNodeRecursion::Continue)
@@ -281,11 +276,9 @@ fn limit_reads_every_branch(input: &LogicalPlan) -> Result<()> {
     input.apply(|n| {
         if let LogicalPlan::Union(u) = n {
             for branch in &u.inputs {
-                if casts_to_decimal(branch)? {
+                if can_fail(branch)? {
                     return plan_err!(
-                        "deterministic mode: a LIMIT over a UNION may not read a branch whose \
-                         DECIMAL cast can overflow, so whether it fails depends on the thread \
-                         count; refused"
+                        "deterministic mode: a LIMIT over a UNION may not read a branch with a                          cast that can fail (to DECIMAL, a narrower integer, DATE, ...) or integer                          or DECIMAL arithmetic that can overflow or divide by zero, so whether                          it fails depends on the thread count; refused"
                     );
                 }
             }
@@ -293,6 +286,87 @@ fn limit_reads_every_branch(input: &LogicalPlan) -> Result<()> {
         Ok(TreeNodeRecursion::Continue)
     })?;
     Ok(())
+}
+
+/// Functions the arithmetic and cast rewrites leave in a plan that fail on a value of the rows:
+/// exact integer and DECIMAL arithmetic past its width or by zero, and the casts that parse text
+/// or check a range.
+const FALLIBLE: &[&str] = &[
+    "checked_add",
+    "checked_sub",
+    "checked_mul",
+    "checked_rem",
+    "checked_neg",
+    "checked_shl",
+    "checked_shr",
+    "burrmill_intdiv",
+    "div",
+    "strict_cast",
+    "burrmill_date",
+    "burrmill_time",
+    "burrmill_timestamp",
+    "burrmill_days_date",
+    "burrmill_text_to_int",
+    "burrmill_text_to_decimal",
+];
+
+/// Whether evaluating `e` itself can fail on some value of its input.
+fn expr_can_fail(e: &Expr, schema: &DFSchema) -> bool {
+    match e {
+        Expr::Cast(c) => match c.expr.get_type(schema) {
+            Ok(from) => !cast_cannot_fail(&from, c.field.data_type()),
+            Err(_) => true,
+        },
+        Expr::ScalarFunction(f) => FALLIBLE.contains(&f.func.name()),
+        _ => false,
+    }
+}
+
+/// The digits a whole number of type `t` can hold, or None for a type that is not one.
+fn integer_digits(t: &DataType) -> Option<i8> {
+    Some(match t {
+        DataType::Int8 | DataType::UInt8 => 3,
+        DataType::Int16 | DataType::UInt16 => 5,
+        DataType::Int32 | DataType::UInt32 => 10,
+        DataType::Int64 => 19,
+        DataType::UInt64 => 20,
+        _ => return None,
+    })
+}
+
+/// A cast that keeps every value of `from`: the same type, an integer to a wider one or to a
+/// float, a float to a wider float, any number to text, or an integer to a DECIMAL with room for
+/// its digits.
+fn cast_cannot_fail(from: &DataType, to: &DataType) -> bool {
+    use DataType::*;
+    let signed = |t: &DataType| matches!(t, Int8 | Int16 | Int32 | Int64);
+    let bits = |t: &DataType| match t {
+        Int8 | UInt8 => 8,
+        Int16 | UInt16 => 16,
+        Int32 | UInt32 => 32,
+        _ => 64,
+    };
+    if from == to {
+        return true;
+    }
+    match (from, to) {
+        (_, Float64) if integer_digits(from).is_some() || *from == Float32 => true,
+        (_, Float32) if integer_digits(from).is_some() => true,
+        (_, Utf8 | LargeUtf8 | Utf8View) => {
+            integer_digits(from).is_some() || from.is_floating() || *from == Boolean
+        }
+        (_, Decimal128(p, s) | Decimal256(p, s)) => {
+            integer_digits(from).is_some_and(|d| i16::from(*p) - i16::from(*s) >= i16::from(d))
+        }
+        _ if integer_digits(to).is_some() && integer_digits(from).is_some() => {
+            match (signed(from), signed(to)) {
+                (true, true) | (false, false) => bits(to) >= bits(from),
+                (false, true) => bits(to) > bits(from),
+                (true, false) => false,
+            }
+        }
+        _ => false,
+    }
 }
 
 /// A LIMIT keeps the rows a total order puts first: its sort's ties broken by every column, or

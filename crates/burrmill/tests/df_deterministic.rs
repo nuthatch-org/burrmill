@@ -291,29 +291,25 @@ fn a_limit_over_a_branch_that_can_fail_is_refused_at_every_thread_count() {
                SELECT 51 FROM ev e \
                WHERE ((e.ts::DOUBLE) - e.amount) < (CAST(e.ts AS DECIMAL(10, 3)) - e.amount)\
                ) d LIMIT 20";
-    for deterministic in [false, true] {
-        let answers: Vec<Result<Vec<u8>, String>> = [1, 2, 8]
-            .into_iter()
-            .map(|threads| {
-                let e = Engine::builder()
-                    .segments(&dir)
-                    .budget(Budget {
-                        memory_bytes: 512 << 20,
-                        threads,
-                        spill: None,
-                    })
-                    .open()
-                    .unwrap();
-                e.set_deterministic(deterministic);
-                e.sql_ipc(sql).map_err(|err| err.to_string())
-            })
-            .collect();
-        if deterministic {
-            for (i, a) in answers.iter().enumerate() {
-                let err = a.as_ref().expect_err(&format!("answered at run {i}"));
-                assert!(err.contains("deterministic mode"), "{err}");
-            }
-        }
+    let answers: Vec<Result<Vec<u8>, String>> = [1, 2, 8]
+        .into_iter()
+        .map(|threads| {
+            let e = Engine::builder()
+                .segments(&dir)
+                .budget(Budget {
+                    memory_bytes: 512 << 20,
+                    threads,
+                    spill: None,
+                })
+                .open()
+                .unwrap();
+            e.set_deterministic(true);
+            e.sql_ipc(sql).map_err(|err| err.to_string())
+        })
+        .collect();
+    for (i, a) in answers.iter().enumerate() {
+        let err = a.as_ref().expect_err(&format!("answered at run {i}"));
+        assert!(err.contains("deterministic mode"), "{err}");
     }
 }
 
