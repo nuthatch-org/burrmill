@@ -10,6 +10,8 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+- Deterministic mode refuses a LIMIT over a UNION whose branch holds any cast that can fail (DATE, INT, DECIMAL32/64/128/256, ...) or exact integer arithmetic (`+ - * %`), not only a DECIMAL128/256 cast: DATE, multiply overflow and modulo by zero answered at one thread and failed at two or more. A cast that widens is spared, and the message says what is checked (#508).
+
 ## 0.5.5 - 2026-12-03
 
 What changed since 0.5.4 (#420, #425, #427, #503):
