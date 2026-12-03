@@ -449,6 +449,33 @@ fn read_records(out_dir: &Path) -> Vec<(String, usize, Class, String)> {
         .collect()
 }
 
+/// Every record that passed at the last `--update`, as file and line.
+fn read_passes(path: &Path) -> Vec<(String, usize)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let (f, n) = l.split_once('\t')?;
+            Some((f.to_string(), n.parse().ok()?))
+        })
+        .collect()
+}
+
+fn write_passes(path: &Path, passing: &HashSet<(&str, usize)>) {
+    let mut v: Vec<_> = passing.iter().collect();
+    v.sort();
+    let mut s = String::from(
+        "# Every record of DuckDB's test/sql that passes, as file and line. CI fails if one stops\n\
+         # passing; regenerate with docs/bench/sqllogictest.sh --update.\n",
+    );
+    for (f, l) in v {
+        s.push_str(&format!("{f}\t{l}\n"));
+    }
+    std::fs::write(path, s).expect("write passes");
+}
+
 fn read_baseline(path: &Path) -> BTreeMap<String, Counts> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeMap::new();
@@ -525,6 +552,31 @@ fn report(args: &[String]) -> i32 {
             better = true;
         }
     }
+    // Counts alone miss one record breaking while another in its directory is fixed (#496).
+    let passes_path = baseline.with_file_name("sqllogictest-passes.tsv");
+    let passing: HashSet<(&str, usize)> = records
+        .iter()
+        .filter(|r| r.2 == Class::Pass)
+        .map(|r| (r.0.as_str(), r.1))
+        .collect();
+    let old_passes = read_passes(&passes_path);
+    let lost: Vec<&(String, usize)> = old_passes
+        .iter()
+        .filter(|(f, l)| !passing.contains(&(f.as_str(), *l)))
+        .collect();
+    if !lost.is_empty() {
+        worse_lines.push(format!("{} records no longer pass:", lost.len()));
+        for (f, l) in lost.iter().take(40) {
+            let now = records
+                .iter()
+                .find(|r| &r.0 == f && r.1 == *l)
+                .map_or("absent".to_string(), |r| format!("{} {}", r.2.name(), r.3));
+            worse_lines.push(format!(
+                "  {f}:{l}: {}",
+                now.chars().take(160).collect::<String>()
+            ));
+        }
+    }
     if let Some(doc) = flag(args, "--doc") {
         let tag = flag(args, "--tag").unwrap_or_default();
         let command = flag(args, "--command").unwrap_or_default();
@@ -547,7 +599,8 @@ fn report(args: &[String]) -> i32 {
     );
     if args.iter().any(|a| a == "--update") {
         write_baseline(baseline, &dirs);
-        eprintln!("wrote {}", baseline.display());
+        write_passes(&passes_path, &passing);
+        eprintln!("wrote {} and {}", baseline.display(), passes_path.display());
         return 0;
     }
     if !worse_lines.is_empty() {
