@@ -2777,6 +2777,7 @@ fn parameter_names(f: &mut sq::Function) {
     let param = match f.name.to_string().to_ascii_lowercase().as_str() {
         "avg" => "x",
         "sum" => "arg",
+        "date_part" | "datepart" => return part_and_ts(f),
         _ => return,
     };
     let sq::FunctionArguments::List(l) = &mut f.args else {
@@ -2792,6 +2793,37 @@ fn parameter_names(f: &mut sq::Function) {
         && name.value.eq_ignore_ascii_case(param)
     {
         *a = sq::FunctionArg::Unnamed(arg.clone());
+    }
+}
+
+/// `date_part(ts := t, part := 'year')`: both parameters named, in either order, are the positional
+/// `date_part(part, ts)` DataFusion takes (#428, test/sql/sql_export/expression_results.test:37).
+/// Anything else, a lone name or a name DuckDB does not have, is left to fail as it did.
+fn part_and_ts(f: &mut sq::Function) {
+    let sq::FunctionArguments::List(l) = &mut f.args else {
+        return;
+    };
+    let mut slots: [Option<sq::FunctionArgExpr>; 2] = [None, None];
+    for a in &l.args {
+        let sq::FunctionArg::Named {
+            name,
+            arg,
+            operator: sq::FunctionArgOperator::Assignment,
+        } = a
+        else {
+            return;
+        };
+        let at = match (name.quote_style, name.value.to_ascii_lowercase().as_str()) {
+            (None, "part") => 0,
+            (None, "ts") => 1,
+            _ => return,
+        };
+        if slots[at].replace(arg.clone()).is_some() {
+            return;
+        }
+    }
+    if let [Some(part), Some(ts)] = slots {
+        l.args = vec![sq::FunctionArg::Unnamed(part), sq::FunctionArg::Unnamed(ts)];
     }
 }
 
@@ -3250,6 +3282,17 @@ impl VisitorMut for Rewriter {
         let pivot = match t {
             sq::TableFactor::Pivot { .. } => true,
             sq::TableFactor::Unpivot { .. } => false,
+            // A sample the planner would drop reads the whole table: wrong rows, not an error.
+            sq::TableFactor::Table {
+                sample: Some(_), ..
+            }
+            | sq::TableFactor::Derived {
+                sample: Some(_), ..
+            } => {
+                self.refused =
+                    Some("TABLESAMPLE is not supported here; filter on a column, or LIMIT".into());
+                return ControlFlow::Break(());
+            }
             _ => return ControlFlow::Continue(()),
         };
         self.refused = Some(pivot_refusal(pivot));
