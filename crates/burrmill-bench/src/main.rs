@@ -30,6 +30,7 @@ mod encode_parity;
 mod engine_views;
 mod error_parity;
 mod fixture;
+mod freeze;
 mod fuzz;
 mod generate;
 mod host_scan;
@@ -205,6 +206,7 @@ async fn run() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("usage: engine-views <nest>"))?,
         ),
         Some("duck-keywords") => dialect_parity::duck_keywords(),
+        Some("freeze") => freeze::run(std::env::args().nth(2).as_deref()),
         Some("fuzz") => fuzz::run(),
         Some("tpch") => tpch::run(),
         Some("csv-ingest") => csv_ingest::run(),

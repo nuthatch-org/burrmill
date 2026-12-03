@@ -926,7 +926,7 @@ impl Gen<'_> {
 
 /// `sql` with each `TRY_CAST(... AS <64-bit or narrower integer>)` widened to HUGEINT: DuckDB's
 /// answer had those casts not dropped what did not fit, which is what Burrmill's exact sums give.
-fn widened(sql: &str) -> Option<String> {
+pub(crate) fn widened(sql: &str) -> Option<String> {
     let mut out = String::with_capacity(sql.len());
     let mut rest = sql;
     let mut changed = false;
@@ -1492,4 +1492,15 @@ fn asof_case(r: &mut Rng) -> String {
         ),
         _ => format!("{with}SELECT {body}"),
     }
+}
+
+/// The `fuzz` fixture in one file a table, for `freeze fuzz`.
+pub(crate) fn write_fixture(dir: &std::path::Path) -> anyhow::Result<()> {
+    fixture(dir, ONE_FILE)
+}
+
+/// The statement `fuzz` draws for `case_seed`, and whether it orders every column it returns.
+pub(crate) fn case(case_seed: u64) -> (String, bool) {
+    let mut r = Rng(case_seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    Gen { r: &mut r }.query()
 }

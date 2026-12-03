@@ -14,17 +14,20 @@
 //! of each query after its runs, for the operators' memory and spill metrics; `ANALYZE=plan`, its
 //! `EXPLAIN`.
 //!
+//! `ANSWERS=<file>` checks Burrmill against frozen answers (`tpch/answers-sf1.jsonl`, from
+//! `freeze tpch`) instead of DuckDB's, so `ENGINE=burrmill` still checks them.
+//!
 //! `DUCKDB=<path to the duckdb CLI>` runs DuckDB as that CLI rather than the bundled library, for
 //! its answers and its times (`duckcli`); its peak RSS is then the timed CLI session's (#414).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const TABLES: &[&str] = &[
+pub(crate) const TABLES: &[&str] = &[
     "customer", "lineitem", "nation", "orders", "part", "partsupp", "region", "supplier",
 ];
 
-fn query(n: usize) -> anyhow::Result<String> {
+pub(crate) fn query(n: usize) -> anyhow::Result<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tpch/q{n}.sql"));
     Ok(std::fs::read_to_string(path)?
         .trim()
@@ -33,7 +36,7 @@ fn query(n: usize) -> anyhow::Result<String> {
 }
 
 /// Where `table` is under `dir`: a file or a directory of parts, whichever tpchgen-cli wrote.
-fn location(dir: &Path, table: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn location(dir: &Path, table: &str) -> anyhow::Result<PathBuf> {
     for p in [dir.join(format!("{table}.parquet")), dir.join(table)] {
         if p.exists() {
             return Ok(p);
@@ -198,6 +201,9 @@ pub fn run() -> anyhow::Result<()> {
     };
 
     let duck_cli = std::env::var("DUCKDB").ok();
+    let answers = std::env::var("ANSWERS")
+        .ok()
+        .map(|p| crate::freeze::frozen::read(Path::new(&p)));
     let duck = duckdb::Connection::open_in_memory()?;
     duck.execute_batch(&format!("SET threads = {threads};"))?;
     let mut duck_setup = format!("SET threads = {threads};\n");
@@ -309,27 +315,45 @@ pub fn run() -> anyhow::Result<()> {
             })
             .unwrap_or_else(|| "-".into());
         match got {
-            Ok((bt, _)) if !run_duck => println!(
-                "| {n} | - | - | {} | {burr_rss} | {spilled} | | {df} | not compared |",
-                ms(bt)
-            ),
             Ok((bt, g)) => {
-                let ordered = sql.to_lowercase().contains("order by");
-                let same = crate::fuzz::float_close(&want, &g, ordered);
-                if same {
-                    agreed += 1;
-                } else {
-                    differ += 1;
+                let same = match (&answers, run_duck) {
+                    (Some(a), _) => {
+                        let case = a
+                            .iter()
+                            .find(|c| c.line["q"] == n)
+                            .ok_or_else(|| anyhow::anyhow!("no frozen answer for Q{n}"))?;
+                        let (e2, q) = (std::sync::Arc::clone(&engine), sql.clone());
+                        let batches =
+                            std::thread::spawn(move || e2.sql(&q).map_err(|e| e.to_string()))
+                                .join()
+                                .expect("engine thread");
+                        Some(case.check(&batches).is_ok())
+                    }
+                    (None, true) => {
+                        let ordered = sql.to_lowercase().contains("order by");
+                        Some(crate::fuzz::float_close(&want, &g, ordered))
+                    }
+                    (None, false) => None,
+                };
+                match same {
+                    Some(true) => agreed += 1,
+                    Some(false) => differ += 1,
+                    None => {}
                 }
+                let (duck_ms, ratio) = match run_duck {
+                    true => (
+                        ms(dt),
+                        format!("{:.2}x", bt.as_secs_f64() / dt.as_secs_f64()),
+                    ),
+                    false => ("-".into(), String::new()),
+                };
                 println!(
-                    "| {n} | {} | {duck_rss} | {} | {burr_rss} | {spilled} | {:.2}x | {df} | {} |",
-                    ms(dt),
+                    "| {n} | {duck_ms} | {duck_rss} | {} | {burr_rss} | {spilled} | {ratio} | {df} | {} |",
                     ms(bt),
-                    bt.as_secs_f64() / dt.as_secs_f64(),
-                    if same {
-                        "same".to_string()
-                    } else {
-                        format!("DIFFERS ({} rows against {})", g.len(), want.len())
+                    match same {
+                        Some(true) => "same".to_string(),
+                        Some(false) => format!("DIFFERS ({} rows)", g.len()),
+                        None => "not compared".to_string(),
                     }
                 );
             }
@@ -344,7 +368,12 @@ pub fn run() -> anyhow::Result<()> {
             }
         }
     }
-    println!("\n{agreed} the same as DuckDB, {refused} refused, {differ} different");
+    let reference = if answers.is_some() {
+        "the frozen answers"
+    } else {
+        "DuckDB"
+    };
+    println!("\n{agreed} the same as {reference}, {refused} refused, {differ} different");
     std::thread::spawn(move || drop(engine))
         .join()
         .expect("drop engine");

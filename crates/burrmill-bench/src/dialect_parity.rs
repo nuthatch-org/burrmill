@@ -12,7 +12,7 @@ use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use serde_json::Value;
 
-const CORPUS: &[&str] = &[
+pub(crate) const CORPUS: &[&str] = &[
     "SELECT printf('%d-x', 42) AS a, printf('%5d|%-5d|%05d|%+d|% d', 42, 42, 42, 42, 42) AS b, printf('%x %X %o %#x %#o', 255, 255, 8, 255, 8) AS c, printf('%c%%', 65) AS d",
     "SELECT printf('%s and %s', 'a', 'b') AS a, printf('%10s|%-10s|%.2s', 'abc', 'abc', 'abc') AS b, printf('%d', -7) AS d",
     "SELECT printf('%s', 42) AS a",
@@ -423,7 +423,7 @@ const CORPUS: &[&str] = &[
 ];
 
 /// Differences that stand, and why.
-const KNOWN: &[(&str, &str)] = &[
+pub(crate) const KNOWN: &[(&str, &str)] = &[
     (
         "SELECT TRY_CAST(1.5e38::DOUBLE AS HUGEINT) AS a",
         "#44's band from a DOUBLE or FLOAT: DuckDB answers a float under 2^127 in magnitude, and past \
@@ -579,7 +579,8 @@ fn fixture(root: &std::path::Path) -> anyhow::Result<()> {
 }
 
 /// The fixture, DuckDB over it as nuthatch sets it up, and Burrmill over the same directory.
-fn open() -> anyhow::Result<(tempfile::TempDir, duckdb::Connection, Arc<burrmill::Engine>)> {
+pub(crate) fn open(
+) -> anyhow::Result<(tempfile::TempDir, duckdb::Connection, Arc<burrmill::Engine>)> {
     let tmp = tempfile::tempdir()?;
     fixture(tmp.path())?;
     let segs = tmp.path().join("segments");
