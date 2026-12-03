@@ -257,3 +257,49 @@ fn explicit_join_types_and_nearest_joins_are_refused_by_name() {
     );
     assert_eq!(got, vec![json!({"nearest": 1, "type": 2})]);
 }
+
+/// `USING KEY` in a recursive CTE header is refused by name; sqlparser has no such clause
+/// (test/sql/cte/recursive_cte_column_pruning.test:113).
+#[test]
+fn using_key_in_a_cte_header_is_refused_by_name() {
+    let e = Engine::open_empty().unwrap();
+    for sql in [
+        "WITH RECURSIVE t(a, b) USING KEY (a) AS (SELECT 1, 2 UNION SELECT a, b + 1 FROM t WHERE b < 3) SELECT * FROM t",
+        "with recursive t(a) using key (a) as (select 1) select * from t",
+    ] {
+        let err = e.sql(sql).unwrap_err().to_string();
+        assert!(err.contains("USING KEY is not supported"), "{sql}: {err}");
+    }
+    // A column called key, a string and a comment are no clause.
+    let got = rows(
+        &e,
+        "WITH a(key) AS (VALUES (1)), b(key) AS (VALUES (1)) \
+         SELECT 'USING KEY (x) AS' AS s, a.key FROM a JOIN b USING (key) -- USING KEY (k) AS",
+    );
+    assert_eq!(got, vec![json!({"s": "USING KEY (x) AS", "key": 1})]);
+}
+
+/// ORDER BY or LIMIT on a recursive CTE's union is DuckDB's parser error; it ran here
+/// (test/sql/cte/test_recursive_cte_union_all.test:117).
+#[test]
+fn order_by_or_limit_on_a_recursive_union_is_refused() {
+    let e = Engine::open_empty().unwrap();
+    for tail in ["order by x", "limit 2", "offset 1"] {
+        let sql = format!(
+            "with recursive t as (select 1 as x union all select x+1 from t where x < 3 {tail}) select * from t"
+        );
+        let err = e.sql(&sql).unwrap_err().to_string();
+        assert!(
+            err.contains("recursive query is not allowed"),
+            "{sql}: {err}"
+        );
+    }
+    // Outside the CTE, and on a CTE that does not read itself, they are fine.
+    let got = rows(
+        &e,
+        "with recursive t as (select 1 as x union all select x+1 from t where x < 3), \
+         u as (select 1 as y union all select 2 order by y desc) \
+         select x from t, u where y = 1 order by x limit 2",
+    );
+    assert_eq!(got, vec![json!({"x": 1}), json!({"x": 2})]);
+}
