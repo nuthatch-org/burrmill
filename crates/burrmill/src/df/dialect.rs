@@ -3250,6 +3250,18 @@ impl VisitorMut for Rewriter {
         let pivot = match t {
             sq::TableFactor::Pivot { .. } => true,
             sq::TableFactor::Unpivot { .. } => false,
+            // A sample the planner would drop reads the whole table: wrong rows, not an error.
+            sq::TableFactor::Table {
+                sample: Some(_), ..
+            }
+            | sq::TableFactor::Derived {
+                sample: Some(_), ..
+            } => {
+                self.refused = Some(
+                    "TABLESAMPLE is not supported here; filter on a column, or LIMIT".into(),
+                );
+                return ControlFlow::Break(());
+            }
             _ => return ControlFlow::Continue(()),
         };
         self.refused = Some(pivot_refusal(pivot));
