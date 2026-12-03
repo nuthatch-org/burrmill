@@ -3462,6 +3462,10 @@ test/sql/function/list/generate_series.test	192
 test/sql/function/list/generate_series.test	197
 test/sql/function/list/generate_series.test	202
 test/sql/function/list/generate_series.test	207
+test/sql/function/list/generate_series_timestamp.test	6
+test/sql/function/list/generate_series_timestamp.test	12
+test/sql/function/list/generate_series_timestamp.test	18
+test/sql/function/list/generate_series_timestamp.test	24
 test/sql/function/list/generate_series_timestamp.test	29
 test/sql/function/list/generate_series_timestamp.test	35
 test/sql/function/list/generate_series_timestamp.test	41
@@ -3598,6 +3602,9 @@ test/sql/function/list/list_distinct.test	125
 test/sql/function/list/list_distinct.test	149
 test/sql/function/list/list_distinct.test	152
 test/sql/function/list/list_distinct.test	169
+test/sql/function/list/list_distinct.test	175
+test/sql/function/list/list_distinct.test	181
+test/sql/function/list/list_distinct.test	211
 test/sql/function/list/list_distinct.test	217
 test/sql/function/list/list_has_any_and_has_all.test	5
 test/sql/function/list/list_has_any_and_has_all.test	10
@@ -3793,6 +3800,8 @@ test/sql/function/list/list_sort_interval.test	16
 test/sql/function/list/list_sort_interval.test	21
 test/sql/function/list/list_sort_interval.test	26
 test/sql/function/list/list_sort_interval.test	42
+test/sql/function/list/list_sort_interval.test	50
+test/sql/function/list/list_sort_interval.test	55
 test/sql/function/list/list_sort_interval.test	62
 test/sql/function/list/list_sort_interval.test	67
 test/sql/function/list/list_sort_interval.test	76
@@ -4682,9 +4691,11 @@ test/sql/function/string/test_pad.test	52
 test/sql/function/string/test_pad.test	55
 test/sql/function/string/test_pad.test	70
 test/sql/function/string/test_pad.test	74
+test/sql/function/string/test_pad.test	82
 test/sql/function/string/test_pad.test	86
 test/sql/function/string/test_pad.test	90
 test/sql/function/string/test_pad.test	94
+test/sql/function/string/test_pad.test	102
 test/sql/function/string/test_pad.test	106
 test/sql/function/string/test_pad.test	136
 test/sql/function/string/test_pad.test	141
