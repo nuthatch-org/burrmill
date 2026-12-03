@@ -10,6 +10,8 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+- A correlated top-N list subquery for a constant or filtered outer key ranks only that key's rows: the semi join on the keys moves beneath the window, so one pool's top 5 swaps no longer sorts every swap row (#519). Only where the nodes it passes cannot fail or vary; otherwise the plan is as before.
+
 ## 0.5.5 - 2026-12-03
 
 What changed since 0.5.4 (#420, #425, #427, #503):
