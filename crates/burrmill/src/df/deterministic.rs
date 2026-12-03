@@ -278,7 +278,10 @@ fn limit_reads_every_branch(input: &LogicalPlan) -> Result<()> {
             for branch in &u.inputs {
                 if can_fail(branch)? {
                     return plan_err!(
-                        "deterministic mode: a LIMIT over a UNION may not read a branch with a                          cast that can fail (to DECIMAL, a narrower integer, DATE, ...) or integer                          or DECIMAL arithmetic that can overflow or divide by zero, so whether                          it fails depends on the thread count; refused"
+                        "deterministic mode: a LIMIT over a UNION may not read a branch with a \
+                         cast that can fail (to DECIMAL, a narrower integer, DATE, ...) or exact \
+                         integer or DECIMAL arithmetic that can overflow or divide by zero, so \
+                         whether it fails depends on the thread count; refused"
                     );
                 }
             }
