@@ -4139,6 +4139,7 @@ impl AnalyzerRule for DuckSemantics {
                             let t = divide_as_double(e, &schema)?;
                             let t = t.transform_data(|e| modulo_by_zero(e, &schema))?;
                             let t = t.transform_data(|e| concat_of_lists(e, &schema))?;
+                            let t = t.transform_data(|e| struct_cast_case(e, &schema))?;
                             let t = t.transform_data(|e| timestamp_as_duckdb(e, &schema))?;
                             let t = t.transform_data(|e| {
                                 round_before_int_cast(e, &schema, &self.round)
@@ -4577,6 +4578,30 @@ fn modulo_by_zero(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
         Operator::Modulo,
         Box::new(divisor),
     ))))
+}
+
+/// A cast of a STRUCT to field names that match the source's only apart from case is refused.
+/// DuckDB matches names case-insensitively (`{'a': [1]}::STRUCT(A INT[])` is `{'A': [1]}`);
+/// Arrow matches them exactly and fills a field it does not find with NULL, so the value was lost.
+fn struct_cast_case(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::Cast(c) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    let (DataType::Struct(to), DataType::Struct(from)) =
+        (&c.field.data_type(), c.expr.get_type(schema)?)
+    else {
+        return Ok(Transformed::no(e));
+    };
+    let differs = to.iter().any(|t| {
+        !from.iter().any(|f| f.name() == t.name())
+            && from.iter().any(|f| f.name().eq_ignore_ascii_case(t.name()))
+    });
+    if differs {
+        return plan_err!(
+            "casting a STRUCT to field names that differ from its own in case is not supported here"
+        );
+    }
+    Ok(Transformed::no(e))
 }
 
 /// `concat` of a list is refused. DataFusion's `concat` writes each argument as text and joins
