@@ -2774,6 +2774,21 @@ fn null_separator(f: &mut sq::Function) {
 /// aggregates take no names, so the name is dropped (#421,
 /// test/sql/aggregate/aggregates/test_decimal_aggregate_named_argument.test:5).
 fn parameter_names(f: &mut sq::Function) {
+    // DuckDB's fraction of `percentile_cont(quantile := 0.5) WITHIN GROUP (...)` is DataFusion's
+    // `percentile`.
+    if f.name.to_string().eq_ignore_ascii_case("percentile_cont")
+        && let sq::FunctionArguments::List(l) = &mut f.args
+    {
+        for a in &mut l.args {
+            if let sq::FunctionArg::Named { name, .. } = a
+                && name.quote_style.is_none()
+                && name.value.eq_ignore_ascii_case("quantile")
+            {
+                name.value = "percentile".into();
+            }
+        }
+        return;
+    }
     let param = match f.name.to_string().to_ascii_lowercase().as_str() {
         "avg" => "x",
         "sum" => "arg",
@@ -5102,6 +5117,11 @@ fn compare_inner(
     // will not keep, and the cast would round its fractions away.
     let exact_avg = |args: &mut Vec<Expr>| -> DFResult<bool> {
         match args.as_mut_slice() {
+            // `avg(NULL)` is a NULL DOUBLE; DataFusion has no average of the NULL type.
+            [a] if a.get_type(schema)? == DataType::Null => {
+                *a = Expr::Cast(Cast::new(Box::new(a.clone()), DataType::Float64));
+                Ok(true)
+            }
             [a] if plainly_integer(a, schema)? => {
                 *a = Expr::Cast(Cast::new(Box::new(a.clone()), DataType::Decimal128(38, 0)));
                 Ok(true)

@@ -444,6 +444,18 @@ impl CheckedArithmetic {
                     "refusing plan: a FILTER over a TRY_CAST value drops the rows that did not fit"
                 );
             }
+            // Without a GROUP BY, DataFusion filters the batch before it evaluates the arguments,
+            // so a string that fails to cast on a row the FILTER drops raises nothing here, and
+            // raises in DuckDB (and here, under a GROUP BY).
+            if a.group_expr.is_empty()
+                && af.params.filter.is_some()
+                && af.params.args.iter().any(|x| fails_on_text(x, &schema))
+            {
+                return plan_err!(
+                    "refusing plan: a FILTER over {func}(...) of a cast from text is not supported \
+                     without GROUP BY: DuckDB casts the rows the FILTER drops, and fails on them"
+                );
+            }
             let tainted = af
                 .params
                 .args
@@ -778,6 +790,29 @@ fn checked_window_sum(
         _ => CheckedAgg::udaf(Mode::Avg, Some(DataType::Float64)),
     });
     Ok(Transformed::yes(Expr::WindowFunction(Box::new(wf))))
+}
+
+/// Does `e` hold a `CAST` of a text value to another type, which fails on a string that does not fit?
+fn fails_on_text(e: &Expr, schema: &DFSchema) -> bool {
+    let mut found = false;
+    let _ = e.apply(|x| {
+        // A literal that does not fit fails when the plan is bound, filter or no filter.
+        if let Expr::Cast(c) = x
+            && !matches!(*c.expr, Expr::Literal(..))
+            && !matches!(
+                c.field.data_type(),
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+            )
+            && c.expr.get_type(schema).is_ok_and(|t| {
+                matches!(t, DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View)
+            })
+        {
+            found = true;
+            return Ok(TreeNodeRecursion::Stop);
+        }
+        Ok(TreeNodeRecursion::Continue)
+    });
+    found
 }
 
 /// True if `e` contains a `TRY_CAST` to an exact type or reads a tainted column.
