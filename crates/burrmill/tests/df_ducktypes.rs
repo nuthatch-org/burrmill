@@ -371,3 +371,30 @@ fn double_past_float_range_errors() {
     let got = rows(&e, "SELECT TRY_CAST(1e300::DOUBLE AS FLOAT) AS a");
     assert_eq!(got, vec![json!({"a": null})]);
 }
+
+/// `concat` of a list is refused (test/sql/types/list/list_concat_null.test:26, :31). DataFusion's
+/// `concat` wrote each list as text and joined them: `[42][43][][44][][45]`, and `42434445` for
+/// lists of one. DuckDB's joins the lists, so the answer was wrong; `list_concat` and `||` answer,
+/// and `concat` of text is as it was.
+#[test]
+fn concat_of_lists_is_refused_not_written_as_text() {
+    let e = Engine::open_empty().unwrap();
+    for sql in [
+        "SELECT concat([42], [43], [], [44], [], [45])",
+        "SELECT concat([42]::INT[1], [43]::INT[1], NULL::INT[1])",
+        "SELECT concat('a', [1])",
+    ] {
+        let msg = error(&e, sql);
+        assert!(
+            msg.contains("concat of a list is not supported here"),
+            "{sql}: {msg}"
+        );
+    }
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT concat('a', 1, 'b') AS c, list_concat([1], [2])::VARCHAR AS l"
+        ),
+        vec![json!({"c": "a1b", "l": "[1, 2]"})]
+    );
+}
