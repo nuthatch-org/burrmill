@@ -107,9 +107,7 @@ impl DecoderProjection {
         // columns (`ArrowReaderOptions::with_virtual_columns` appends them to
         // each decoded batch).
         let stream_schema = match virtual_state {
-            Some(state) => {
-                append_fields(&read_plan.projected_schema, state.virtual_columns())
-            }
+            Some(state) => append_fields(&read_plan.projected_schema, state.virtual_columns()),
             None => Arc::clone(&read_plan.projected_schema),
         };
 

@@ -102,12 +102,9 @@ impl ParquetFileReaderFactory for DefaultParquetFileReaderFactory {
             metrics,
         );
 
-        let reader = ParquetFileReader::new(
-            file_metrics,
-            Arc::clone(&self.store),
-            partitioned_file,
-        )
-        .with_metadata_hint(metadata_size_hint);
+        let reader =
+            ParquetFileReader::new(file_metrics, Arc::clone(&self.store), partitioned_file)
+                .with_metadata_hint(metadata_size_hint);
         Ok(Box::new(reader))
     }
 }
@@ -125,10 +122,7 @@ pub struct CachedParquetFileReaderFactory {
 }
 
 impl CachedParquetFileReaderFactory {
-    pub fn new(
-        store: Arc<dyn ObjectStore>,
-        metadata_cache: Arc<FileMetadataCache>,
-    ) -> Self {
+    pub fn new(store: Arc<dyn ObjectStore>, metadata_cache: Arc<FileMetadataCache>) -> Self {
         Self {
             store,
             metadata_cache,
@@ -150,13 +144,10 @@ impl ParquetFileReaderFactory for CachedParquetFileReaderFactory {
             metrics,
         );
 
-        let reader = ParquetFileReader::new(
-            file_metrics,
-            Arc::clone(&self.store),
-            partitioned_file,
-        )
-        .with_metadata_hint(metadata_size_hint)
-        .with_metadata_cache(Some(Arc::clone(&self.metadata_cache)));
+        let reader =
+            ParquetFileReader::new(file_metrics, Arc::clone(&self.store), partitioned_file)
+                .with_metadata_hint(metadata_size_hint)
+                .with_metadata_cache(Some(Arc::clone(&self.metadata_cache)));
 
         Ok(Box::new(reader))
     }
@@ -218,10 +209,7 @@ impl ParquetFileReader {
     }
 
     /// Set the [`FileMetadataCache`] for this reader
-    pub fn with_metadata_cache(
-        mut self,
-        metadata_cache: Option<Arc<FileMetadataCache>>,
-    ) -> Self {
+    pub fn with_metadata_cache(mut self, metadata_cache: Option<Arc<FileMetadataCache>>) -> Self {
         self.metadata_cache = metadata_cache;
         self
     }
@@ -236,10 +224,7 @@ impl ParquetFileReader {
 }
 
 impl AsyncFileReader for ParquetFileReader {
-    fn get_bytes(
-        &mut self,
-        range: Range<u64>,
-    ) -> BoxFuture<'_, parquet::errors::Result<Bytes>> {
+    fn get_bytes(&mut self, range: Range<u64>) -> BoxFuture<'_, parquet::errors::Result<Bytes>> {
         let bytes_scanned = range.end - range.start;
         self.file_metrics.bytes_scanned.add(bytes_scanned as usize);
         self.store
@@ -337,8 +322,7 @@ impl FileMetadata for CachedParquetMetaData {
     }
 
     fn extra_info(&self) -> HashMap<String, String> {
-        let page_index =
-            self.0.column_index().is_some() && self.0.offset_index().is_some();
+        let page_index = self.0.column_index().is_some() && self.0.offset_index().is_some();
         HashMap::from([("page_index".to_owned(), page_index.to_string())])
     }
 }

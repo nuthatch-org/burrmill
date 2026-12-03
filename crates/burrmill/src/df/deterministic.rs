@@ -11,7 +11,7 @@ use arrow::array::{Array, ArrayRef, AsArray};
 use arrow::datatypes::{DataType, SchemaRef};
 use arrow::record_batch::RecordBatch;
 use datafusion_common::config::ConfigOptions;
-use datafusion_common::tree_node::{Transformed, TreeNode};
+use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion_common::{Column, DFSchema, Result, plan_err};
 use datafusion_expr::expr::{ScalarFunction, Sort, WindowFunction};
 use datafusion_expr::logical_plan::{Limit, Sort as SortPlan};
@@ -95,6 +95,9 @@ impl AnalyzerRule for Deterministic {
         }
         let plan = plan
             .transform_up_with_subqueries(|p| {
+                if let LogicalPlan::Limit(l) = &p {
+                    limit_reads_every_branch(&l.input)?;
+                }
                 let schema = input_schema(&p);
                 let t = p.map_expressions(|e| {
                     let name = e.schema_name().to_string();
@@ -249,6 +252,47 @@ fn window(mut w: WindowFunction, schema: &DFSchema) -> Result<Transformed<Expr>>
     } else {
         Transformed::no(e)
     })
+}
+
+/// A LIMIT over a UNION may stop before it reads every branch, and how soon depends on how many
+/// partitions read at once, so a branch that can fail is reached at some thread counts and not
+/// others. A DECIMAL cast overflows on a value of the rows, so such a statement is refused at
+/// every thread count rather than answered at some.
+fn limit_reads_every_branch(input: &LogicalPlan) -> Result<()> {
+    fn casts_to_decimal(p: &LogicalPlan) -> Result<bool> {
+        let mut found = false;
+        p.apply(|n| {
+            n.apply_expressions(|e| {
+                found |= e.exists(|x| {
+                    Ok(matches!(
+                        x,
+                        Expr::Cast(c) if matches!(
+                            c.field.data_type(),
+                            &DataType::Decimal128(..) | &DataType::Decimal256(..)
+                        )
+                    ))
+                })?;
+                Ok(TreeNodeRecursion::Continue)
+            })?;
+            Ok(TreeNodeRecursion::Continue)
+        })?;
+        Ok(found)
+    }
+    input.apply(|n| {
+        if let LogicalPlan::Union(u) = n {
+            for branch in &u.inputs {
+                if casts_to_decimal(branch)? {
+                    return plan_err!(
+                        "deterministic mode: a LIMIT over a UNION may not read a branch whose \
+                         DECIMAL cast can overflow, so whether it fails depends on the thread \
+                         count; refused"
+                    );
+                }
+            }
+        }
+        Ok(TreeNodeRecursion::Continue)
+    })?;
+    Ok(())
 }
 
 /// A LIMIT keeps the rows a total order puts first: its sort's ties broken by every column, or

@@ -45,10 +45,7 @@ pub(super) struct EncryptionContext {
 impl EncryptionContext {
     fn new(
         file_decryption_properties: Option<Arc<FileDecryptionProperties>>,
-        encryption_factory: Option<(
-            Arc<dyn EncryptionFactory>,
-            EncryptionFactoryOptions,
-        )>,
+        encryption_factory: Option<(Arc<dyn EncryptionFactory>, EncryptionFactoryOptions)>,
     ) -> Self {
         Self {
             file_decryption_properties,
@@ -61,9 +58,7 @@ impl EncryptionContext {
         file_location: &object_store::path::Path,
     ) -> Result<Option<Arc<FileDecryptionProperties>>> {
         match &self.file_decryption_properties {
-            Some(file_decryption_properties) => {
-                Ok(Some(Arc::clone(file_decryption_properties)))
-            }
+            Some(file_decryption_properties) => Ok(Some(Arc::clone(file_decryption_properties))),
             None => match &self.encryption_factory {
                 Some((encryption_factory, encryption_config)) => Ok(encryption_factory
                     .get_file_decryption_properties(encryption_config, file_location)
@@ -81,9 +76,8 @@ impl EncryptionContext {
     pub(super) async fn get_file_decryption_properties(
         &self,
         _file_location: &object_store::path::Path,
-    ) -> Result<
-        Option<std::sync::Arc<datafusion_common::encryption::FileDecryptionProperties>>,
-    > {
+    ) -> Result<Option<std::sync::Arc<datafusion_common::encryption::FileDecryptionProperties>>>
+    {
         Ok(None)
     }
 }

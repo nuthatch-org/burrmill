@@ -343,9 +343,7 @@ impl TreeNodeVisitor<'_> for PushdownChecker<'_> {
         // If the return type is still nested (e.g. `s['nested_struct']` → Struct),
         // we fall through and let normal traversal continue, which will
         // eventually reject the expression when it hits the struct Column.
-        if let Some(func) =
-            ScalarFunctionExpr::try_downcast_func::<GetFieldFunc>(node.as_ref())
-        {
+        if let Some(func) = ScalarFunctionExpr::try_downcast_func::<GetFieldFunc>(node.as_ref()) {
             let args = func.args();
 
             if let Some(column) = args.first().and_then(|a| a.downcast_ref::<Column>()) {
@@ -357,10 +355,7 @@ impl TreeNodeVisitor<'_> for PushdownChecker<'_> {
                     .index_of(column.name())
                     .ok()
                     .map(|idx| {
-                        matches!(
-                            self.file_schema.field(idx).data_type(),
-                            DataType::Map(_, _)
-                        )
+                        matches!(self.file_schema.field(idx).data_type(), DataType::Map(_, _))
                     })
                     .unwrap_or(false);
 
@@ -393,9 +388,7 @@ impl TreeNodeVisitor<'_> for PushdownChecker<'_> {
                         None => {
                             // Could not resolve field path — fall back to
                             // reading the entire struct root column.
-                            if let Some(recursion) =
-                                self.check_single_column(column.name())
-                            {
+                            if let Some(recursion) = self.check_single_column(column.name()) {
                                 return Ok(recursion);
                             }
                         }
@@ -434,10 +427,8 @@ impl TreeNodeVisitor<'_> for PushdownChecker<'_> {
             return Ok(recursion);
         }
 
-        if ScalarFunctionExpr::try_downcast_func::<InputFileNameFunc>(node.as_ref())
-            .is_some()
-            || ScalarFunctionExpr::try_downcast_func::<FileRowIndexFunc>(node.as_ref())
-                .is_some()
+        if ScalarFunctionExpr::try_downcast_func::<InputFileNameFunc>(node.as_ref()).is_some()
+            || ScalarFunctionExpr::try_downcast_func::<FileRowIndexFunc>(node.as_ref()).is_some()
         {
             self.has_unpushable_udfs = true;
             return Ok(TreeNodeRecursion::Jump);
@@ -679,8 +670,7 @@ fn build_read_plan_with_cast_clipping(
             // than re-testing it here, so a future reordering trips the
             // assert instead of silently changing which leaves are read.
             debug_assert!(!clipped_by_root.contains_key(&a.root_index));
-            !whole_roots.contains(&a.root_index)
-                && !fallback_roots.contains(&a.root_index)
+            !whole_roots.contains(&a.root_index) && !fallback_roots.contains(&a.root_index)
         })
         .cloned()
         .collect();
@@ -727,10 +717,7 @@ fn build_read_plan_with_cast_clipping(
     leaf_indices.dedup();
 
     ParquetReadPlan {
-        projection_mask: ProjectionMask::leaves(
-            schema_descr,
-            leaf_indices.iter().copied(),
-        ),
+        projection_mask: ProjectionMask::leaves(schema_descr, leaf_indices.iter().copied()),
         projected_schema: Arc::new(Schema::new_with_metadata(
             fields.into_values().collect::<Vec<_>>(),
             file_schema.metadata().clone(),
@@ -740,9 +727,7 @@ fn build_read_plan_with_cast_clipping(
 
 /// Groups every Parquet leaf index by its root (Arrow) column index, in one
 /// pass over the schema descriptor.
-fn leaves_grouped_by_root(
-    schema_descr: &SchemaDescriptor,
-) -> BTreeMap<usize, Vec<usize>> {
+fn leaves_grouped_by_root(schema_descr: &SchemaDescriptor) -> BTreeMap<usize, Vec<usize>> {
     let mut by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for leaf_idx in 0..schema_descr.num_columns() {
         by_root
@@ -768,15 +753,12 @@ pub(crate) fn assemble_read_plan(
 ) -> (ParquetReadPlan, Vec<usize>) {
     let access_tree = StructAccessTree::from_accesses(struct_field_accesses);
 
-    let mut leaf_indices =
-        leaf_indices_for_roots(root_indices.iter().copied(), schema_descr);
-    leaf_indices
-        .extend_from_slice(&resolve_struct_field_leaves(&access_tree, schema_descr));
+    let mut leaf_indices = leaf_indices_for_roots(root_indices.iter().copied(), schema_descr);
+    leaf_indices.extend_from_slice(&resolve_struct_field_leaves(&access_tree, schema_descr));
     leaf_indices.sort_unstable();
     leaf_indices.dedup();
 
-    let projection_mask =
-        ProjectionMask::leaves(schema_descr, leaf_indices.iter().copied());
+    let projection_mask = ProjectionMask::leaves(schema_descr, leaf_indices.iter().copied());
     let projected_schema = build_filter_schema(file_schema, root_indices, &access_tree);
 
     (
@@ -799,8 +781,7 @@ fn root_level_plan(
     file_schema: &Schema,
     schema_descr: &SchemaDescriptor,
 ) -> ParquetReadPlan {
-    let projection_mask =
-        ProjectionMask::roots(schema_descr, root_indices.iter().copied());
+    let projection_mask = ProjectionMask::roots(schema_descr, root_indices.iter().copied());
     let projected_schema = Arc::new(
         file_schema
             .project(root_indices)
@@ -813,10 +794,7 @@ fn root_level_plan(
     }
 }
 
-fn leaf_indices_for_roots<I>(
-    root_indices: I,
-    schema_descr: &SchemaDescriptor,
-) -> Vec<usize>
+fn leaf_indices_for_roots<I>(root_indices: I, schema_descr: &SchemaDescriptor) -> Vec<usize>
 where
     I: IntoIterator<Item = usize>,
 {
@@ -828,9 +806,7 @@ where
     let root_set: BTreeSet<_> = root_indices.into_iter().collect();
 
     (0..schema_descr.num_columns())
-        .filter(|leaf_idx| {
-            root_set.contains(&schema_descr.get_column_root_idx(*leaf_idx))
-        })
+        .filter(|leaf_idx| root_set.contains(&schema_descr.get_column_root_idx(*leaf_idx)))
         .collect()
 }
 
@@ -1107,15 +1083,14 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer =
-            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-                .expect("writer");
+        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+            .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
-            .expect("reader builder");
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
         let schema_descr = metadata.file_metadata().schema_descr();
@@ -1192,9 +1167,8 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer =
-            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-                .expect("writer");
+        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+            .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
@@ -1243,9 +1217,8 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer =
-            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-                .expect("writer");
+        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+            .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
@@ -1275,11 +1248,7 @@ mod test {
     }
 
     /// Builds `get_field(Column(name, index), field)`.
-    fn get_field_of(
-        file_schema: &Schema,
-        name: &str,
-        field: &str,
-    ) -> Arc<dyn PhysicalExpr> {
+    fn get_field_of(file_schema: &Schema, name: &str, field: &str) -> Arc<dyn PhysicalExpr> {
         logical2physical(
             &get_field().call(vec![
                 col(name),
@@ -1308,9 +1277,7 @@ mod test {
         let s_field = read_plan.projected_schema.field_with_name("s").unwrap();
         assert_eq!(
             s_field.data_type(),
-            &DataType::Struct(
-                vec![Arc::new(Field::new("label", DataType::Utf8, false))].into()
-            ),
+            &DataType::Struct(vec![Arc::new(Field::new("label", DataType::Utf8, false))].into()),
         );
     }
 
@@ -1350,9 +1317,7 @@ mod test {
                 ),
                 (
                     "b".to_string(),
-                    DataType::Struct(
-                        vec![Arc::new(Field::new("n", DataType::Utf8, false))].into()
-                    )
+                    DataType::Struct(vec![Arc::new(Field::new("n", DataType::Utf8, false))].into())
                 ),
             ]
         );
@@ -1434,9 +1399,8 @@ mod test {
         let (file_schema, metadata) = write_id_struct_file();
         let schema_descr = metadata.file_metadata().schema_descr();
 
-        let narrow = DataType::Struct(
-            vec![Arc::new(Field::new("value", DataType::Int32, true))].into(),
-        );
+        let narrow =
+            DataType::Struct(vec![Arc::new(Field::new("value", DataType::Int32, true))].into());
         let exprs: Vec<Arc<dyn PhysicalExpr>> = vec![
             Arc::new(PhysicalColumn::new("id", 0)),
             Arc::new(CastExpr::new(
@@ -1456,9 +1420,7 @@ mod test {
         let s_field = read_plan.projected_schema.field_with_name("s").unwrap();
         assert_eq!(
             s_field.data_type(),
-            &DataType::Struct(
-                vec![Arc::new(Field::new("value", DataType::Int32, false))].into()
-            ),
+            &DataType::Struct(vec![Arc::new(Field::new("value", DataType::Int32, false))].into()),
         );
     }
 
@@ -1470,9 +1432,8 @@ mod test {
         let (file_schema, metadata) = write_id_struct_file();
         let schema_descr = metadata.file_metadata().schema_descr();
 
-        let narrow = DataType::Struct(
-            vec![Arc::new(Field::new("value", DataType::Int32, true))].into(),
-        );
+        let narrow =
+            DataType::Struct(vec![Arc::new(Field::new("value", DataType::Int32, true))].into());
         let cast = || -> Arc<dyn PhysicalExpr> {
             Arc::new(CastExpr::new(
                 Arc::new(PhysicalColumn::new("s", 1)),
@@ -1555,9 +1516,8 @@ mod test {
         let (file_schema, metadata) = write_id_struct_file();
         let schema_descr = metadata.file_metadata().schema_descr();
 
-        let narrow = DataType::Struct(
-            vec![Arc::new(Field::new("value", DataType::Int32, true))].into(),
-        );
+        let narrow =
+            DataType::Struct(vec![Arc::new(Field::new("value", DataType::Int32, true))].into());
         let exprs: Vec<Arc<dyn PhysicalExpr>> = vec![
             Arc::new(CastExpr::new(
                 Arc::new(PhysicalColumn::new("s", 1)),
@@ -1744,21 +1704,18 @@ mod test {
             ],
             None,
         );
-        let s_arr =
-            StructArray::new(s_fields.clone(), vec![Arc::new(outer_arr) as _], None);
-        let batch =
-            RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(s_arr)]).unwrap();
+        let s_arr = StructArray::new(s_fields.clone(), vec![Arc::new(outer_arr) as _], None);
+        let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(s_arr)]).unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer =
-            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-                .expect("writer");
+        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+            .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
-            .expect("reader builder");
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
         let schema_descr = metadata.file_metadata().schema_descr();

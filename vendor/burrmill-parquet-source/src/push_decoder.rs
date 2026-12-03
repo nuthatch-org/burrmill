@@ -230,9 +230,7 @@ impl RowGroupPruner {
                 // this failure is in *evaluating* it against the row-group
                 // stats, so it belongs in the evaluation-errors counter, not
                 // creation-errors.
-                debug!(
-                    "Ignoring error evaluating runtime row-group pruning predicate: {e}"
-                );
+                debug!("Ignoring error evaluating runtime row-group pruning predicate: {e}");
                 self.predicate_evaluation_errors.add(1);
                 false
             }
@@ -375,8 +373,7 @@ impl PushDecoderStreamState {
                         return None;
                     }
                     let decoder = self.decoder.take().expect("decoder present");
-                    let new_indices: Vec<usize> =
-                        self.rg_plan.iter().map(|e| e.rg_index).collect();
+                    let new_indices: Vec<usize> = self.rg_plan.iter().map(|e| e.rg_index).collect();
                     let rebuilt = match decoder.into_builder() {
                         Ok(b) => b.with_row_groups(new_indices).build(),
                         Err(e) => Err(e),
@@ -457,10 +454,7 @@ impl PushDecoderStreamState {
     /// draining the plan, which would truncate the scan. Kept free-standing on
     /// `rg_plan` (rather than `&mut self`) so the pop/guard logic is
     /// unit-testable without constructing a full stream state.
-    fn advance_rg_plan_to(
-        rg_plan: &mut VecDeque<RgPlanEntry>,
-        target: usize,
-    ) -> Result<()> {
+    fn advance_rg_plan_to(rg_plan: &mut VecDeque<RgPlanEntry>, target: usize) -> Result<()> {
         while let Some(front) = rg_plan.front() {
             if front.rg_index == target {
                 return Ok(());
@@ -516,16 +510,13 @@ mod tests {
         let props = WriterProperties::builder()
             .set_max_row_group_row_count(Some(1000))
             .build();
-        let mut writer =
-            ArrowWriter::try_new(&mut buf, Arc::clone(&schema), Some(props)).unwrap();
+        let mut writer = ArrowWriter::try_new(&mut buf, Arc::clone(&schema), Some(props)).unwrap();
         for rg in 0..3i64 {
             let base = rg * 1000;
             let vals: Vec<i64> = (base..base + 1000).collect();
-            let batch = RecordBatch::try_new(
-                Arc::clone(&schema),
-                vec![Arc::new(Int64Array::from(vals))],
-            )
-            .unwrap();
+            let batch =
+                RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(Int64Array::from(vals))])
+                    .unwrap();
             writer.write(&batch).unwrap();
             writer.flush().unwrap();
         }
@@ -555,10 +546,8 @@ mod tests {
     /// accounted separately from per-row-group evaluation.
     fn pruner_error_counters() -> (Count, Count) {
         let metrics = ExecutionPlanMetricsSet::new();
-        let creation =
-            MetricBuilder::new(&metrics).counter("num_predicate_creation_errors", 0);
-        let evaluation =
-            MetricBuilder::new(&metrics).counter("predicate_evaluation_errors", 0);
+        let creation = MetricBuilder::new(&metrics).counter("num_predicate_creation_errors", 0);
+        let evaluation = MetricBuilder::new(&metrics).counter("predicate_evaluation_errors", 0);
         (creation, evaluation)
     }
 

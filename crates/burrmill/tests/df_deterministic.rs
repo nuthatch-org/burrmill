@@ -255,3 +255,64 @@ fn a_page_ordered_by_a_nested_abs_answers_the_same_at_every_thread_count() {
         .collect();
     assert!(answers.iter().all(|a| *a == answers[0]));
 }
+
+/// The determinism oracle's seed 381: the first branch of a UNION ALL fills the LIMIT, so one
+/// thread never reads the second, whose `CAST(ts AS DECIMAL(10, 3))` overflows; two threads read
+/// both and fail. Only scheduling decided whether the cast was reached, so the statement is
+/// refused at every thread count.
+#[test]
+fn a_limit_over_a_branch_that_can_fail_is_refused_at_every_thread_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("ev");
+    std::fs::create_dir_all(&dir).unwrap();
+    let n = 120u64;
+    let ev = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("block_number", DataType::UInt64, false),
+            Field::new("amount", DataType::Int64, true),
+            Field::new("ts", DataType::UInt64, false),
+        ])),
+        vec![
+            Arc::new(UInt64Array::from_iter_values((0..n).map(|i| 1 + i / 3))),
+            Arc::new(Int64Array::from_iter_values((0..n).map(|i| i as i64 - 60))),
+            Arc::new(UInt64Array::from_iter_values((0..n).map(|_| 1_704_240_000))),
+        ],
+    )
+    .unwrap();
+    let f = std::fs::File::create(dir.join(format!("ev-{:064x}.parquet", 1))).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(f, ev.schema(), None).unwrap();
+    w.write(&ev).unwrap();
+    w.close().unwrap();
+    let sql = "SELECT * FROM (\
+               SELECT CASE WHEN NOT (e.block_number IN (9, 29, 44)) THEN sign(e.block_number) \
+                           ELSE CASE WHEN -3 IN (4, 25, 12) THEN e.amount ELSE 0 END END AS x \
+               FROM ev e \
+               UNION ALL \
+               SELECT 51 FROM ev e \
+               WHERE ((e.ts::DOUBLE) - e.amount) < (CAST(e.ts AS DECIMAL(10, 3)) - e.amount)\
+               ) d LIMIT 20";
+    for deterministic in [false, true] {
+        let answers: Vec<Result<Vec<u8>, String>> = [1, 2, 8]
+            .into_iter()
+            .map(|threads| {
+                let e = Engine::builder()
+                    .segments(&dir)
+                    .budget(Budget {
+                        memory_bytes: 512 << 20,
+                        threads,
+                        spill: None,
+                    })
+                    .open()
+                    .unwrap();
+                e.set_deterministic(deterministic);
+                e.sql_ipc(sql).map_err(|err| err.to_string())
+            })
+            .collect();
+        if deterministic {
+            for (i, a) in answers.iter().enumerate() {
+                let err = a.as_ref().expect_err(&format!("answered at run {i}"));
+                assert!(err.contains("deterministic mode"), "{err}");
+            }
+        }
+    }
+}
