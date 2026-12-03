@@ -80,15 +80,6 @@ fn statement(r: &mut Rng) -> String {
     }
 }
 
-/// Seeds whose statement fails at some thread counts and answers at others, with why. A refusal
-/// that depends on how far a LIMIT read before stopping is not a determinism defect of the answer,
-/// but it is a defect, and it is listed rather than skipped silently.
-const KNOWN: &[(u64, &str)] = &[(
-    381,
-    "LIMIT over a UNION ALL: at 1 thread the first branch fills it and the second, whose \
-     DECIMAL(10, 3) cast overflows, is never read; at 2 threads it is, and the statement fails (#497)",
-)];
-
 /// `Ok(true)` where every engine answered the same bytes, `Ok(false)` where every one refused.
 fn check(engines: &[(String, Engine)], seed: u64) -> Result<bool, String> {
     let sql = statement(&mut Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
@@ -131,7 +122,6 @@ fn generated_statements_answer_the_same_bytes_everywhere() {
     for seed in seeds.clone() {
         match check(&engines, seed) {
             Ok(a) => answered += a as u64,
-            Err(_) if KNOWN.iter().any(|(k, _)| *k == seed) => {}
             Err(e) => differ.push(e),
         }
     }
