@@ -14,6 +14,7 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 - `test/sql/window`: a window that starts from a named one (`OVER (w ORDER BY x)`, `WINDOW b AS (a ...)`) keeps the base's `PARTITION BY` and `ORDER BY`, and overriding either, copying a window with a frame, a duplicate name or a missing base is DuckDB's error (#427).
 - `test/sql/window`: a frame's `EXCLUDE NO OTHERS` reads as the frame it follows; `EXCLUDE CURRENT ROW`, `GROUP` and `TIES` are refused by name (DuckDB's words for `lead`, `lag`, `row_number` and the rank functions) rather than as a syntax error (#427).
 - `test/sql/window`: wrong answers fall from 17 to 7 and errors from 138 to 92; the suite's wrong answers from 239 to 229 (#427).
+- `test/sql/function`: wrong answers fall from 100 to 91 and the suite's from 229 to 220 (#420): `lpad` and `rpad` with an empty fill that must pad are DuckDB's error, and the harness quotes a TIME, TIMESTAMP or INTERVAL inside a list as DuckDB does.
 - `test/sql/function`: wrong answers fall from 117 to 100, and the suite's from 264 to 247 (#420).
 - `ORDER BY` an INTERVAL orders as DuckDB compares: `1 month` before `31 days`.
 - `length` of a list is its element count and `cardinality` its outer count; `epoch` of an INTERVAL counts a year as 365.25 days.
