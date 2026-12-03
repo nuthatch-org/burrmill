@@ -4,15 +4,15 @@
 //! independent of the order rows arrive in is refused by name; and the answer's batches are cut to
 //! one size. SUM and AVG over DOUBLE are already exact whatever the partitioning (#77).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use arrow::array::{Array, ArrayRef, AsArray};
 use arrow::datatypes::{DataType, SchemaRef};
 use arrow::record_batch::RecordBatch;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
-use datafusion_common::{plan_err, Column, DFSchema, Result};
+use datafusion_common::{Column, DFSchema, Result, plan_err};
 use datafusion_expr::expr::{ScalarFunction, Sort, WindowFunction};
 use datafusion_expr::logical_plan::{Limit, Sort as SortPlan};
 use datafusion_expr::{Expr, ExprSchemable, LogicalPlan, Volatility, WindowFrameUnits};
