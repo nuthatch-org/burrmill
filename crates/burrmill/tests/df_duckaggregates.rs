@@ -538,3 +538,18 @@ fn quantile_names_the_fraction_of_an_ordered_set_aggregate() {
         vec![json!({"m": 50.0})]
     );
 }
+
+/// new_parser_failure_0074.test:33: a FILTER on an ordered-set aggregate keeps its answer, the
+/// cast of its fraction being a constant.
+#[test]
+fn a_filter_on_percentile_cont_answers() {
+    let e = Engine::open_empty().unwrap();
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY c) FILTER (WHERE c > 1) AS m \
+             FROM (VALUES (2), (1), (3), (3)) v(c)"
+        ),
+        vec![json!({"m": 3.0})]
+    );
+}

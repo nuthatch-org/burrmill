@@ -796,7 +796,9 @@ fn checked_window_sum(
 fn fails_on_text(e: &Expr, schema: &DFSchema) -> bool {
     let mut found = false;
     let _ = e.apply(|x| {
+        // A literal that does not fit fails when the plan is bound, filter or no filter.
         if let Expr::Cast(c) = x
+            && !matches!(*c.expr, Expr::Literal(..))
             && !matches!(
                 c.field.data_type(),
                 DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
