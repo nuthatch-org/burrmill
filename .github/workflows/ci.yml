@@ -88,8 +88,7 @@ jobs:
       - name: the burrmill binary
         run: yatr cli
 
-  # Lint only: the bench has no tests, and its own job keeps the bundled DuckDB build off the
-  # library's critical path.
+  # Lint only: the bench has no tests. A job of its own runs beside the library's, not after it.
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 60

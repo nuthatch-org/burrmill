@@ -518,3 +518,28 @@ required-features = ["datafusion"]
 name = "sandbox_corpus"
 path = "tests/sandbox_corpus.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "frozen_dialect"
+path = "tests/frozen_dialect.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "frozen_fuzz"
+path = "tests/frozen_fuzz.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "df_errorclass"
+path = "tests/df_errorclass.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "generated_asof"
+path = "tests/generated_asof.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "generated_determinism"
+path = "tests/generated_determinism.rs"
+required-features = ["datafusion"]

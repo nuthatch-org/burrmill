@@ -1,0 +1,1 @@
+{"tables":[{"table":"transfer","columns":[{"name":"from","storage":"text"},{"name":"to","storage":"text"},{"name":"value","storage":"word32"},{"name":"tokensRewards","storage":"word32"}]},{"table":"wide","columns":[{"name":"value","storage":"word32"}]}]}
