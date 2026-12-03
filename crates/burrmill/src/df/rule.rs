@@ -805,10 +805,7 @@ fn fails_on_text(e: &Expr, schema: &DFSchema) -> bool {
                 DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
             )
             && c.expr.get_type(schema).is_ok_and(|t| {
-                matches!(
-                    t,
-                    DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
-                )
+                matches!(t, DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View)
             })
         {
             found = true;
