@@ -57,7 +57,9 @@ use datafusion_physical_expr_common::physical_expr::fmt_sql;
 use datafusion_physical_plan::DisplayFormatType;
 use datafusion_physical_plan::SortOrderPushdownResult;
 use datafusion_physical_plan::filter_pushdown::PushedDown;
-use datafusion_physical_plan::filter_pushdown::{FilterPushdownPropagation, PushedDownPredicate};
+use datafusion_physical_plan::filter_pushdown::{
+    FilterPushdownPropagation, PushedDownPredicate,
+};
 use datafusion_physical_plan::metrics::Count;
 use datafusion_physical_plan::metrics::ExecutionPlanMetricsSet;
 use log::warn;
@@ -395,7 +397,9 @@ impl ParquetSource {
     }
 
     /// return the optional file reader factory
-    pub fn parquet_file_reader_factory(&self) -> Option<&Arc<dyn ParquetFileReaderFactory>> {
+    pub fn parquet_file_reader_factory(
+        &self,
+    ) -> Option<&Arc<dyn ParquetFileReaderFactory>> {
         self.parquet_file_reader_factory.as_ref()
     }
 
@@ -462,8 +466,12 @@ impl ParquetSource {
     }
 
     /// If enabled, the writer will write by the bloom filter
-    pub fn with_bloom_filter_on_write(mut self, enable_bloom_filter_on_write: bool) -> Self {
-        self.table_parquet_options.global.bloom_filter_on_write = enable_bloom_filter_on_write;
+    pub fn with_bloom_filter_on_write(
+        mut self,
+        enable_bloom_filter_on_write: bool,
+    ) -> Self {
+        self.table_parquet_options.global.bloom_filter_on_write =
+            enable_bloom_filter_on_write;
         self
     }
 
@@ -511,7 +519,9 @@ impl ParquetSource {
 }
 
 /// Parses datafusion.common.config.ParquetOptions.coerce_int96 String to a arrow_schema.datatype.TimeUnit
-pub(crate) fn parse_coerce_int96_string(str_setting: &str) -> datafusion_common::Result<TimeUnit> {
+pub(crate) fn parse_coerce_int96_string(
+    str_setting: &str,
+) -> datafusion_common::Result<TimeUnit> {
     let str_setting_lower: &str = &str_setting.to_lowercase();
 
     match str_setting_lower {
@@ -528,9 +538,13 @@ pub(crate) fn parse_coerce_int96_string(str_setting: &str) -> datafusion_common:
 
 /// Validates that `tz` is a parseable IANA timezone and returns it as an
 /// `Arc<str>` for use in `Timestamp(_, Some(tz))` types.
-pub(crate) fn parse_coerce_int96_tz_string(tz: &str) -> datafusion_common::Result<Arc<str>> {
+pub(crate) fn parse_coerce_int96_tz_string(
+    tz: &str,
+) -> datafusion_common::Result<Arc<str>> {
     tz.parse::<Tz>().map_err(|e| {
-        DataFusionError::Configuration(format!("Invalid parquet coerce_int96_tz {tz:?}: {e}"))
+        DataFusionError::Configuration(format!(
+            "Invalid parquet coerce_int96_tz {tz:?}: {e}"
+        ))
     })?;
     Ok(Arc::<str>::from(tz))
 }
@@ -565,10 +579,10 @@ impl FileSource for ParquetSource {
             .clone()
             .unwrap_or_else(|| Arc::new(DefaultPhysicalExprAdapterFactory) as _);
 
-        let parquet_file_reader_factory = self
-            .parquet_file_reader_factory
-            .clone()
-            .unwrap_or_else(|| Arc::new(DefaultParquetFileReaderFactory::new(object_store)) as _);
+        let parquet_file_reader_factory =
+            self.parquet_file_reader_factory.clone().unwrap_or_else(|| {
+                Arc::new(DefaultParquetFileReaderFactory::new(object_store)) as _
+            });
 
         #[cfg(feature = "parquet_encryption")]
         let file_decryption_properties = self
@@ -594,7 +608,9 @@ impl FileSource for ParquetSource {
             .map(|tz| parse_coerce_int96_tz_string(tz))
             .transpose()?;
         if coerce_int96_tz.is_some() && coerce_int96.is_none() {
-            warn!("coerce_int96_tz is set but coerce_int96 is not; the timezone will be ignored");
+            warn!(
+                "coerce_int96_tz is set but coerce_int96 is not; the timezone will be ignored"
+            );
         }
 
         // Validate virtual columns (extension-type allowlist) and, when
@@ -691,11 +707,15 @@ impl FileSource for ParquetSource {
 
         // If we can find a reference to `FileRowIndexFunc`, we add it as a virtual column
         // or re-use an existing one in the table's schema.
-        let (table_schema, row_index_col) = table_schema_with_row_index_col(self.table_schema());
+        let (table_schema, row_index_col) =
+            table_schema_with_row_index_col(self.table_schema());
 
         source.table_schema = table_schema;
-        source.projection =
-            rewrite_file_row_index_projection(&self.projection, projection, &row_index_col)?;
+        source.projection = rewrite_file_row_index_projection(
+            &self.projection,
+            projection,
+            &row_index_col,
+        )?;
 
         Ok(Some(Arc::new(source)))
     }
@@ -752,7 +772,8 @@ impl FileSource for ParquetSource {
                 // runtime RG pruning"), so it should still show in that
                 // post-run rendering.
                 if let Some(predicate) = self.filter()
-                    && DynamicFilterTracking::classify(&predicate).contains_dynamic_filter()
+                    && DynamicFilterTracking::classify(&predicate)
+                        .contains_dynamic_filter()
                 {
                     write!(f, ", dynamic_rg_pruning=eligible")?;
                 }
@@ -849,7 +870,9 @@ impl FileSource for ParquetSource {
             })
             .collect_vec();
         let predicate = match source.predicate {
-            Some(predicate) => conjunction(std::iter::once(predicate).chain(allowed_filters)),
+            Some(predicate) => {
+                conjunction(std::iter::once(predicate).chain(allowed_filters))
+            }
             None => conjunction(allowed_filters),
         };
         source.predicate = Some(predicate);
@@ -858,10 +881,9 @@ impl FileSource for ParquetSource {
         // If pushdown_filters is false we tell our parents that they still have to handle the filters,
         // even if we updated the predicate to include the filters (they will only be used for stats pruning).
         if !pushdown_filters {
-            return Ok(FilterPushdownPropagation::with_parent_pushdown_result(vec![
-                PushedDown::No;
-                filters.len()
-            ])
+            return Ok(FilterPushdownPropagation::with_parent_pushdown_result(
+                vec![PushedDown::No; filters.len()],
+            )
             .with_updated_node(source));
         }
         Ok(FilterPushdownPropagation::with_parent_pushdown_result(
@@ -1001,7 +1023,8 @@ impl FileSource for ParquetSource {
             new.add_orderings(reversed_orderings);
             new
         };
-        let reversed_satisfies = reversed_eq_properties.ordering_satisfy(order.iter().cloned())?;
+        let reversed_satisfies =
+            reversed_eq_properties.ordering_satisfy(order.iter().cloned())?;
         let sort_order = LexOrdering::new(order.iter().cloned());
         let column_in_file_schema = sort_order.as_ref().is_some_and(|s| {
             s.first().expr.downcast_ref::<Column>().is_some_and(|col| {
@@ -1039,7 +1062,9 @@ impl FileSource for ParquetSource {
 
     fn apply_expressions(
         &self,
-        f: &mut dyn FnMut(&Arc<dyn PhysicalExpr>) -> datafusion_common::Result<TreeNodeRecursion>,
+        f: &mut dyn FnMut(
+            &Arc<dyn PhysicalExpr>,
+        ) -> datafusion_common::Result<TreeNodeRecursion>,
     ) -> datafusion_common::Result<TreeNodeRecursion> {
         datafusion_physical_plan::apply_expression_roots(
             self.predicate
@@ -1056,8 +1081,9 @@ impl FileSource for ParquetSource {
         &self,
         base: &FileScanConfig,
         ctx: &datafusion_physical_plan::proto::ExecutionPlanEncodeCtx<'_>,
-    ) -> datafusion_common::Result<Option<datafusion_proto_models::protobuf::PhysicalPlanNode>>
-    {
+    ) -> datafusion_common::Result<
+        Option<datafusion_proto_models::protobuf::PhysicalPlanNode>,
+    > {
         use datafusion_proto_models::protobuf;
         use protobuf::physical_plan_node::PhysicalPlanType;
 
@@ -1095,9 +1121,13 @@ impl ParquetSource {
         use datafusion_proto_models::protobuf;
 
         let scan = match &node.physical_plan_type {
-            Some(protobuf::physical_plan_node::PhysicalPlanType::ParquetScan(scan)) => scan,
+            Some(protobuf::physical_plan_node::PhysicalPlanType::ParquetScan(scan)) => {
+                scan
+            }
             _ => {
-                return datafusion_common::internal_err!("PhysicalPlanNode is not a ParquetScan");
+                return datafusion_common::internal_err!(
+                    "PhysicalPlanNode is not a ParquetScan"
+                );
             }
         };
 
@@ -1158,7 +1188,8 @@ impl ParquetSource {
             .runtime_env()
             .cache_manager
             .get_file_metadata_cache();
-        let reader_factory = Arc::new(CachedParquetFileReaderFactory::new(store, metadata_cache));
+        let reader_factory =
+            Arc::new(CachedParquetFileReaderFactory::new(store, metadata_cache));
 
         let mut source = ParquetSource::new(table_schema)
             .with_parquet_file_reader_factory(reader_factory)
@@ -1167,7 +1198,8 @@ impl ParquetSource {
         if let Some(predicate) = predicate {
             source = source.with_predicate(predicate);
         }
-        let base_config = FileScanConfig::try_from_proto(base_conf, ctx, Arc::new(source))?;
+        let base_config =
+            FileScanConfig::try_from_proto(base_conf, ctx, Arc::new(source))?;
         Ok(DataSourceExec::from_data_source(base_config))
     }
 }
@@ -1191,8 +1223,8 @@ fn table_schema_with_row_index_col(table_schema: &TableSchema) -> (TableSchema, 
                     .is_some_and(|name| name == RowNumber::NAME)
             })
     {
-        let virtual_offset =
-            table_schema.file_schema().fields().len() + table_schema.table_partition_cols().len();
+        let virtual_offset = table_schema.file_schema().fields().len()
+            + table_schema.table_partition_cols().len();
 
         return (
             table_schema.clone(),
@@ -1216,8 +1248,9 @@ fn table_schema_with_row_index_col(table_schema: &TableSchema) -> (TableSchema, 
     }
 
     let row_index_table_idx = table_schema.table_schema().fields().len();
-    let row_index_field =
-        Arc::new(Field::new(&row_index_name, DataType::Int64, true).with_extension_type(RowNumber));
+    let row_index_field = Arc::new(
+        Field::new(&row_index_name, DataType::Int64, true).with_extension_type(RowNumber),
+    );
     (
         TableSchema::builder(Arc::clone(table_schema.file_schema()))
             .with_table_partition_cols(table_schema.table_partition_cols().clone())
@@ -1365,7 +1398,8 @@ mod tests {
             lit(true),
         )) as Arc<dyn PhysicalExpr>;
 
-        let source = ParquetSource::new(Arc::clone(&schema)).with_predicate(Arc::clone(&dynamic));
+        let source =
+            ParquetSource::new(Arc::clone(&schema)).with_predicate(Arc::clone(&dynamic));
 
         let rendered = render_fmt_extra(&source, DisplayFormatType::Default);
         assert!(
@@ -1625,7 +1659,8 @@ mod tests {
     /// the parquet file), and `reverse_row_groups` is `true` because we
     /// flip the file's natural order rather than re-sort by stats.
     #[test]
-    fn try_pushdown_sort_returns_inexact_via_reversed_eq_when_column_not_in_file_schema() {
+    fn try_pushdown_sort_returns_inexact_via_reversed_eq_when_column_not_in_file_schema()
+    {
         use arrow::compute::SortOptions;
         use arrow::datatypes::{DataType, Field, Schema};
         use datafusion_datasource::TableSchema;
@@ -1636,7 +1671,8 @@ mod tests {
         // File schema is just `[a]`; `b` lives as a partition column on
         // top, so it appears in the table schema but not the file schema
         // — the same shape `column_in_file_schema` discards.
-        let file_schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int32, true)]));
+        let file_schema =
+            Arc::new(Schema::new(vec![Field::new("a", DataType::Int32, true)]));
         let partition_b = Arc::new(Field::new("b", DataType::Int32, true));
         let table_schema = TableSchema::builder(file_schema)
             .with_table_partition_cols(vec![partition_b])
@@ -1830,7 +1866,8 @@ mod tests {
         use reorder_files_helpers::*;
 
         let schema = schema_with_a_int();
-        let mut source = ParquetSource::new(Arc::clone(&schema)).with_reverse_row_groups(true);
+        let mut source =
+            ParquetSource::new(Arc::clone(&schema)).with_reverse_row_groups(true);
         source.sort_order_for_reorder =
             Some(LexOrdering::new(vec![sort_expr_on(&schema, "a", true)]).unwrap());
 
@@ -1863,7 +1900,8 @@ mod tests {
         assert_eq!(names(&reordered), vec!["has_min", "no_stats"]);
 
         // Same for DESC.
-        let mut source = ParquetSource::new(Arc::clone(&schema)).with_reverse_row_groups(true);
+        let mut source =
+            ParquetSource::new(Arc::clone(&schema)).with_reverse_row_groups(true);
         source.sort_order_for_reorder =
             Some(LexOrdering::new(vec![sort_expr_on(&schema, "a", true)]).unwrap());
         let reordered = source.reorder_files(vec![
@@ -1884,7 +1922,11 @@ mod tests {
         use pushdown_sort_helpers::*;
         use reorder_files_helpers::*;
 
-        fn file_with_two_mins(name: &str, min_a: i32, min_b: Option<i32>) -> PartitionedFile {
+        fn file_with_two_mins(
+            name: &str,
+            min_a: i32,
+            min_b: Option<i32>,
+        ) -> PartitionedFile {
             let mut pf = PartitionedFile::new(name.to_string(), 0);
             let col = |min: Option<i32>| ColumnStatistics {
                 null_count: Precision::Absent,
@@ -2015,7 +2057,8 @@ mod tests {
             false,
         )]));
         let row_number_field: FieldRef = Arc::new(
-            Field::new("row_number", DataType::Int64, false).with_extension_type(RowNumber),
+            Field::new("row_number", DataType::Int64, false)
+                .with_extension_type(RowNumber),
         );
         let table_schema = TableSchema::builder(file_schema)
             .with_virtual_columns(vec![row_number_field])
@@ -2026,7 +2069,8 @@ mod tests {
         let full_schema = source.table_schema.table_schema();
 
         let pushable = logical2physical(&col("value").eq(logical_lit(1i64)), full_schema);
-        let virtual_only = logical2physical(&col("row_number").eq(logical_lit(2i64)), full_schema);
+        let virtual_only =
+            logical2physical(&col("row_number").eq(logical_lit(2i64)), full_schema);
         let mixed = logical2physical(
             &col("row_number")
                 .eq(logical_lit(2i64))

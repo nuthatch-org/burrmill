@@ -204,10 +204,11 @@ impl RowGroupAccessPlanFilter {
         // If we can satisfy the limit with fully matching row groups,
         // rewrite the plan to do so
         if fully_matched_rows_count >= limit {
-            let original_num_accessible_row_groups = self.access_plan.row_group_indexes().len();
+            let original_num_accessible_row_groups =
+                self.access_plan.row_group_indexes().len();
             let new_num_accessible_row_groups = fully_matched_row_group_indexes.len();
-            let pruned_count =
-                original_num_accessible_row_groups.saturating_sub(new_num_accessible_row_groups);
+            let pruned_count = original_num_accessible_row_groups
+                .saturating_sub(new_num_accessible_row_groups);
             metrics.limit_pruned_row_groups.add_pruned(pruned_count);
 
             let mut new_access_plan = ParquetAccessPlan::new_none(rg_metadata.len());
@@ -393,11 +394,13 @@ impl RowGroupAccessPlanFilter {
             missing_null_counts_as_zero: false,
         };
 
-        let Ok(inverted_values) = inverted_predicate.prune(&inverted_pruning_stats) else {
+        let Ok(inverted_values) = inverted_predicate.prune(&inverted_pruning_stats)
+        else {
             return;
         };
 
-        for (i, &original_row_group_idx) in candidate_row_group_indices.iter().enumerate() {
+        for (i, &original_row_group_idx) in candidate_row_group_indices.iter().enumerate()
+        {
             // If the inverted predicate *also* prunes this row group (meaning inverted_values[i] is false),
             // it implies that *all* rows in this group satisfy the original predicate.
             if !inverted_values[i] {
@@ -435,7 +438,9 @@ impl RowGroupAccessPlanFilter {
             let prune_group = match predicate.prune(stats) {
                 Ok(values) => !values[0],
                 Err(e) => {
-                    log::debug!("Error evaluating row group predicate on bloom filter: {e}");
+                    log::debug!(
+                        "Error evaluating row group predicate on bloom filter: {e}"
+                    );
                     metrics.predicate_evaluation_errors.add(1);
                     false
                 }
@@ -469,11 +474,16 @@ impl<'a> RowGroupPruningStatistics<'a> {
         self.row_group_metadatas.iter().copied()
     }
 
-    fn statistics_converter<'b>(&'a self, column: &'b Column) -> Result<StatisticsConverter<'a>> {
-        Ok(
-            StatisticsConverter::try_new(&column.name, self.arrow_schema, self.parquet_schema)?
-                .with_missing_null_counts_as_zero(self.missing_null_counts_as_zero),
-        )
+    fn statistics_converter<'b>(
+        &'a self,
+        column: &'b Column,
+    ) -> Result<StatisticsConverter<'a>> {
+        Ok(StatisticsConverter::try_new(
+            &column.name,
+            self.arrow_schema,
+            self.parquet_schema,
+        )?
+        .with_missing_null_counts_as_zero(self.missing_null_counts_as_zero))
     }
 }
 
@@ -510,7 +520,11 @@ impl PruningStatistics for RowGroupPruningStatistics<'_> {
         Some(Arc::new(counts) as ArrayRef)
     }
 
-    fn contained(&self, _column: &Column, _values: &HashSet<ScalarValue>) -> Option<BooleanArray> {
+    fn contained(
+        &self,
+        _column: &Column,
+        _values: &HashSet<ScalarValue>,
+    ) -> Option<BooleanArray> {
         None
     }
 }
@@ -605,7 +619,8 @@ mod tests {
     fn row_group_pruning_predicate_simple_expr() {
         use datafusion_expr::{col, lit};
         // int > 1 => c1_max > 1
-        let schema = Arc::new(Schema::new(vec![Field::new("c1", DataType::Int32, false)]));
+        let schema =
+            Arc::new(Schema::new(vec![Field::new("c1", DataType::Int32, false)]));
         let expr = col("c1").gt(lit(15));
         let expr = logical2physical(&expr, &schema);
         let pruning_predicate = build_test_pruning_predicate(expr, Arc::clone(&schema));
@@ -718,7 +733,8 @@ mod tests {
         );
         let groups = &[rgm1, rgm2];
 
-        let selection = RowSelection::from(vec![RowSelector::skip(900), RowSelector::select(100)]);
+        let selection =
+            RowSelection::from(vec![RowSelector::skip(900), RowSelector::select(100)]);
         let mut access_plan = ParquetAccessPlan::new_all(2);
         access_plan.scan_selection(0, selection.clone());
         access_plan.mark_fully_matched(0);
@@ -750,7 +766,8 @@ mod tests {
         );
         let groups = &[rgm1, rgm2];
 
-        let selection = RowSelection::from(vec![RowSelector::select(10), RowSelector::skip(990)]);
+        let selection =
+            RowSelection::from(vec![RowSelector::select(10), RowSelector::skip(990)]);
         let mut access_plan = ParquetAccessPlan::new_all(2);
         access_plan.scan_selection(0, selection.clone());
         access_plan.mark_fully_matched(0);
@@ -771,7 +788,8 @@ mod tests {
     fn row_group_pruning_predicate_missing_stats() {
         use datafusion_expr::{col, lit};
         // int > 1 => c1_max > 1
-        let schema = Arc::new(Schema::new(vec![Field::new("c1", DataType::Int32, false)]));
+        let schema =
+            Arc::new(Schema::new(vec![Field::new("c1", DataType::Int32, false)]));
         let expr = col("c1").gt(lit(15));
         let expr = logical2physical(&expr, &schema);
         let pruning_predicate = build_test_pruning_predicate(expr, Arc::clone(&schema));
@@ -882,7 +900,8 @@ mod tests {
         ]));
         let expr = col("c1").gt(lit(0));
         let expr = logical2physical(&expr, &table_schema);
-        let pruning_predicate = build_test_pruning_predicate(expr, Arc::clone(&table_schema));
+        let pruning_predicate =
+            build_test_pruning_predicate(expr, Arc::clone(&table_schema));
 
         // Model a file schema's column order c2 then c1, which is the opposite
         // of the table schema
@@ -1016,7 +1035,8 @@ mod tests {
 
         // INT32: c1 > 5, the c1 is decimal(9,2)
         // The type of scalar value if decimal(9,2), don't need to do cast
-        let schema = Arc::new(Schema::new(vec![Field::new("c1", Decimal128(9, 2), false)]));
+        let schema =
+            Arc::new(Schema::new(vec![Field::new("c1", Decimal128(9, 2), false)]));
         let field = PrimitiveTypeField::new("c1", PhysicalType::INT32)
             .with_logical_type(LogicalType::decimal(2, 9))
             .with_scale(2)
@@ -1079,7 +1099,8 @@ mod tests {
         // The c1 type is decimal(9,0) in the parquet file, and the type of scalar is decimal(5,2).
         // We should convert all type to the coercion type, which is decimal(11,2)
         // The decimal of arrow is decimal(5,2), the decimal of parquet is decimal(9,0)
-        let schema = Arc::new(Schema::new(vec![Field::new("c1", Decimal128(9, 0), false)]));
+        let schema =
+            Arc::new(Schema::new(vec![Field::new("c1", Decimal128(9, 0), false)]));
 
         let field = PrimitiveTypeField::new("c1", PhysicalType::INT32)
             .with_logical_type(LogicalType::decimal(0, 9))
@@ -1388,7 +1409,8 @@ mod tests {
         let schema_fields = fields
             .iter()
             .map(|field| {
-                let mut builder = SchemaType::primitive_type_builder(field.name, field.physical_ty);
+                let mut builder =
+                    SchemaType::primitive_type_builder(field.name, field.physical_ty);
                 // add logical type for the parquet field
                 if let Some(logical_type) = &field.logical_ty {
                     builder = builder.with_logical_type(Some(logical_type.clone()));

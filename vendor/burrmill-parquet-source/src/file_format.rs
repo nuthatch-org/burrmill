@@ -58,7 +58,9 @@ use datafusion_session::Session;
 
 use crate::metadata::{DFParquetMetadata, lex_ordering_to_sorting_columns};
 use crate::reader::CachedParquetFileReaderFactory;
-use crate::source::{ParquetSource, parse_coerce_int96_string, parse_coerce_int96_tz_string};
+use crate::source::{
+    ParquetSource, parse_coerce_int96_string, parse_coerce_int96_tz_string,
+};
 use async_trait::async_trait;
 use bytes::Bytes;
 use datafusion_datasource::source::DataSourceExec;
@@ -256,7 +258,9 @@ impl ParquetFormat {
 
 /// Clears all metadata (Schema level and field level) on an iterator
 /// of Schemas
-fn clear_metadata(schemas: impl IntoIterator<Item = Schema>) -> impl Iterator<Item = Schema> {
+fn clear_metadata(
+    schemas: impl IntoIterator<Item = Schema>,
+) -> impl Iterator<Item = Schema> {
     schemas.into_iter().map(|schema| {
         let fields = schema
             .fields()
@@ -279,9 +283,13 @@ async fn get_file_decryption_properties(
         Some(cfd) => Some(Arc::new(FileDecryptionProperties::try_from(cfd.clone())?)),
         None => match &options.crypto.factory_id {
             Some(factory_id) => {
-                let factory = state.runtime_env().parquet_encryption_factory(factory_id)?;
+                let factory =
+                    state.runtime_env().parquet_encryption_factory(factory_id)?;
                 factory
-                    .get_file_decryption_properties(&options.crypto.factory_options, file_path)
+                    .get_file_decryption_properties(
+                        &options.crypto.factory_options,
+                        file_path,
+                    )
                     .await?
             }
             None => None,
@@ -338,12 +346,17 @@ impl FileFormat for ParquetFormat {
             .map(|tz| parse_coerce_int96_tz_string(tz))
             .transpose()?;
 
-        let file_metadata_cache = state.runtime_env().cache_manager.get_file_metadata_cache();
+        let file_metadata_cache =
+            state.runtime_env().cache_manager.get_file_metadata_cache();
 
         let mut schemas: Vec<_> = futures::stream::iter(objects)
             .map(|object| async {
-                let file_decryption_properties =
-                    get_file_decryption_properties(state, &self.options, &object.location).await?;
+                let file_decryption_properties = get_file_decryption_properties(
+                    state,
+                    &self.options,
+                    &object.location,
+                )
+                .await?;
                 let result = DFParquetMetadata::new(store.as_ref(), object)
                     .with_metadata_size_hint(self.metadata_size_hint())
                     .with_decryption_properties(file_decryption_properties)
@@ -372,7 +385,8 @@ impl FileFormat for ParquetFormat {
         // is not deterministic. Thus, to ensure deterministic schema inference
         // sort the files first.
         // https://github.com/apache/datafusion/pull/6629
-        schemas.sort_unstable_by(|(location1, _), (location2, _)| location1.cmp(location2));
+        schemas
+            .sort_unstable_by(|(location1, _), (location2, _)| location1.cmp(location2));
 
         let schemas = schemas.into_iter().map(|(_, schema)| schema);
 
@@ -405,8 +419,10 @@ impl FileFormat for ParquetFormat {
         object: &ObjectMeta,
     ) -> Result<Statistics> {
         let file_decryption_properties =
-            get_file_decryption_properties(state, &self.options, &object.location).await?;
-        let file_metadata_cache = state.runtime_env().cache_manager.get_file_metadata_cache();
+            get_file_decryption_properties(state, &self.options, &object.location)
+                .await?;
+        let file_metadata_cache =
+            state.runtime_env().cache_manager.get_file_metadata_cache();
         DFParquetMetadata::new(store, object)
             .with_metadata_size_hint(self.metadata_size_hint())
             .with_decryption_properties(file_decryption_properties)
@@ -423,8 +439,10 @@ impl FileFormat for ParquetFormat {
         object: &ObjectMeta,
     ) -> Result<Option<LexOrdering>> {
         let file_decryption_properties =
-            get_file_decryption_properties(state, &self.options, &object.location).await?;
-        let file_metadata_cache = state.runtime_env().cache_manager.get_file_metadata_cache();
+            get_file_decryption_properties(state, &self.options, &object.location)
+                .await?;
+        let file_metadata_cache =
+            state.runtime_env().cache_manager.get_file_metadata_cache();
         let metadata = DFParquetMetadata::new(store, object)
             .with_metadata_size_hint(self.metadata_size_hint())
             .with_decryption_properties(file_decryption_properties)
@@ -442,18 +460,26 @@ impl FileFormat for ParquetFormat {
         object: &ObjectMeta,
     ) -> Result<datafusion_datasource::file_format::FileMeta> {
         let file_decryption_properties =
-            get_file_decryption_properties(state, &self.options, &object.location).await?;
-        let file_metadata_cache = state.runtime_env().cache_manager.get_file_metadata_cache();
+            get_file_decryption_properties(state, &self.options, &object.location)
+                .await?;
+        let file_metadata_cache =
+            state.runtime_env().cache_manager.get_file_metadata_cache();
         let metadata = DFParquetMetadata::new(store, object)
             .with_metadata_size_hint(self.metadata_size_hint())
             .with_decryption_properties(file_decryption_properties)
             .with_file_metadata_cache(Some(file_metadata_cache))
             .fetch_metadata()
             .await?;
-        let statistics =
-            DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &table_schema)?;
-        let ordering = crate::metadata::ordering_from_parquet_metadata(&metadata, &table_schema)?;
-        Ok(datafusion_datasource::file_format::FileMeta::new(statistics).with_ordering(ordering))
+        let statistics = DFParquetMetadata::statistics_from_parquet_metadata(
+            &metadata,
+            &table_schema,
+        )?;
+        let ordering =
+            crate::metadata::ordering_from_parquet_metadata(&metadata, &table_schema)?;
+        Ok(
+            datafusion_datasource::file_format::FileMeta::new(statistics)
+                .with_ordering(ordering),
+        )
     }
 
     async fn create_physical_plan(
@@ -514,22 +540,30 @@ impl FileFormat for ParquetFormat {
             // may not be compatible with Parquet sorting columns (e.g. ordering on `random()`).
             // So if we cannot create a Parquet sorting column from the ordering requirement,
             // we skip setting sorting columns on the Parquet sink.
-            lex_ordering_to_sorting_columns(&ordering, conf.output_schema(), &writer_schema)
-                .ok()
-                .filter(|columns| !columns.is_empty())
+            lex_ordering_to_sorting_columns(
+                &ordering,
+                conf.output_schema(),
+                &writer_schema,
+            )
+            .ok()
+            .filter(|columns| !columns.is_empty())
         } else {
             None
         };
 
         let sink = Arc::new(
-            ParquetSink::new(conf, self.options.clone()).with_sorting_columns(sorting_columns),
+            ParquetSink::new(conf, self.options.clone())
+                .with_sorting_columns(sorting_columns),
         );
 
         Ok(Arc::new(DataSinkExec::new(input, sink, order_requirements)) as _)
     }
 
     fn file_source(&self, table_schema: TableSchema) -> Arc<dyn FileSource> {
-        Arc::new(ParquetSource::new(table_schema).with_table_parquet_options(self.options.clone()))
+        Arc::new(
+            ParquetSource::new(table_schema)
+                .with_table_parquet_options(self.options.clone()),
+        )
     }
 }
 
@@ -674,149 +708,109 @@ impl From<&ParquetFormatFactory> for protobuf::TableParquetOptions {
 
         let column_specific_options = global_options.column_specific_options;
         protobuf::TableParquetOptions {
-            global: Some(protobuf::ParquetOptions {
-                enable_page_index: global_options.global.enable_page_index,
-                pruning: global_options.global.pruning,
-                skip_metadata: global_options.global.skip_metadata,
-                metadata_size_hint_opt: global_options.global.metadata_size_hint.map(|size| {
-                    parquet_options::MetadataSizeHintOpt::MetadataSizeHint(size as u64)
-                }),
-                pushdown_filters: global_options.global.pushdown_filters,
-                reorder_filters: global_options.global.reorder_filters,
-                force_filter_selections: global_options.global.force_filter_selections,
-                data_pagesize_limit: global_options.global.data_pagesize_limit as u64,
-                write_batch_size: global_options.global.write_batch_size as u64,
-                writer_version: global_options.global.writer_version.to_string(),
-                compression_opt: global_options
-                    .global
-                    .compression
-                    .map(|compression| parquet_options::CompressionOpt::Compression(compression)),
-                dictionary_enabled_opt: global_options.global.dictionary_enabled.map(|enabled| {
-                    parquet_options::DictionaryEnabledOpt::DictionaryEnabled(enabled)
-                }),
-                dictionary_page_size_limit: global_options.global.dictionary_page_size_limit as u64,
-                statistics_enabled_opt: global_options.global.statistics_enabled.map(|enabled| {
-                    parquet_options::StatisticsEnabledOpt::StatisticsEnabled(enabled)
-                }),
-                max_row_group_size: global_options.global.max_row_group_size as u64,
-                max_in_list_size: global_options.global.max_in_list_size as u64,
-                created_by: global_options.global.created_by.clone(),
-                column_index_truncate_length_opt: global_options
-                    .global
-                    .column_index_truncate_length
-                    .map(|length| {
-                        parquet_options::ColumnIndexTruncateLengthOpt::ColumnIndexTruncateLength(
-                            length as u64,
-                        )
-                    }),
-                statistics_truncate_length_opt: global_options
-                    .global
-                    .statistics_truncate_length
-                    .map(|length| {
-                        parquet_options::StatisticsTruncateLengthOpt::StatisticsTruncateLength(
-                            length as u64,
-                        )
-                    }),
-                data_page_row_count_limit: global_options.global.data_page_row_count_limit as u64,
-                encoding_opt: global_options
-                    .global
-                    .encoding
-                    .map(|encoding| parquet_options::EncodingOpt::Encoding(encoding)),
-                bloom_filter_on_read: global_options.global.bloom_filter_on_read,
-                bloom_filter_on_write: global_options.global.bloom_filter_on_write,
-                bloom_filter_fpp_opt: global_options
-                    .global
-                    .bloom_filter_fpp
-                    .map(|fpp| parquet_options::BloomFilterFppOpt::BloomFilterFpp(fpp)),
-                bloom_filter_ndv_opt: global_options
-                    .global
-                    .bloom_filter_ndv
-                    .map(|ndv| parquet_options::BloomFilterNdvOpt::BloomFilterNdv(ndv)),
-                allow_single_file_parallelism: global_options.global.allow_single_file_parallelism,
-                maximum_parallel_row_group_writers: global_options
-                    .global
-                    .maximum_parallel_row_group_writers
-                    as u64,
-                maximum_buffered_record_batches_per_stream: global_options
-                    .global
-                    .maximum_buffered_record_batches_per_stream
-                    as u64,
-                schema_force_view_types: global_options.global.schema_force_view_types,
-                binary_as_string: global_options.global.binary_as_string,
-                skip_arrow_metadata: global_options.global.skip_arrow_metadata,
-                coerce_int96_opt: global_options
-                    .global
-                    .coerce_int96
-                    .map(|compression| parquet_options::CoerceInt96Opt::CoerceInt96(compression)),
-                coerce_int96_tz_opt: global_options
-                    .global
-                    .coerce_int96_tz
-                    .map(|tz| parquet_options::CoerceInt96TzOpt::CoerceInt96Tz(tz)),
-                max_predicate_cache_size_opt: global_options.global.max_predicate_cache_size.map(
-                    |size| {
-                        parquet_options::MaxPredicateCacheSizeOpt::MaxPredicateCacheSize(
-                            size as u64,
-                        )
-                    },
-                ),
-                max_row_group_bytes_opt: global_options.global.max_row_group_bytes.map(|size| {
-                    parquet_options::MaxRowGroupBytesOpt::MaxRowGroupBytes(size.get() as u64)
-                }),
-                content_defined_chunking: Some(protobuf::ParquetCdcOptions {
-                    enabled: global_options.global.content_defined_chunking.enabled,
-                    min_chunk_size: global_options
-                        .global
-                        .content_defined_chunking
-                        .min_chunk_size as u64,
-                    max_chunk_size: global_options
-                        .global
-                        .content_defined_chunking
-                        .max_chunk_size as u64,
-                    norm_level: global_options.global.content_defined_chunking.norm_level,
-                }),
+        global: Some(protobuf::ParquetOptions {
+            enable_page_index: global_options.global.enable_page_index,
+            pruning: global_options.global.pruning,
+            skip_metadata: global_options.global.skip_metadata,
+            metadata_size_hint_opt: global_options.global.metadata_size_hint.map(|size| {
+                parquet_options::MetadataSizeHintOpt::MetadataSizeHint(size as u64)
             }),
-            column_specific_options: column_specific_options
-                .into_iter()
-                .map(
-                    |(column_name, options)| protobuf::ParquetColumnSpecificOptions {
-                        column_name,
-                        options: Some(protobuf::ParquetColumnOptions {
-                            bloom_filter_enabled_opt: options.bloom_filter_enabled.map(|enabled| {
-                                parquet_column_options::BloomFilterEnabledOpt::BloomFilterEnabled(
-                                    enabled,
-                                )
-                            }),
-                            encoding_opt: options.encoding.map(|encoding| {
-                                parquet_column_options::EncodingOpt::Encoding(encoding)
-                            }),
-                            dictionary_enabled_opt: options.dictionary_enabled.map(|enabled| {
-                                parquet_column_options::DictionaryEnabledOpt::DictionaryEnabled(
-                                    enabled,
-                                )
-                            }),
-                            compression_opt: options.compression.map(|compression| {
-                                parquet_column_options::CompressionOpt::Compression(compression)
-                            }),
-                            statistics_enabled_opt: options.statistics_enabled.map(|enabled| {
-                                parquet_column_options::StatisticsEnabledOpt::StatisticsEnabled(
-                                    enabled,
-                                )
-                            }),
-                            bloom_filter_fpp_opt: options.bloom_filter_fpp.map(|fpp| {
-                                parquet_column_options::BloomFilterFppOpt::BloomFilterFpp(fpp)
-                            }),
-                            bloom_filter_ndv_opt: options.bloom_filter_ndv.map(|ndv| {
-                                parquet_column_options::BloomFilterNdvOpt::BloomFilterNdv(ndv)
-                            }),
-                        }),
-                    },
-                )
-                .collect(),
-            key_value_metadata: global_options
-                .key_value_metadata
-                .iter()
-                .filter_map(|(key, value)| value.as_ref().map(|v| (key.clone(), v.clone())))
-                .collect(),
-        }
+            pushdown_filters: global_options.global.pushdown_filters,
+            reorder_filters: global_options.global.reorder_filters,
+            force_filter_selections: global_options.global.force_filter_selections,
+            data_pagesize_limit: global_options.global.data_pagesize_limit as u64,
+            write_batch_size: global_options.global.write_batch_size as u64,
+            writer_version: global_options.global.writer_version.to_string(),
+            compression_opt: global_options.global.compression.map(|compression| {
+                parquet_options::CompressionOpt::Compression(compression)
+            }),
+            dictionary_enabled_opt: global_options.global.dictionary_enabled.map(|enabled| {
+                parquet_options::DictionaryEnabledOpt::DictionaryEnabled(enabled)
+            }),
+            dictionary_page_size_limit: global_options.global.dictionary_page_size_limit as u64,
+            statistics_enabled_opt: global_options.global.statistics_enabled.map(|enabled| {
+                parquet_options::StatisticsEnabledOpt::StatisticsEnabled(enabled)
+            }),
+            max_row_group_size: global_options.global.max_row_group_size as u64,
+            max_in_list_size: global_options.global.max_in_list_size as u64,
+            created_by: global_options.global.created_by.clone(),
+            column_index_truncate_length_opt: global_options.global.column_index_truncate_length.map(|length| {
+                parquet_options::ColumnIndexTruncateLengthOpt::ColumnIndexTruncateLength(length as u64)
+            }),
+            statistics_truncate_length_opt: global_options.global.statistics_truncate_length.map(|length| {
+                parquet_options::StatisticsTruncateLengthOpt::StatisticsTruncateLength(length as u64)
+            }),
+            data_page_row_count_limit: global_options.global.data_page_row_count_limit as u64,
+            encoding_opt: global_options.global.encoding.map(|encoding| {
+                parquet_options::EncodingOpt::Encoding(encoding)
+            }),
+            bloom_filter_on_read: global_options.global.bloom_filter_on_read,
+            bloom_filter_on_write: global_options.global.bloom_filter_on_write,
+            bloom_filter_fpp_opt: global_options.global.bloom_filter_fpp.map(|fpp| {
+                parquet_options::BloomFilterFppOpt::BloomFilterFpp(fpp)
+            }),
+            bloom_filter_ndv_opt: global_options.global.bloom_filter_ndv.map(|ndv| {
+                parquet_options::BloomFilterNdvOpt::BloomFilterNdv(ndv)
+            }),
+            allow_single_file_parallelism: global_options.global.allow_single_file_parallelism,
+            maximum_parallel_row_group_writers: global_options.global.maximum_parallel_row_group_writers as u64,
+            maximum_buffered_record_batches_per_stream: global_options.global.maximum_buffered_record_batches_per_stream as u64,
+            schema_force_view_types: global_options.global.schema_force_view_types,
+            binary_as_string: global_options.global.binary_as_string,
+            skip_arrow_metadata: global_options.global.skip_arrow_metadata,
+            coerce_int96_opt: global_options.global.coerce_int96.map(|compression| {
+                parquet_options::CoerceInt96Opt::CoerceInt96(compression)
+            }),
+            coerce_int96_tz_opt: global_options.global.coerce_int96_tz.map(|tz| {
+                parquet_options::CoerceInt96TzOpt::CoerceInt96Tz(tz)
+            }),
+            max_predicate_cache_size_opt: global_options.global.max_predicate_cache_size.map(|size| {
+                parquet_options::MaxPredicateCacheSizeOpt::MaxPredicateCacheSize(size as u64)
+            }),
+            max_row_group_bytes_opt: global_options.global.max_row_group_bytes.map(|size| {
+                parquet_options::MaxRowGroupBytesOpt::MaxRowGroupBytes(size.get() as u64)
+            }),
+            content_defined_chunking: Some(protobuf::ParquetCdcOptions {
+                enabled: global_options.global.content_defined_chunking.enabled,
+                min_chunk_size: global_options.global.content_defined_chunking.min_chunk_size as u64,
+                max_chunk_size: global_options.global.content_defined_chunking.max_chunk_size as u64,
+                norm_level: global_options.global.content_defined_chunking.norm_level,
+            }),
+        }),
+        column_specific_options: column_specific_options.into_iter().map(|(column_name, options)| {
+            protobuf::ParquetColumnSpecificOptions {
+                column_name,
+                options: Some(protobuf::ParquetColumnOptions {
+                    bloom_filter_enabled_opt: options.bloom_filter_enabled.map(|enabled| {
+                        parquet_column_options::BloomFilterEnabledOpt::BloomFilterEnabled(enabled)
+                    }),
+                    encoding_opt: options.encoding.map(|encoding| {
+                        parquet_column_options::EncodingOpt::Encoding(encoding)
+                    }),
+                    dictionary_enabled_opt: options.dictionary_enabled.map(|enabled| {
+                        parquet_column_options::DictionaryEnabledOpt::DictionaryEnabled(enabled)
+                    }),
+                    compression_opt: options.compression.map(|compression| {
+                        parquet_column_options::CompressionOpt::Compression(compression)
+                    }),
+                    statistics_enabled_opt: options.statistics_enabled.map(|enabled| {
+                        parquet_column_options::StatisticsEnabledOpt::StatisticsEnabled(enabled)
+                    }),
+                    bloom_filter_fpp_opt: options.bloom_filter_fpp.map(|fpp| {
+                        parquet_column_options::BloomFilterFppOpt::BloomFilterFpp(fpp)
+                    }),
+                    bloom_filter_ndv_opt: options.bloom_filter_ndv.map(|ndv| {
+                        parquet_column_options::BloomFilterNdvOpt::BloomFilterNdv(ndv)
+                    }),
+                })
+            }
+        }).collect(),
+        key_value_metadata: global_options.key_value_metadata
+            .iter()
+            .filter_map(|(key, value)| {
+                value.as_ref().map(|v| (key.clone(), v.clone()))
+            })
+            .collect(),
+    }
     }
 }

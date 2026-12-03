@@ -593,7 +593,10 @@ pub(crate) struct PreparedAccessPlan {
 
 impl PreparedAccessPlan {
     /// Create a new prepared access plan
-    fn new(row_group_indexes: Vec<usize>, row_selection: Option<RowSelection>) -> Result<Self> {
+    fn new(
+        row_group_indexes: Vec<usize>,
+        row_selection: Option<RowSelection>,
+    ) -> Result<Self> {
         Ok(Self {
             row_group_indexes,
             row_selection,
@@ -740,7 +743,8 @@ impl PreparedAccessPlan {
             });
         }
 
-        let sorted_indices = match arrow::compute::lexsort_to_indices(&sort_columns, None) {
+        let sorted_indices = match arrow::compute::lexsort_to_indices(&sort_columns, None)
+        {
             Ok(indices) => indices,
             Err(e) => {
                 debug_assert!(false, "RG reorder: arrow lexsort_to_indices failed: {e}");
@@ -995,7 +999,9 @@ mod test {
         let access_plan = ParquetAccessPlan::new(vec![
             RowGroupAccess::Scan,
             // specify only 12 rows in selection, but row group 1 has 20
-            RowGroupAccess::Selection(vec![RowSelector::select(5), RowSelector::skip(7)].into()),
+            RowGroupAccess::Selection(
+                vec![RowSelector::select(5), RowSelector::skip(7)].into(),
+            ),
             RowGroupAccess::Scan,
             RowGroupAccess::Scan,
         ]);
@@ -1113,7 +1119,8 @@ mod test {
         let row_groups: Vec<RowGroupMetaData> = mins
             .iter()
             .map(|&m| {
-                let stats = ParquetStatistics::int32(Some(m), Some(m), None, Some(0), false);
+                let stats =
+                    ParquetStatistics::int32(Some(m), Some(m), None, Some(0), false);
                 let column = ColumnChunkMetaData::builder(schema_descr.column(0))
                     .set_statistics(stats)
                     .set_num_values(100)
@@ -1126,7 +1133,8 @@ mod test {
                     .unwrap()
             })
             .collect();
-        let file_metadata = FileMetaData::new(0, 0, None, None, schema_descr.clone(), None);
+        let file_metadata =
+            FileMetaData::new(0, 0, None, None, schema_descr.clone(), None);
         ParquetMetaData::new(file_metadata, row_groups)
     }
 
@@ -1155,7 +1163,11 @@ mod test {
         let plan = PreparedAccessPlan::new(vec![0, 1, 2], None).unwrap();
 
         let result = plan
-            .reorder_by_statistics(&lex_ordering_a_asc(), &metadata, &arrow_schema_a_int())
+            .reorder_by_statistics(
+                &lex_ordering_a_asc(),
+                &metadata,
+                &arrow_schema_a_int(),
+            )
             .unwrap();
 
         assert_eq!(result.row_group_indexes, vec![1, 0, 2]);
@@ -1170,7 +1182,11 @@ mod test {
         let plan = PreparedAccessPlan::new(vec![0, 1], Some(selection)).unwrap();
 
         let result = plan
-            .reorder_by_statistics(&lex_ordering_a_asc(), &metadata, &arrow_schema_a_int())
+            .reorder_by_statistics(
+                &lex_ordering_a_asc(),
+                &metadata,
+                &arrow_schema_a_int(),
+            )
             .unwrap();
 
         assert_eq!(result.row_group_indexes, vec![0, 1]);
@@ -1183,7 +1199,11 @@ mod test {
         let plan = PreparedAccessPlan::new(vec![0], None).unwrap();
 
         let result = plan
-            .reorder_by_statistics(&lex_ordering_a_asc(), &metadata, &arrow_schema_a_int())
+            .reorder_by_statistics(
+                &lex_ordering_a_asc(),
+                &metadata,
+                &arrow_schema_a_int(),
+            )
             .unwrap();
 
         assert_eq!(result.row_group_indexes, vec![0]);
@@ -1278,8 +1298,13 @@ mod test {
                 let columns = [(0, a), (1, b)]
                     .iter()
                     .map(|&(col, m)| {
-                        let stats =
-                            ParquetStatistics::int32(Some(m), Some(m), None, Some(0), false);
+                        let stats = ParquetStatistics::int32(
+                            Some(m),
+                            Some(m),
+                            None,
+                            Some(0),
+                            false,
+                        );
                         ColumnChunkMetaData::builder(schema_descr.column(col))
                             .set_statistics(stats)
                             .set_num_values(100)
@@ -1294,7 +1319,8 @@ mod test {
                     .unwrap()
             })
             .collect();
-        let file_metadata = FileMetaData::new(0, 0, None, None, schema_descr.clone(), None);
+        let file_metadata =
+            FileMetaData::new(0, 0, None, None, schema_descr.clone(), None);
         ParquetMetaData::new(file_metadata, row_groups)
     }
 
@@ -1319,10 +1345,12 @@ mod test {
     /// the secondary key must break the tie, so RGs order by `min(b)`.
     #[test]
     fn reorder_by_statistics_breaks_leading_ties_with_secondary_column() {
-        let metadata = parquet_metadata_with_two_col_mins(&[(1, 300), (1, 100), (1, 200)]);
+        let metadata =
+            parquet_metadata_with_two_col_mins(&[(1, 300), (1, 100), (1, 200)]);
         let plan = PreparedAccessPlan::new(vec![0, 1, 2], None).unwrap();
         let order =
-            LexOrdering::new(vec![sort_expr("a", 0, false), sort_expr("b", 1, false)]).unwrap();
+            LexOrdering::new(vec![sort_expr("a", 0, false), sort_expr("b", 1, false)])
+                .unwrap();
 
         let result = plan
             .reorder_by_statistics(&order, &metadata, &arrow_schema_ab_int())
@@ -1336,10 +1364,12 @@ mod test {
     /// by `min(b)` DESC.
     #[test]
     fn reorder_by_statistics_honors_secondary_direction() {
-        let metadata = parquet_metadata_with_two_col_mins(&[(1, 100), (1, 300), (0, 500)]);
+        let metadata =
+            parquet_metadata_with_two_col_mins(&[(1, 100), (1, 300), (0, 500)]);
         let plan = PreparedAccessPlan::new(vec![0, 1, 2], None).unwrap();
         let order =
-            LexOrdering::new(vec![sort_expr("a", 0, false), sort_expr("b", 1, true)]).unwrap();
+            LexOrdering::new(vec![sort_expr("a", 0, false), sort_expr("b", 1, true)])
+                .unwrap();
 
         let result = plan
             .reorder_by_statistics(&order, &metadata, &arrow_schema_ab_int())
@@ -1354,10 +1384,12 @@ mod test {
     /// the leading direction, so reversing yields `(a DESC, b DESC)`.
     #[test]
     fn reorder_by_statistics_normalizes_desc_desc_for_reverse() {
-        let metadata = parquet_metadata_with_two_col_mins(&[(1, 300), (2, 100), (1, 100)]);
+        let metadata =
+            parquet_metadata_with_two_col_mins(&[(1, 300), (2, 100), (1, 100)]);
         let plan = PreparedAccessPlan::new(vec![0, 1, 2], None).unwrap();
         let order =
-            LexOrdering::new(vec![sort_expr("a", 0, true), sort_expr("b", 1, true)]).unwrap();
+            LexOrdering::new(vec![sort_expr("a", 0, true), sort_expr("b", 1, true)])
+                .unwrap();
 
         let result = plan
             .reorder_by_statistics(&order, &metadata, &arrow_schema_ab_int())
@@ -1372,7 +1404,8 @@ mod test {
     /// keeps the leading column's reorder (prefix semantics).
     #[test]
     fn reorder_by_statistics_keeps_leading_prefix_on_non_column_secondary() {
-        let metadata = parquet_metadata_with_two_col_mins(&[(5, 300), (3, 100), (4, 200)]);
+        let metadata =
+            parquet_metadata_with_two_col_mins(&[(5, 300), (3, 100), (4, 200)]);
         let plan = PreparedAccessPlan::new(vec![0, 1, 2], None).unwrap();
         let order = LexOrdering::new(vec![
             sort_expr("a", 0, false),

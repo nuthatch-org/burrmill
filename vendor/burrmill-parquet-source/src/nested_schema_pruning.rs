@@ -131,7 +131,9 @@ pub(crate) fn clip_for_cast(
 /// Number of Parquet leaf columns a (Parquet-derived) Arrow type occupies.
 pub(crate) fn count_leaves(dt: &DataType) -> usize {
     match dt {
-        DataType::Struct(fields) => fields.iter().map(|f| count_leaves(f.data_type())).sum(),
+        DataType::Struct(fields) => {
+            fields.iter().map(|f| count_leaves(f.data_type())).sum()
+        }
         _ => nested_child(dt).map_or(1, count_leaves),
     }
 }
@@ -195,8 +197,13 @@ fn clip_type(
                         return None;
                     };
                     let before = kept.len();
-                    let pruned =
-                        clip_type(pc.data_type(), tc.data_type(), next_leaf, kept, unclippable);
+                    let pruned = clip_type(
+                        pc.data_type(),
+                        tc.data_type(),
+                        next_leaf,
+                        kept,
+                        unclippable,
+                    );
                     if kept.len() == before {
                         // This child matched by name but kept no leaves at
                         // all, which only happens when a nested struct level
@@ -244,7 +251,11 @@ fn clip_type(
 
 /// Keep every leaf of `dt` (no pruning below this point); returns `dt`
 /// unchanged since nothing was clipped.
-fn keep_all_leaves(dt: &DataType, next_leaf: &mut usize, kept: &mut Vec<usize>) -> DataType {
+fn keep_all_leaves(
+    dt: &DataType,
+    next_leaf: &mut usize,
+    kept: &mut Vec<usize>,
+) -> DataType {
     let n = count_leaves(dt);
     kept.extend(*next_leaf..*next_leaf + n);
     *next_leaf += n;
@@ -312,7 +323,8 @@ mod tests {
             false,
         );
         assert_eq!(count_leaves(&map), 2);
-        let dict = DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8));
+        let dict =
+            DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8));
         assert_eq!(count_leaves(&dict), 1);
         // Wrapper kinds must be descended through, not counted as one leaf.
         // A dictionary or run-end-encoded *value* that is itself a struct has
@@ -405,7 +417,8 @@ mod tests {
     /// keeps the physical leaf type; the cast performs the promotion.
     #[test]
     fn clip_keeps_physical_leaf_types() {
-        let physical = struct_of(vec![Field::new("x", DataType::Int32, true), utf8("pad")]);
+        let physical =
+            struct_of(vec![Field::new("x", DataType::Int32, true), utf8("pad")]);
         let target = struct_of(vec![int64("x")]);
         let (kept, emitted) = clip_for_cast(&physical, &target).unwrap();
         assert_eq!(kept, vec![0]);
@@ -499,7 +512,8 @@ mod tests {
     #[test]
     fn no_clip_on_map() {
         let entries = |fields| Arc::new(Field::new("entries", struct_of(fields), false));
-        let physical = DataType::Map(entries(vec![utf8("key"), int64("a"), int64("b")]), false);
+        let physical =
+            DataType::Map(entries(vec![utf8("key"), int64("a"), int64("b")]), false);
         let target = DataType::Map(entries(vec![utf8("key"), int64("a")]), false);
         assert!(clip_for_cast(&physical, &target).is_none());
     }
@@ -635,14 +649,17 @@ mod tests {
             DataType::Struct(outer_fields),
             true,
         )]));
-        let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(outer)]).unwrap();
+        let batch =
+            RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(outer)]).unwrap();
 
         let file = tempfile::NamedTempFile::new().unwrap();
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), schema, None).unwrap();
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), schema, None).unwrap();
         writer.write(&batch).unwrap();
         writer.close().unwrap();
 
-        let builder = ParquetRecordBatchReaderBuilder::try_new(file.reopen().unwrap()).unwrap();
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(file.reopen().unwrap()).unwrap();
         assert_eq!(builder.parquet_schema().num_columns(), 3);
         // Keep only s.c (leaf 2): every leaf of s.inner is masked out.
         let mask = ProjectionMask::leaves(builder.parquet_schema(), [2usize]);
@@ -662,7 +679,9 @@ mod tests {
     /// reconstructed from the surviving leaves' definition levels).
     #[test]
     fn arrow_reader_emits_clipped_type_for_masked_list_struct() {
-        use arrow::array::{Array, ArrayRef, Int64Array, ListArray, StringArray, StructArray};
+        use arrow::array::{
+            Array, ArrayRef, Int64Array, ListArray, StringArray, StructArray,
+        };
         use arrow::buffer::{NullBuffer, OffsetBuffer};
         use arrow::record_batch::RecordBatch;
         use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
@@ -695,10 +714,12 @@ mod tests {
             Arc::new(values),
             Some(list_validity),
         );
-        let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(events)]).unwrap();
+        let batch =
+            RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(events)]).unwrap();
 
         let file = tempfile::NamedTempFile::new().unwrap();
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), schema, None).unwrap();
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), schema, None).unwrap();
         writer.write(&batch).unwrap();
         writer.close().unwrap();
 
@@ -708,7 +729,8 @@ mod tests {
         let (kept, predicted_type) = clip_for_cast(&physical, &target).unwrap();
         assert_eq!(kept, vec![0, 1]);
 
-        let builder = ParquetRecordBatchReaderBuilder::try_new(file.reopen().unwrap()).unwrap();
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(file.reopen().unwrap()).unwrap();
         let mask = ProjectionMask::leaves(builder.parquet_schema(), kept.iter().copied());
         let reader = builder.with_projection(mask).build().unwrap();
         let out: Vec<RecordBatch> = reader.map(|b| b.unwrap()).collect();

@@ -18,8 +18,8 @@
 use std::sync::Arc;
 
 use datafusion_physical_plan::metrics::{
-    Count, ExecutionPlanMetricsSet, Gauge, Label, MetricBuilder, MetricCategory, MetricType,
-    PruningMetrics, RatioMergeStrategy, RatioMetrics, Time,
+    Count, ExecutionPlanMetricsSet, Gauge, Label, MetricBuilder, MetricCategory,
+    MetricType, PruningMetrics, RatioMergeStrategy, RatioMetrics, Time,
 };
 
 /// Stores metrics about the parquet execution for a particular parquet file.
@@ -105,7 +105,11 @@ pub struct ParquetFileMetrics {
 
 impl ParquetFileMetrics {
     /// Create new metrics
-    pub fn new(partition: usize, filename: &str, metrics: &ExecutionPlanMetricsSet) -> Self {
+    pub fn new(
+        partition: usize,
+        filename: &str,
+        metrics: &ExecutionPlanMetricsSet,
+    ) -> Self {
         // Share the filename label across all per-file metrics to avoid
         // allocating the same filename string for each metric.
         let filename_label = Label::new("filename", Arc::<str>::from(filename));

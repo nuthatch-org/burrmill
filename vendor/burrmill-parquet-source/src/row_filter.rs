@@ -162,7 +162,9 @@ impl ArrowPredicate for DatafusionArrowPredicate {
                 Ok(bool_arr)
             })
             .map_err(|e| {
-                ArrowError::ComputeError(format!("Error evaluating filter predicate: {e:?}"))
+                ArrowError::ComputeError(format!(
+                    "Error evaluating filter predicate: {e:?}"
+                ))
             })
     }
 }
@@ -411,7 +413,8 @@ pub fn build_row_filter(
     let mut candidates: Vec<FilterCandidate> = predicates
         .into_iter()
         .map(|expr| {
-            FilterCandidateBuilder::new(Arc::clone(expr), Arc::clone(file_schema)).build(metadata)
+            FilterCandidateBuilder::new(Arc::clone(expr), Arc::clone(file_schema))
+                .build(metadata)
         })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
@@ -511,7 +514,9 @@ impl<'a> RowFilterGenerator<'a> {
             Ok(Some(filter)) => Some(filter),
             Ok(None) => None,
             Err(e) => {
-                log::debug!("Ignoring error building row filter for '{predicate:?}': {e}");
+                log::debug!(
+                    "Ignoring error building row filter for '{predicate:?}': {e}"
+                );
                 None
             }
         }
@@ -524,7 +529,9 @@ mod test {
     use arrow::datatypes::{DataType, Fields};
     use datafusion_common::ScalarValue;
 
-    use arrow::array::{Int32Array, ListBuilder, StringArray, StringBuilder, StructArray};
+    use arrow::array::{
+        Int32Array, ListBuilder, StringArray, StringBuilder, StructArray,
+    };
     use arrow::datatypes::{Field, TimeUnit::Nanosecond};
     use datafusion_expr::{Expr, col};
     use datafusion_functions::core::get_field;
@@ -551,15 +558,16 @@ mod test {
     #[test]
     fn test_filter_candidate_builder_supports_list_types() {
         let testdata = datafusion_common::test_util::parquet_test_data();
-        let file =
-            std::fs::File::open(format!("{testdata}/list_columns.parquet")).expect("opening file");
+        let file = std::fs::File::open(format!("{testdata}/list_columns.parquet"))
+            .expect("opening file");
 
         let reader = SerializedFileReader::new(file).expect("creating reader");
 
         let metadata = reader.metadata();
 
-        let table_schema = parquet_to_arrow_schema(metadata.file_metadata().schema_descr(), None)
-            .expect("parsing schema");
+        let table_schema =
+            parquet_to_arrow_schema(metadata.file_metadata().schema_descr(), None)
+                .expect("parsing schema");
 
         let expr = col("int64_list").is_not_null();
         let expr = logical2physical(&expr, &table_schema);
@@ -615,9 +623,13 @@ mod test {
             .expect("building candidate")
             .expect("candidate expected");
 
-        let mut row_filter =
-            DatafusionArrowPredicate::try_new(candidate, Count::new(), Count::new(), Time::new())
-                .expect("creating filter predicate");
+        let mut row_filter = DatafusionArrowPredicate::try_new(
+            candidate,
+            Count::new(),
+            Count::new(),
+            Time::new(),
+        )
+        .expect("creating filter predicate");
 
         let mut parquet_reader = parquet_reader_builder
             .with_projection(row_filter.projection().clone())
@@ -650,9 +662,13 @@ mod test {
             .expect("building candidate")
             .expect("candidate expected");
 
-        let mut row_filter =
-            DatafusionArrowPredicate::try_new(candidate, Count::new(), Count::new(), Time::new())
-                .expect("creating filter predicate");
+        let mut row_filter = DatafusionArrowPredicate::try_new(
+            candidate,
+            Count::new(),
+            Count::new(),
+            Time::new(),
+        )
+        .expect("creating filter predicate");
 
         let filtered = row_filter.evaluate(first_rb);
         assert!(matches!(filtered, Ok(a) if a == BooleanArray::from(vec![true; 8])));
@@ -662,7 +678,9 @@ mod test {
     fn struct_data_structures_prevent_pushdown() {
         let table_schema = Arc::new(Schema::new(vec![Field::new(
             "struct_col",
-            DataType::Struct(vec![Arc::new(Field::new("a", DataType::Int32, true))].into()),
+            DataType::Struct(
+                vec![Arc::new(Field::new("a", DataType::Int32, true))].into(),
+            ),
             true,
         )]));
 
@@ -680,7 +698,9 @@ mod test {
         let table_schema = Arc::new(Schema::new(vec![
             Field::new(
                 "struct_col",
-                DataType::Struct(vec![Arc::new(Field::new("a", DataType::Int32, true))].into()),
+                DataType::Struct(
+                    vec![Arc::new(Field::new("a", DataType::Int32, true))].into(),
+                ),
                 true,
             ),
             Field::new("int_col", DataType::Int32, false),
@@ -698,7 +718,8 @@ mod test {
         assert!(!can_expr_be_pushed_down_with_schemas(&expr, &table_schema));
 
         // However, just the int_col predicate alone should be pushable
-        let expr_int_only = col("int_col").eq(Expr::Literal(ScalarValue::Int32(Some(5)), None));
+        let expr_int_only =
+            col("int_col").eq(Expr::Literal(ScalarValue::Int32(Some(5)), None));
         let expr_int_only = logical2physical(&expr_int_only, &table_schema);
         assert!(can_expr_be_pushed_down_with_schemas(
             &expr_int_only,
@@ -764,8 +785,9 @@ mod test {
         builder.values().append_value("d");
         builder.append(true);
 
-        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(builder.finish())])
-            .expect("record batch");
+        let batch =
+            RecordBatch::try_new(schema.clone(), vec![Arc::new(builder.finish())])
+                .expect("record batch");
 
         let file = NamedTempFile::new().expect("temp file");
         let mut writer =
@@ -775,7 +797,8 @@ mod test {
 
         let reader_file = file.reopen().expect("reopen file");
         let parquet_reader_builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+            ParquetRecordBatchReaderBuilder::try_new(reader_file)
+                .expect("reader builder");
         let metadata = parquet_reader_builder.metadata().clone();
         let file_schema = parquet_reader_builder.schema().clone();
 
@@ -785,11 +808,13 @@ mod test {
         }
 
         let metrics = ExecutionPlanMetricsSet::new();
-        let file_metrics = ParquetFileMetrics::new(0, &format!("{func_name}.parquet"), &metrics);
+        let file_metrics =
+            ParquetFileMetrics::new(0, &format!("{func_name}.parquet"), &metrics);
 
-        let row_filter = build_row_filter(&expr, &file_schema, &metadata, false, &file_metrics)
-            .expect("building row filter")
-            .expect("row filter should exist");
+        let row_filter =
+            build_row_filter(&expr, &file_schema, &metadata, false, &file_metrics)
+                .expect("building row filter")
+                .expect("row filter should exist");
 
         let reader = parquet_reader_builder
             .with_row_filter(row_filter)
@@ -883,7 +908,8 @@ mod test {
     fn projected_columns_prevent_pushdown() {
         let table_schema = get_basic_table_schema();
 
-        let expr = Arc::new(Column::new("nonexistent_column", 0)) as Arc<dyn PhysicalExpr>;
+        let expr =
+            Arc::new(Column::new("nonexistent_column", 0)) as Arc<dyn PhysicalExpr>;
 
         assert!(!can_expr_be_pushed_down_with_schemas(&expr, &table_schema));
     }
@@ -925,8 +951,8 @@ mod test {
 
     fn get_lists_table_schema() -> Schema {
         let testdata = datafusion_common::test_util::parquet_test_data();
-        let file =
-            std::fs::File::open(format!("{testdata}/list_columns.parquet")).expect("opening file");
+        let file = std::fs::File::open(format!("{testdata}/list_columns.parquet"))
+            .expect("opening file");
 
         let reader = SerializedFileReader::new(file).expect("creating reader");
 
@@ -981,17 +1007,19 @@ mod test {
         let col_b = Arc::new(StringArray::from(vec!["aaa", "target", "zzz"]));
 
         let batch =
-            RecordBatch::try_new(Arc::clone(&schema), vec![col_a, struct_col, col_b]).unwrap();
+            RecordBatch::try_new(Arc::clone(&schema), vec![col_a, struct_col, col_b])
+                .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
+            .expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
 
@@ -1012,7 +1040,8 @@ mod test {
             .expect("filter on primitive col_b should be pushable");
 
         // col_b is Parquet leaf 3 (shifted by struct_col's two children).
-        let expected_mask = ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [3]);
+        let expected_mask =
+            ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [3]);
         assert_eq!(
             candidate.read_plan.projection_mask, expected_mask,
             "projection_mask should select only leaf 3 for col_b"
@@ -1024,7 +1053,9 @@ mod test {
     fn get_field_on_struct_allows_pushdown() {
         let table_schema = Arc::new(Schema::new(vec![Field::new(
             "struct_col",
-            DataType::Struct(vec![Arc::new(Field::new("a", DataType::Int32, true))].into()),
+            DataType::Struct(
+                vec![Arc::new(Field::new("a", DataType::Int32, true))].into(),
+            ),
             true,
         )]));
 
@@ -1042,11 +1073,14 @@ mod test {
     /// get_field on a struct field that resolves to a nested type should still block pushdown.
     #[test]
     fn get_field_on_nested_leaf_prevents_pushdown() {
-        let inner_struct =
-            DataType::Struct(vec![Arc::new(Field::new("x", DataType::Int32, true))].into());
+        let inner_struct = DataType::Struct(
+            vec![Arc::new(Field::new("x", DataType::Int32, true))].into(),
+        );
         let table_schema = Arc::new(Schema::new(vec![Field::new(
             "struct_col",
-            DataType::Struct(vec![Arc::new(Field::new("nested", inner_struct, true))].into()),
+            DataType::Struct(
+                vec![Arc::new(Field::new("nested", inner_struct, true))].into(),
+            ),
             true,
         )]));
 
@@ -1130,14 +1164,15 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
+            .expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
 
@@ -1156,7 +1191,8 @@ mod test {
 
         // The filter accesses only s.value, so only Parquet leaf 1 is needed.
         // Leaf 2 (s.label) is not read, reducing unnecessary I/O.
-        let expected_mask = ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [1]);
+        let expected_mask =
+            ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [1]);
         assert_eq!(
             candidate.read_plan.projection_mask, expected_mask,
             "projection_mask should select only the accessed struct field leaf"
@@ -1248,14 +1284,15 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
+            .expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
 
@@ -1278,7 +1315,8 @@ mod test {
             .expect("deeply nested get_field filter should be pushable");
 
         // Only s.outer.inner (leaf 2) should be projected,
-        let expected_mask = ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [2]);
+        let expected_mask =
+            ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [2]);
         assert_eq!(
             candidate.read_plan.projection_mask, expected_mask,
             "projection_mask should select only leaf 2 for s.outer.inner, skipping sibling and cousin leaves"
@@ -1326,14 +1364,16 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
         let parquet_reader_builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+            ParquetRecordBatchReaderBuilder::try_new(reader_file)
+                .expect("reader builder");
         let metadata = parquet_reader_builder.metadata().clone();
         let file_schema = parquet_reader_builder.schema().clone();
 
@@ -1342,15 +1382,17 @@ mod test {
             col("s"),
             Expr::Literal(ScalarValue::Utf8(Some("value".to_string())), None),
         ]);
-        let predicate_expr = get_field_expr.gt(Expr::Literal(ScalarValue::Int32(Some(15)), None));
+        let predicate_expr =
+            get_field_expr.gt(Expr::Literal(ScalarValue::Int32(Some(15)), None));
         let expr = logical2physical(&predicate_expr, &file_schema);
 
         let metrics = ExecutionPlanMetricsSet::new();
         let file_metrics = ParquetFileMetrics::new(0, "struct_e2e.parquet", &metrics);
 
-        let row_filter = build_row_filter(&expr, &file_schema, &metadata, false, &file_metrics)
-            .expect("building row filter")
-            .expect("row filter should exist");
+        let row_filter =
+            build_row_filter(&expr, &file_schema, &metadata, false, &file_metrics)
+                .expect("building row filter")
+                .expect("row filter should exist");
 
         let reader = parquet_reader_builder
             .with_row_filter(row_filter)
@@ -1413,14 +1455,15 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
+            .expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
 
@@ -1448,7 +1491,8 @@ mod test {
             .expect("conjunction of two get_field predicates should be pushable");
 
         // Only s.value (leaf 0) and s.label (leaf 1) should be projected; s.extra (leaf 2) skipped.
-        let expected_mask = ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [0, 1]);
+        let expected_mask =
+            ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [0, 1]);
         assert_eq!(
             candidate.read_plan.projection_mask, expected_mask,
             "projection_mask should include only the two accessed sibling leaves"
@@ -1485,7 +1529,8 @@ mod test {
             Arc::new(Field::new("c", DataType::Int32, false)),
         ]
         .into();
-        let other_fields: Fields = vec![Arc::new(Field::new("x", DataType::Int32, false))].into();
+        let other_fields: Fields =
+            vec![Arc::new(Field::new("x", DataType::Int32, false))].into();
         let s_fields: Fields = vec![
             Arc::new(Field::new(
                 "outer",
@@ -1524,17 +1569,19 @@ mod test {
             vec![Arc::new(outer_arr) as _, Arc::new(other_arr) as _],
             None,
         );
-        let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(s_arr)]).unwrap();
+        let batch =
+            RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(s_arr)]).unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
+            .expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
 
@@ -1561,7 +1608,8 @@ mod test {
             .expect("shared-prefix nested predicates should be pushable");
 
         // Only s.outer.a (0) and s.outer.b (1) — not s.outer.c (2), not s.other.x (3).
-        let expected_mask = ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [0, 1]);
+        let expected_mask =
+            ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [0, 1]);
         assert_eq!(
             candidate.read_plan.projection_mask, expected_mask,
             "projection_mask should drop cousin and un-accessed sibling leaves"
@@ -1647,17 +1695,19 @@ mod test {
             vec![Arc::new(outer_arr) as _, Arc::new(other_arr) as _],
             None,
         );
-        let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(s_arr)]).unwrap();
+        let batch =
+            RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(s_arr)]).unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
-        let builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+        let builder = ParquetRecordBatchReaderBuilder::try_new(reader_file)
+            .expect("reader builder");
         let metadata = builder.metadata().clone();
         let file_schema = builder.schema().clone();
 
@@ -1684,7 +1734,8 @@ mod test {
             .expect("disjoint nested predicates should be pushable");
 
         // s.outer.a (0) and s.other.x (2); not s.outer.b (1), not s.other.y (3).
-        let expected_mask = ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [0, 2]);
+        let expected_mask =
+            ProjectionMask::leaves(metadata.file_metadata().schema_descr(), [0, 2]);
         assert_eq!(
             candidate.read_plan.projection_mask, expected_mask,
             "projection_mask should keep one leaf from each disjoint subtree"
@@ -1695,8 +1746,10 @@ mod test {
             .projected_schema
             .field_with_name("s")
             .unwrap();
-        let expected_outer: Fields = vec![Arc::new(Field::new("a", DataType::Int32, false))].into();
-        let expected_other: Fields = vec![Arc::new(Field::new("x", DataType::Int32, false))].into();
+        let expected_outer: Fields =
+            vec![Arc::new(Field::new("a", DataType::Int32, false))].into();
+        let expected_other: Fields =
+            vec![Arc::new(Field::new("x", DataType::Int32, false))].into();
         let expected_s: Fields = vec![
             Arc::new(Field::new("outer", DataType::Struct(expected_outer), false)),
             Arc::new(Field::new("other", DataType::Struct(expected_other), false)),
@@ -1758,14 +1811,16 @@ mod test {
         .unwrap();
 
         let file = NamedTempFile::new().expect("temp file");
-        let mut writer = ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
-            .expect("writer");
+        let mut writer =
+            ArrowWriter::try_new(file.reopen().unwrap(), Arc::clone(&schema), None)
+                .expect("writer");
         writer.write(&batch).expect("write batch");
         writer.close().expect("close writer");
 
         let reader_file = file.reopen().expect("reopen file");
         let parquet_reader_builder =
-            ParquetRecordBatchReaderBuilder::try_new(reader_file).expect("reader builder");
+            ParquetRecordBatchReaderBuilder::try_new(reader_file)
+                .expect("reader builder");
         let metadata = parquet_reader_builder.metadata().clone();
         let file_schema = parquet_reader_builder.schema().clone();
 
@@ -1787,11 +1842,13 @@ mod test {
         let expr = logical2physical(&a_expr.and(b_expr), &file_schema);
 
         let metrics = ExecutionPlanMetricsSet::new();
-        let file_metrics = ParquetFileMetrics::new(0, "shared_prefix_e2e.parquet", &metrics);
+        let file_metrics =
+            ParquetFileMetrics::new(0, "shared_prefix_e2e.parquet", &metrics);
 
-        let row_filter = build_row_filter(&expr, &file_schema, &metadata, false, &file_metrics)
-            .expect("building row filter")
-            .expect("row filter should exist");
+        let row_filter =
+            build_row_filter(&expr, &file_schema, &metadata, false, &file_metrics)
+                .expect("building row filter")
+                .expect("row filter should exist");
 
         let reader = parquet_reader_builder
             .with_row_filter(row_filter)

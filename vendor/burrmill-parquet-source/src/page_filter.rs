@@ -124,7 +124,10 @@ pub(crate) struct PagePruningResult {
 }
 
 impl PagePruningResult {
-    fn new(access_plan: ParquetAccessPlan, pages_skipped_by_fully_matched: usize) -> Self {
+    fn new(
+        access_plan: ParquetAccessPlan,
+        pages_skipped_by_fully_matched: usize,
+    ) -> Self {
         Self {
             access_plan,
             pages_skipped_by_fully_matched,
@@ -211,7 +214,9 @@ impl PagePruningAccessPlanFilter {
             return PagePruningResult::new(access_plan, 0);
         }
 
-        if parquet_metadata.offset_index().is_none() || parquet_metadata.column_index().is_none() {
+        if parquet_metadata.offset_index().is_none()
+            || parquet_metadata.column_index().is_none()
+        {
             debug!(
                 "Can not prune pages due to lack of indexes. Have offset: {}, column index: {}",
                 parquet_metadata.offset_index().is_some(),
@@ -238,7 +243,8 @@ impl PagePruningAccessPlanFilter {
             // Skip page pruning for fully matched row groups: all rows are
             // known to satisfy the predicate, so page-level pruning is wasted work.
             if access_plan.is_fully_matched(row_group_index) {
-                let page_count = fully_matched_page_count(row_group_index, parquet_metadata);
+                let page_count =
+                    fully_matched_page_count(row_group_index, parquet_metadata);
                 total_pages_skipped_by_fully_matched += page_count;
 
                 continue;
@@ -246,11 +252,12 @@ impl PagePruningAccessPlanFilter {
             // The selection for this particular row group
             let mut overall_selection = None;
 
-            let total_pages_in_group = parquet_metadata.offset_index().map_or(0, |offset_index| {
-                offset_index[row_group_index]
-                    .first()
-                    .map_or(0, |column| column.page_locations.len())
-            });
+            let total_pages_in_group =
+                parquet_metadata.offset_index().map_or(0, |offset_index| {
+                    offset_index[row_group_index]
+                        .first()
+                        .map_or(0, |column| column.page_locations.len())
+                });
             // stores the indexes of the matched pages
             let mut matched_pages_in_group: HashSet<usize> =
                 HashSet::from_iter(0..total_pages_in_group);
@@ -264,8 +271,11 @@ impl PagePruningAccessPlanFilter {
                     continue;
                 };
 
-                let converter =
-                    StatisticsConverter::try_new(column.name(), arrow_schema, parquet_schema);
+                let converter = StatisticsConverter::try_new(
+                    column.name(),
+                    arrow_schema,
+                    parquet_schema,
+                );
 
                 let converter = match converter {
                     Ok(converter) => converter,
@@ -340,7 +350,8 @@ impl PagePruningAccessPlanFilter {
                     );
                 }
             } else {
-                total_select += parquet_metadata.row_group(row_group_index).num_rows() as usize;
+                total_select +=
+                    parquet_metadata.row_group(row_group_index).num_rows() as usize;
             }
 
             let pages_matched = matched_pages_in_group.len();
@@ -389,7 +400,10 @@ fn update_selection(
 
 /// Returns the number of pages for which page-index pruning is skipped because
 /// the containing row group is fully matched by row-group statistics.
-fn fully_matched_page_count(row_group_index: usize, parquet_metadata: &ParquetMetaData) -> usize {
+fn fully_matched_page_count(
+    row_group_index: usize,
+    parquet_metadata: &ParquetMetaData,
+) -> usize {
     parquet_metadata.offset_index().map_or(0, |offset_index| {
         offset_index[row_group_index]
             .first()
@@ -430,7 +444,9 @@ fn prune_pages_in_one_row_group(
     // Convert the information of which pages to skip into a RowSelection
     // that describes the ranges of rows to skip.
     let Some(page_row_counts) = pruning_stats.page_row_counts() else {
-        debug!("Can not determine page row counts for row group {row_group_index}, skipping");
+        debug!(
+            "Can not determine page row counts for row group {row_group_index}, skipping"
+        );
         metrics.predicate_evaluation_errors.add(1);
         return None;
     };
@@ -503,7 +519,9 @@ impl<'a> PagesPruningStatistics<'a> {
             trace!("No page offsets for row group {row_group_index}, skipping");
             return None;
         };
-        let Some(offset_index_metadata) = row_group_page_offsets.get(parquet_column_index) else {
+        let Some(offset_index_metadata) =
+            row_group_page_offsets.get(parquet_column_index)
+        else {
             trace!(
                 "No page offsets for column {:?} in row group {row_group_index}, skipping",
                 converter.arrow_field()

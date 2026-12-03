@@ -91,7 +91,8 @@ mod tests {
     #[test]
     fn row_number_field_converts() {
         let field: FieldRef = Arc::new(
-            Field::new("row_number", DataType::Int64, false).with_extension_type(RowNumber),
+            Field::new("row_number", DataType::Int64, false)
+                .with_extension_type(RowNumber),
         );
         let col = ParquetVirtualColumn::try_from(&field).expect("valid row_number");
         assert!(matches!(col, ParquetVirtualColumn::RowNumber(_)));

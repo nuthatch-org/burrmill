@@ -63,7 +63,13 @@ impl BloomFilterStatistics {
 
     /// Add a Bloom filter for the specified column, along with the column's
     /// Parquet physical [`Type`] and type length from the column descriptor.
-    pub fn insert(&mut self, column: impl Into<String>, sbbf: Sbbf, ty: Type, type_length: i32) {
+    pub fn insert(
+        &mut self,
+        column: impl Into<String>,
+        sbbf: Sbbf,
+        ty: Type,
+        type_length: i32,
+    ) {
         self.column_sbbf.insert(
             column.into(),
             ColumnBloomFilter {
@@ -150,9 +156,12 @@ impl BloomFilterStatistics {
                 }
                 _ => true,
             },
-            ScalarValue::Dictionary(_, inner) => {
-                BloomFilterStatistics::check_scalar(sbbf, inner, parquet_type, type_length)
-            }
+            ScalarValue::Dictionary(_, inner) => BloomFilterStatistics::check_scalar(
+                sbbf,
+                inner,
+                parquet_type,
+                type_length,
+            ),
             _ => true,
         }
     }
@@ -184,7 +193,11 @@ impl PruningStatistics for BloomFilterStatistics {
     ///
     /// The `contained` API returns false if the bloom filters knows that *ALL*
     /// of the values in a column are not present.
-    fn contained(&self, column: &Column, values: &HashSet<ScalarValue>) -> Option<BooleanArray> {
+    fn contained(
+        &self,
+        column: &Column,
+        values: &HashSet<ScalarValue>,
+    ) -> Option<BooleanArray> {
         let column_bloom_filter = self.column_sbbf.get(column.name.as_str())?;
 
         // Bloom filters are probabilistic data structures that can return false
@@ -289,7 +302,9 @@ mod tests {
                             None,
                         ))
                         .or(col(r#""String""#).eq(Expr::Literal(
-                            ScalarValue::Utf8View(Some(String::from("Hello_Not_Exists2"))),
+                            ScalarValue::Utf8View(Some(String::from(
+                                "Hello_Not_Exists2",
+                            ))),
                             None,
                         ))),
                 ),
@@ -317,10 +332,13 @@ mod tests {
         let expr = logical2physical(&expr, &schema);
         let pruning_predicate = build_test_pruning_predicate(expr, schema);
 
-        let pruned_row_groups =
-            test_row_group_bloom_filter_pruning_predicate(file_name, data, &pruning_predicate)
-                .await
-                .unwrap();
+        let pruned_row_groups = test_row_group_bloom_filter_pruning_predicate(
+            file_name,
+            data,
+            &pruning_predicate,
+        )
+        .await
+        .unwrap();
         assert!(
             pruned_row_groups
                 .access_plan()
@@ -527,7 +545,11 @@ mod tests {
         fn new_all_types() -> Self {
             Self {
                 file_name: String::from("alltypes_plain.parquet"),
-                schema: Schema::new(vec![Field::new("string_col", DataType::Utf8, false)]),
+                schema: Schema::new(vec![Field::new(
+                    "string_col",
+                    DataType::Utf8,
+                    false,
+                )]),
                 post_pruning_row_groups: ExpectedPruning::None,
             }
         }
@@ -559,10 +581,13 @@ mod tests {
             let expr = logical2physical(&expr, &schema);
             let pruning_predicate = build_test_pruning_predicate(expr, schema);
 
-            let pruned_row_groups =
-                test_row_group_bloom_filter_pruning_predicate(&file_name, data, &pruning_predicate)
-                    .await
-                    .unwrap();
+            let pruned_row_groups = test_row_group_bloom_filter_pruning_predicate(
+                &file_name,
+                data,
+                &pruning_predicate,
+            )
+            .await
+            .unwrap();
 
             post_pruning_row_groups.assert(&pruned_row_groups);
         }
@@ -583,7 +608,8 @@ mod tests {
                 .with_precision_and_scale(precision, scale)
                 .unwrap(),
         ) as ArrayRef;
-        let batch = arrow::array::RecordBatch::try_new(schema.clone(), vec![array]).unwrap();
+        let batch =
+            arrow::array::RecordBatch::try_new(schema.clone(), vec![array]).unwrap();
         let props = WriterProperties::builder()
             .set_max_row_group_row_count(Some(2))
             .set_bloom_filter_enabled(true)
@@ -621,11 +647,13 @@ mod tests {
             .expect("put parquet file into in memory object store");
 
         let metrics = ExecutionPlanMetricsSet::new();
-        let file_metrics = ParquetFileMetrics::new(0, object_meta.location.as_ref(), &metrics);
+        let file_metrics =
+            ParquetFileMetrics::new(0, object_meta.location.as_ref(), &metrics);
         let store: Arc<dyn ObjectStore> = Arc::new(in_memory);
         let partitioned_file = PartitionedFile::new_from_meta(object_meta);
 
-        let reader = ParquetFileReader::new(file_metrics.clone(), store, partitioned_file);
+        let reader =
+            ParquetFileReader::new(file_metrics.clone(), store, partitioned_file);
         let mut builder = ParquetRecordBatchStreamBuilder::new(reader).await.unwrap();
 
         let access_plan = ParquetAccessPlan::new_all(builder.metadata().num_row_groups());
@@ -647,14 +675,17 @@ mod tests {
                 ))
             })
             .collect::<Vec<_>>();
-        let mut row_group_bloom_filters = Vec::with_capacity(builder.metadata().num_row_groups());
+        let mut row_group_bloom_filters =
+            Vec::with_capacity(builder.metadata().num_row_groups());
         row_group_bloom_filters.resize_with(
             builder.metadata().num_row_groups(),
             BloomFilterStatistics::new,
         );
         for idx in pruned_row_groups.row_group_indexes() {
-            let mut bloom_filters = BloomFilterStatistics::with_capacity(parquet_columns.len());
-            for (column_name, column_idx, physical_type, type_length) in &parquet_columns {
+            let mut bloom_filters =
+                BloomFilterStatistics::with_capacity(parquet_columns.len());
+            for (column_name, column_idx, physical_type, type_length) in &parquet_columns
+            {
                 let bf = match builder
                     .get_row_group_column_bloom_filter(idx, *column_idx)
                     .await
@@ -667,7 +698,12 @@ mod tests {
                         continue;
                     }
                 };
-                bloom_filters.insert(column_name.clone(), bf, *physical_type, *type_length);
+                bloom_filters.insert(
+                    column_name.clone(),
+                    bf,
+                    *physical_type,
+                    *type_length,
+                );
             }
             row_group_bloom_filters[idx] = bloom_filters;
         }

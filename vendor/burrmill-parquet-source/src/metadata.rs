@@ -152,7 +152,10 @@ impl<'a> DFParquetMetadata<'a> {
     ///
     /// Passing `None` uses a default automatically, based on whether a metadata
     /// cache is configured.
-    pub fn with_page_index_policy(mut self, page_index_policy: Option<PageIndexPolicy>) -> Self {
+    pub fn with_page_index_policy(
+        mut self,
+        page_index_policy: Option<PageIndexPolicy>,
+    ) -> Self {
         self.page_index_policy = page_index_policy;
         self
     }
@@ -223,7 +226,8 @@ impl<'a> DFParquetMetadata<'a> {
                 return Ok(cached_metadata);
             }
             let metadata =
-                Self::load_page_index(self.store, self.object_meta, cached_metadata).await?;
+                Self::load_page_index(self.store, self.object_meta, cached_metadata)
+                    .await?;
             if cache_metadata {
                 self.cache_metadata(Arc::clone(&metadata))?;
             }
@@ -287,13 +291,13 @@ impl<'a> DFParquetMetadata<'a> {
         page_index_policy: PageIndexPolicy,
     ) -> Result<Arc<ParquetMetaData>> {
         let file_size = self.object_meta.size;
-        let mut decoder =
-            ParquetMetaDataPushDecoder::try_new(file_size).map_err(DataFusionError::from)?;
+        let mut decoder = ParquetMetaDataPushDecoder::try_new(file_size)
+            .map_err(DataFusionError::from)?;
 
         #[cfg(feature = "parquet_encryption")]
         if let Some(decryption_properties) = &self.decryption_properties {
-            decoder =
-                decoder.with_file_decryption_properties(Some(Arc::clone(decryption_properties)));
+            decoder = decoder
+                .with_file_decryption_properties(Some(Arc::clone(decryption_properties)));
         }
 
         decoder = decoder.with_page_index_policy(page_index_policy);
@@ -349,7 +353,8 @@ impl<'a> DFParquetMetadata<'a> {
         if metadata.column_index().is_some() && metadata.offset_index().is_some() {
             return Ok(metadata);
         }
-        let metadata = Arc::try_unwrap(metadata).unwrap_or_else(|shared| (*shared).clone());
+        let metadata =
+            Arc::try_unwrap(metadata).unwrap_or_else(|shared| (*shared).clone());
         let mut reader = ParquetMetaDataReader::new_with_metadata(metadata)
             .with_page_index_policy(PageIndexPolicy::Optional);
         let fetch = ObjectStoreFetch::new(store, object_meta);
@@ -470,20 +475,22 @@ impl<'a> DFParquetMetadata<'a> {
             physical_file_schema = merged;
         }
 
-        statistics.column_statistics = if has_statistics {
-            let (mut max_accs, mut min_accs) = create_max_min_accs(logical_file_schema);
-            let mut null_counts_array = vec![Precision::Absent; logical_file_schema.fields().len()];
-            let mut column_byte_sizes = vec![Precision::Absent; logical_file_schema.fields().len()];
-            let mut is_max_value_exact = vec![Some(true); logical_file_schema.fields().len()];
-            let mut is_min_value_exact = vec![Some(true); logical_file_schema.fields().len()];
-            let mut distinct_counts_array =
-                vec![Precision::Absent; logical_file_schema.fields().len()];
-            logical_file_schema
-                .fields()
-                .iter()
-                .enumerate()
-                .for_each(|(idx, field)| {
-                    match StatisticsConverter::try_new(
+        statistics.column_statistics =
+            if has_statistics {
+                let (mut max_accs, mut min_accs) =
+                    create_max_min_accs(logical_file_schema);
+                let mut null_counts_array =
+                    vec![Precision::Absent; logical_file_schema.fields().len()];
+                let mut column_byte_sizes =
+                    vec![Precision::Absent; logical_file_schema.fields().len()];
+                let mut is_max_value_exact =
+                    vec![Some(true); logical_file_schema.fields().len()];
+                let mut is_min_value_exact =
+                    vec![Some(true); logical_file_schema.fields().len()];
+                let mut distinct_counts_array =
+                    vec![Precision::Absent; logical_file_schema.fields().len()];
+                logical_file_schema.fields().iter().enumerate().for_each(
+                    |(idx, field)| match StatisticsConverter::try_new(
                         field.name(),
                         &physical_file_schema,
                         file_metadata.schema_descr(),
@@ -512,43 +519,44 @@ impl<'a> DFParquetMetadata<'a> {
                             debug!("Failed to create statistics converter: {e}");
                             null_counts_array[idx] = Precision::Exact(num_rows);
                         }
-                    }
-                });
+                    },
+                );
 
-            let mut accumulators = StatisticsAccumulators {
-                min_accs: &mut min_accs,
-                max_accs: &mut max_accs,
-                null_counts_array: &mut null_counts_array,
-                is_min_value_exact: &mut is_min_value_exact,
-                is_max_value_exact: &mut is_max_value_exact,
-                column_byte_sizes: &mut column_byte_sizes,
-                distinct_counts_array: &mut distinct_counts_array,
+                let mut accumulators = StatisticsAccumulators {
+                    min_accs: &mut min_accs,
+                    max_accs: &mut max_accs,
+                    null_counts_array: &mut null_counts_array,
+                    is_min_value_exact: &mut is_min_value_exact,
+                    is_max_value_exact: &mut is_max_value_exact,
+                    column_byte_sizes: &mut column_byte_sizes,
+                    distinct_counts_array: &mut distinct_counts_array,
+                };
+                accumulators.build_column_statistics(logical_file_schema)
+            } else {
+                // Record column sizes
+                logical_file_schema
+                    .fields()
+                    .iter()
+                    .enumerate()
+                    .map(|(logical_file_schema_index, field)| {
+                        let arrow_field =
+                            logical_file_schema.field(logical_file_schema_index);
+                        let parquet_idx = parquet_column(
+                            file_metadata.schema_descr(),
+                            &physical_file_schema,
+                            arrow_field.name(),
+                        )
+                        .map(|(idx, _)| idx);
+                        let byte_size = compute_arrow_column_size(
+                            field.data_type(),
+                            row_groups_metadata,
+                            parquet_idx,
+                            num_rows,
+                        );
+                        ColumnStatistics::new_unknown().with_byte_size(byte_size)
+                    })
+                    .collect()
             };
-            accumulators.build_column_statistics(logical_file_schema)
-        } else {
-            // Record column sizes
-            logical_file_schema
-                .fields()
-                .iter()
-                .enumerate()
-                .map(|(logical_file_schema_index, field)| {
-                    let arrow_field = logical_file_schema.field(logical_file_schema_index);
-                    let parquet_idx = parquet_column(
-                        file_metadata.schema_descr(),
-                        &physical_file_schema,
-                        arrow_field.name(),
-                    )
-                    .map(|(idx, _)| idx);
-                    let byte_size = compute_arrow_column_size(
-                        field.data_type(),
-                        row_groups_metadata,
-                        parquet_idx,
-                        num_rows,
-                    );
-                    ColumnStatistics::new_unknown().with_byte_size(byte_size)
-                })
-                .collect()
-        };
 
         #[cfg(debug_assertions)]
         {
@@ -582,12 +590,16 @@ fn create_max_min_accs(
     let max_values: Vec<Option<MaxAccumulator>> = schema
         .fields()
         .iter()
-        .map(|field| MaxAccumulator::try_new(min_max_aggregate_data_type(field.data_type())).ok())
+        .map(|field| {
+            MaxAccumulator::try_new(min_max_aggregate_data_type(field.data_type())).ok()
+        })
         .collect();
     let min_values: Vec<Option<MinAccumulator>> = schema
         .fields()
         .iter()
-        .map(|field| MinAccumulator::try_new(min_max_aggregate_data_type(field.data_type())).ok())
+        .map(|field| {
+            MinAccumulator::try_new(min_max_aggregate_data_type(field.data_type())).ok()
+        })
         .collect();
     (max_values, min_values)
 }
@@ -711,7 +723,8 @@ fn summarize_bound<A: Accumulator>(
     acc.update_batch(&[Arc::clone(values)])?;
 
     Ok(
-        match summarize_row_group_exactness(parquet_index, row_groups_metadata, is_exact) {
+        match summarize_row_group_exactness(parquet_index, row_groups_metadata, is_exact)
+        {
             ExactnessSummary::AllExact => Some(true),
             ExactnessSummary::NoneExact => Some(false),
             ExactnessSummary::Mixed => {
@@ -841,7 +854,9 @@ fn summarize_distinct_counts(
     }
 
     match max_distinct_count {
-        Some(distinct_count) if num_row_groups == 1 => Precision::Exact(distinct_count as usize),
+        Some(distinct_count) if num_row_groups == 1 => {
+            Precision::Exact(distinct_count as usize)
+        }
         Some(distinct_count) => Precision::Inexact(distinct_count as usize),
         None => Precision::Absent,
     }
@@ -930,7 +945,8 @@ impl FileMetadata for CachedParquetMetaData {
     }
 
     fn extra_info(&self) -> HashMap<String, String> {
-        let page_index = self.0.column_index().is_some() && self.0.offset_index().is_some();
+        let page_index =
+            self.0.column_index().is_some() && self.0.offset_index().is_some();
         HashMap::from([("page_index".to_owned(), page_index.to_string())])
     }
 }
@@ -962,7 +978,8 @@ pub(crate) fn sort_expr_to_sorting_column(
             input_schema.fields().len()
         )
     })?;
-    let Some((writer_index, _)) = writer_schema.column_with_name(input_field.name()) else {
+    let Some((writer_index, _)) = writer_schema.column_with_name(input_field.name())
+    else {
         return Ok(None);
     };
 
@@ -992,7 +1009,8 @@ pub(crate) fn lex_ordering_to_sorting_columns(
     ordering
         .iter()
         .filter_map(|sort_expr| {
-            sort_expr_to_sorting_column(sort_expr, input_schema, writer_schema).transpose()
+            sort_expr_to_sorting_column(sort_expr, input_schema, writer_schema)
+                .transpose()
         })
         .collect()
 }
@@ -1027,7 +1045,8 @@ pub fn ordering_from_parquet_metadata(
 
     let parquet_schema = metadata.file_metadata().schema_descr();
 
-    let sort_exprs = sorting_columns_to_physical_exprs(sorting_columns, parquet_schema, schema);
+    let sort_exprs =
+        sorting_columns_to_physical_exprs(sorting_columns, parquet_schema, schema);
 
     if sort_exprs.is_empty() {
         return Ok(None);
@@ -1082,7 +1101,10 @@ mod tests {
             Field::new("b", DataType::Utf8, true),
         ]);
         let ordering = LexOrdering::new(vec![
-            PhysicalSortExpr::new(Arc::new(Column::new("part", 1)), SortOptions::default()),
+            PhysicalSortExpr::new(
+                Arc::new(Column::new("part", 1)),
+                SortOptions::default(),
+            ),
             PhysicalSortExpr::new(Arc::new(Column::new("a", 0)), SortOptions::default()),
             PhysicalSortExpr::new(
                 Arc::new(Column::new("b", 2)),
@@ -1121,8 +1143,10 @@ mod tests {
         // Case 1: Mixed exact and inexact matches
         {
             let computed_min = ScalarValue::Int32(Some(0));
-            let row_group_mins = Arc::new(Int32Array::from(vec![0, 1, 0, 3, 0, 5])) as ArrayRef;
-            let exactness = BooleanArray::from(vec![true, false, false, false, false, false]);
+            let row_group_mins =
+                Arc::new(Int32Array::from(vec![0, 1, 0, 3, 0, 5])) as ArrayRef;
+            let exactness =
+                BooleanArray::from(vec![true, false, false, false, false, false]);
 
             let result = has_any_exact_match(&computed_min, &row_group_mins, &exactness);
             assert_eq!(result, Some(true));
@@ -1130,8 +1154,10 @@ mod tests {
         // Case 2: All inexact matches
         {
             let computed_min = ScalarValue::Int32(Some(0));
-            let row_group_mins = Arc::new(Int32Array::from(vec![0, 1, 0, 3, 0, 5])) as ArrayRef;
-            let exactness = BooleanArray::from(vec![false, false, false, false, false, false]);
+            let row_group_mins =
+                Arc::new(Int32Array::from(vec![0, 1, 0, 3, 0, 5])) as ArrayRef;
+            let exactness =
+                BooleanArray::from(vec![false, false, false, false, false, false]);
 
             let result = has_any_exact_match(&computed_min, &row_group_mins, &exactness);
             assert_eq!(result, Some(false));
@@ -1139,8 +1165,10 @@ mod tests {
         // Case 3: All exact matches
         {
             let computed_max = ScalarValue::Int32(Some(5));
-            let row_group_maxes = Arc::new(Int32Array::from(vec![1, 5, 3, 5, 2, 5])) as ArrayRef;
-            let exactness = BooleanArray::from(vec![false, true, true, true, false, true]);
+            let row_group_maxes =
+                Arc::new(Int32Array::from(vec![1, 5, 3, 5, 2, 5])) as ArrayRef;
+            let exactness =
+                BooleanArray::from(vec![false, true, true, true, false, true]);
 
             let result = has_any_exact_match(&computed_max, &row_group_maxes, &exactness);
             assert_eq!(result, Some(true));
@@ -1230,7 +1258,8 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 .map(|(i, stats)| {
-                    let mut builder = ColumnChunkMetaData::builder(schema_descr.column(i));
+                    let mut builder =
+                        ColumnChunkMetaData::builder(schema_descr.column(i));
                     if let Some(s) = stats {
                         builder = builder.set_statistics(s);
                     }
@@ -1275,7 +1304,11 @@ mod tests {
                 ParquetStatistics::int32(Some(1), Some(10), None, None, false);
 
             let row_groups = vec![
-                create_row_group_with_stats(&schema_descr, vec![Some(stats_with_count)], 10),
+                create_row_group_with_stats(
+                    &schema_descr,
+                    vec![Some(stats_with_count)],
+                    10,
+                ),
                 create_row_group_with_stats(
                     &schema_descr,
                     vec![Some(stats_without_count.clone())],
@@ -1284,9 +1317,11 @@ mod tests {
                 create_row_group_with_stats(&schema_descr, vec![None], 10),
             ];
             let stats_converter =
-                StatisticsConverter::try_new("col_0", &arrow_schema, &schema_descr).unwrap();
+                StatisticsConverter::try_new("col_0", &arrow_schema, &schema_descr)
+                    .unwrap();
             let missing_column_converter =
-                StatisticsConverter::try_new("col_1", &arrow_schema, &schema_descr).unwrap();
+                StatisticsConverter::try_new("col_1", &arrow_schema, &schema_descr)
+                    .unwrap();
 
             assert_eq!(
                 summarize_null_counts(&stats_converter, &row_groups).unwrap(),
@@ -1310,7 +1345,8 @@ mod tests {
                     .unwrap()
                     .with_missing_null_counts_as_zero(false);
             assert_eq!(
-                summarize_null_counts(&missing_counts_unknown_converter, &row_groups).unwrap(),
+                summarize_null_counts(&missing_counts_unknown_converter, &row_groups)
+                    .unwrap(),
                 Precision::Inexact(2)
             );
 
@@ -1320,10 +1356,15 @@ mod tests {
                     vec![Some(stats_without_count.clone())],
                     10,
                 ),
-                create_row_group_with_stats(&schema_descr, vec![Some(stats_without_count)], 10),
+                create_row_group_with_stats(
+                    &schema_descr,
+                    vec![Some(stats_without_count)],
+                    10,
+                ),
             ];
             assert_eq!(
-                summarize_null_counts(&stats_converter, &row_groups_without_count).unwrap(),
+                summarize_null_counts(&stats_converter, &row_groups_without_count)
+                    .unwrap(),
                 Precision::Exact(0)
             );
 
@@ -1354,12 +1395,15 @@ mod tests {
                 false,     // is_deprecated
             );
 
-            let row_group = create_row_group_with_stats(&schema_descr, vec![Some(stats)], 1000);
+            let row_group =
+                create_row_group_with_stats(&schema_descr, vec![Some(stats)], 1000);
             let metadata = create_parquet_metadata(schema_descr, vec![row_group]);
 
-            let result =
-                DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &arrow_schema)
-                    .unwrap();
+            let result = DFParquetMetadata::statistics_from_parquet_metadata(
+                &metadata,
+                &arrow_schema,
+            )
+            .unwrap();
 
             assert_eq!(
                 result.column_statistics[0].distinct_count,
@@ -1391,13 +1435,18 @@ mod tests {
                 false,
             );
 
-            let row_group1 = create_row_group_with_stats(&schema_descr, vec![Some(stats1)], 500);
-            let row_group2 = create_row_group_with_stats(&schema_descr, vec![Some(stats2)], 500);
-            let metadata = create_parquet_metadata(schema_descr, vec![row_group1, row_group2]);
+            let row_group1 =
+                create_row_group_with_stats(&schema_descr, vec![Some(stats1)], 500);
+            let row_group2 =
+                create_row_group_with_stats(&schema_descr, vec![Some(stats2)], 500);
+            let metadata =
+                create_parquet_metadata(schema_descr, vec![row_group1, row_group2]);
 
-            let result =
-                DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &arrow_schema)
-                    .unwrap();
+            let result = DFParquetMetadata::statistics_from_parquet_metadata(
+                &metadata,
+                &arrow_schema,
+            )
+            .unwrap();
 
             // Max of distinct counts (lower bound since we can't accurately merge NDV)
             assert_eq!(
@@ -1421,12 +1470,15 @@ mod tests {
                 false,
             );
 
-            let row_group = create_row_group_with_stats(&schema_descr, vec![Some(stats)], 1000);
+            let row_group =
+                create_row_group_with_stats(&schema_descr, vec![Some(stats)], 1000);
             let metadata = create_parquet_metadata(schema_descr, vec![row_group]);
 
-            let result =
-                DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &arrow_schema)
-                    .unwrap();
+            let result = DFParquetMetadata::statistics_from_parquet_metadata(
+                &metadata,
+                &arrow_schema,
+            )
+            .unwrap();
 
             assert_eq!(
                 result.column_statistics[0].distinct_count,
@@ -1440,16 +1492,23 @@ mod tests {
             let schema_descr = create_schema_descr(1);
             let arrow_schema = create_arrow_schema(1);
 
-            let stats1 = ParquetStatistics::int32(Some(1), Some(50), Some(15), Some(0), false);
-            let stats2 = ParquetStatistics::int32(Some(51), Some(100), None, Some(0), false);
+            let stats1 =
+                ParquetStatistics::int32(Some(1), Some(50), Some(15), Some(0), false);
+            let stats2 =
+                ParquetStatistics::int32(Some(51), Some(100), None, Some(0), false);
 
-            let row_group1 = create_row_group_with_stats(&schema_descr, vec![Some(stats1)], 500);
-            let row_group2 = create_row_group_with_stats(&schema_descr, vec![Some(stats2)], 500);
-            let metadata = create_parquet_metadata(schema_descr, vec![row_group1, row_group2]);
+            let row_group1 =
+                create_row_group_with_stats(&schema_descr, vec![Some(stats1)], 500);
+            let row_group2 =
+                create_row_group_with_stats(&schema_descr, vec![Some(stats2)], 500);
+            let metadata =
+                create_parquet_metadata(schema_descr, vec![row_group1, row_group2]);
 
-            let result =
-                DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &arrow_schema)
-                    .unwrap();
+            let result = DFParquetMetadata::statistics_from_parquet_metadata(
+                &metadata,
+                &arrow_schema,
+            )
+            .unwrap();
 
             assert_eq!(
                 result.column_statistics[0].distinct_count,
@@ -1463,19 +1522,40 @@ mod tests {
             let schema_descr = create_schema_descr(1);
             let arrow_schema = create_arrow_schema(1);
 
-            let stats_with =
-                |ndv| ParquetStatistics::int32(Some(1), Some(100), Some(ndv), Some(0), false);
-            let stats_without = ParquetStatistics::int32(Some(1), Some(100), None, Some(0), false);
+            let stats_with = |ndv| {
+                ParquetStatistics::int32(Some(1), Some(100), Some(ndv), Some(0), false)
+            };
+            let stats_without =
+                ParquetStatistics::int32(Some(1), Some(100), None, Some(0), false);
 
-            let rg1 = create_row_group_with_stats(&schema_descr, vec![Some(stats_with(10))], 250);
-            let rg2 = create_row_group_with_stats(&schema_descr, vec![Some(stats_with(20))], 250);
-            let rg3 = create_row_group_with_stats(&schema_descr, vec![Some(stats_with(15))], 250);
-            let rg4 = create_row_group_with_stats(&schema_descr, vec![Some(stats_without)], 250);
-            let metadata = create_parquet_metadata(schema_descr, vec![rg1, rg2, rg3, rg4]);
+            let rg1 = create_row_group_with_stats(
+                &schema_descr,
+                vec![Some(stats_with(10))],
+                250,
+            );
+            let rg2 = create_row_group_with_stats(
+                &schema_descr,
+                vec![Some(stats_with(20))],
+                250,
+            );
+            let rg3 = create_row_group_with_stats(
+                &schema_descr,
+                vec![Some(stats_with(15))],
+                250,
+            );
+            let rg4 = create_row_group_with_stats(
+                &schema_descr,
+                vec![Some(stats_without)],
+                250,
+            );
+            let metadata =
+                create_parquet_metadata(schema_descr, vec![rg1, rg2, rg3, rg4]);
 
-            let result =
-                DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &arrow_schema)
-                    .unwrap();
+            let result = DFParquetMetadata::statistics_from_parquet_metadata(
+                &metadata,
+                &arrow_schema,
+            )
+            .unwrap();
 
             assert_eq!(
                 result.column_statistics[0].distinct_count,
@@ -1490,11 +1570,14 @@ mod tests {
             let arrow_schema = create_arrow_schema(3);
 
             // col_0: distinct_count = 5
-            let stats0 = ParquetStatistics::int32(Some(1), Some(10), Some(5), Some(0), false);
+            let stats0 =
+                ParquetStatistics::int32(Some(1), Some(10), Some(5), Some(0), false);
             // col_1: no distinct_count
-            let stats1 = ParquetStatistics::int32(Some(1), Some(100), None, Some(0), false);
+            let stats1 =
+                ParquetStatistics::int32(Some(1), Some(100), None, Some(0), false);
             // col_2: distinct_count = 100
-            let stats2 = ParquetStatistics::int32(Some(1), Some(1000), Some(100), Some(0), false);
+            let stats2 =
+                ParquetStatistics::int32(Some(1), Some(1000), Some(100), Some(0), false);
 
             let row_group = create_row_group_with_stats(
                 &schema_descr,
@@ -1503,9 +1586,11 @@ mod tests {
             );
             let metadata = create_parquet_metadata(schema_descr, vec![row_group]);
 
-            let result =
-                DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &arrow_schema)
-                    .unwrap();
+            let result = DFParquetMetadata::statistics_from_parquet_metadata(
+                &metadata,
+                &arrow_schema,
+            )
+            .unwrap();
 
             assert_eq!(
                 result.column_statistics[0].distinct_count,
@@ -1531,9 +1616,11 @@ mod tests {
             let row_group = create_row_group_with_stats(&schema_descr, vec![None], 1000);
             let metadata = create_parquet_metadata(schema_descr, vec![row_group]);
 
-            let result =
-                DFParquetMetadata::statistics_from_parquet_metadata(&metadata, &arrow_schema)
-                    .unwrap();
+            let result = DFParquetMetadata::statistics_from_parquet_metadata(
+                &metadata,
+                &arrow_schema,
+            )
+            .unwrap();
 
             assert_eq!(
                 result.column_statistics[0].distinct_count,
@@ -1553,13 +1640,17 @@ mod tests {
             path.push("src/test_data/ndv_test.parquet");
 
             let file = File::open(&path).expect("Failed to open test parquet file");
-            let reader = SerializedFileReader::new(file).expect("Failed to create reader");
+            let reader =
+                SerializedFileReader::new(file).expect("Failed to create reader");
             let parquet_metadata = reader.metadata();
 
             // Derive Arrow schema from parquet file metadata
             let arrow_schema = Arc::new(
-                parquet_to_arrow_schema(parquet_metadata.file_metadata().schema_descr(), None)
-                    .expect("Failed to convert schema"),
+                parquet_to_arrow_schema(
+                    parquet_metadata.file_metadata().schema_descr(),
+                    None,
+                )
+                .expect("Failed to convert schema"),
             );
 
             let result = DFParquetMetadata::statistics_from_parquet_metadata(

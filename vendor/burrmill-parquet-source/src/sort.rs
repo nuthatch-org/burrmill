@@ -111,7 +111,9 @@ pub fn reverse_row_selection(
             reversed_selectors.extend(selectors.iter().cloned());
         } else {
             // No specific selection for this row group means select all rows in it
-            if let Some((_, start, end)) = rg_row_ranges.iter().find(|(idx, _, _)| *idx == rg_idx) {
+            if let Some((_, start, end)) =
+                rg_row_ranges.iter().find(|(idx, _, _)| *idx == rg_idx)
+            {
                 reversed_selectors.push(RowSelector::select(end - start));
             }
         }
@@ -252,7 +254,9 @@ mod tests {
 
     /// Helper function to create a ParquetMetaData with specified row group sizes
     /// by actually writing a parquet file in memory
-    fn create_test_metadata(row_group_sizes: Vec<i64>) -> parquet::file::metadata::ParquetMetaData {
+    fn create_test_metadata(
+        row_group_sizes: Vec<i64>,
+    ) -> parquet::file::metadata::ParquetMetaData {
         let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int32, false)]));
         let mut buffer = Vec::new();
         {
@@ -410,7 +414,8 @@ mod tests {
 
         // Skip all rows in all row groups
         for i in 0..3 {
-            access_plan.scan_selection(i, RowSelection::from(vec![RowSelector::skip(100)]));
+            access_plan
+                .scan_selection(i, RowSelection::from(vec![RowSelector::skip(100)]));
         }
 
         let rg_metadata = metadata.row_groups();

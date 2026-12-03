@@ -57,7 +57,8 @@ pub async fn plan_to_parquet(
         );
         let mut stream = plan.execute(i, Arc::clone(&task_ctx))?;
         join_set.spawn(async move {
-            let mut writer = AsyncArrowWriter::try_new(buf_writer, plan.schema(), propclone)?;
+            let mut writer =
+                AsyncArrowWriter::try_new(buf_writer, plan.schema(), propclone)?;
             while let Some(next_batch) = stream.next().await {
                 let batch = next_batch?;
                 writer.write(&batch).await?;

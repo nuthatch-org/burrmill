@@ -70,7 +70,8 @@ impl SupportsListPushdown for dyn PhysicalExpr {
 ///
 /// These checks are universally supported for all column types.
 fn is_null_check(expr: &dyn PhysicalExpr) -> bool {
-    expr.downcast_ref::<IsNullExpr>().is_some() || expr.downcast_ref::<IsNotNullExpr>().is_some()
+    expr.downcast_ref::<IsNullExpr>().is_some()
+        || expr.downcast_ref::<IsNotNullExpr>().is_some()
 }
 
 /// Checks if an expression is a scalar function registered for list pushdown.

@@ -221,7 +221,12 @@ impl<'a> Int96Coercer<'a> {
             time_unit,
             timezone,
         } = self;
-        coerce_int96_to_resolution_impl(parquet_schema, file_schema, time_unit, timezone.as_ref())
+        coerce_int96_to_resolution_impl(
+            parquet_schema,
+            file_schema,
+            time_unit,
+            timezone.as_ref(),
+        )
     }
 }
 
@@ -280,15 +285,18 @@ fn coerce_int96_to_resolution_impl(
             .collect();
 
         // Pop fields to DFS into until we have exhausted the stack.
-        while let Some((parquet_path, current_field, parent_fields, child_fields)) = stack.pop() {
+        while let Some((parquet_path, current_field, parent_fields, child_fields)) =
+            stack.pop()
+        {
             match (current_field.data_type(), child_fields) {
                 (DataType::Struct(unprocessed_children), None) => {
                     // This is the first time popping off this struct. We don't yet know the
                     // correct types of its children (i.e., if they need coercing) so we create
                     // a vector for child_fields, push the struct node back onto the stack to be
                     // processed again (see below) after processing all its children.
-                    let child_fields =
-                        Rc::new(RefCell::new(Vec::with_capacity(unprocessed_children.len())));
+                    let child_fields = Rc::new(RefCell::new(Vec::with_capacity(
+                        unprocessed_children.len(),
+                    )));
                     // Note that here we push the struct back onto the stack with its
                     // parent_fields in the same position, now with Some(child_fields).
                     stack.push((
@@ -404,7 +412,10 @@ fn coerce_int96_to_resolution_impl(
             }
         }
         assert_eq!(fields.borrow().len(), file_schema.fields.len());
-        Schema::new_with_metadata(fields.borrow_mut().clone(), file_schema.metadata.clone())
+        Schema::new_with_metadata(
+            fields.borrow_mut().clone(),
+            file_schema.metadata.clone(),
+        )
     };
 
     Some(transformed_schema)
@@ -424,7 +435,9 @@ pub fn transform_schema_to_view(schema: &Schema) -> Schema {
         .fields
         .iter()
         .map(|field| match field.data_type() {
-            DataType::Utf8 | DataType::LargeUtf8 => field_with_new_type(field, DataType::Utf8View),
+            DataType::Utf8 | DataType::LargeUtf8 => {
+                field_with_new_type(field, DataType::Utf8View)
+            }
             DataType::Binary | DataType::LargeBinary => {
                 field_with_new_type(field, DataType::BinaryView)
             }
@@ -664,8 +677,16 @@ mod tests {
                 Field::new_struct(
                     "element",
                     vec![
-                        Field::new("c0", DataType::Timestamp(TimeUnit::Microsecond, None), true),
-                        Field::new("c1", DataType::Timestamp(TimeUnit::Microsecond, None), true),
+                        Field::new(
+                            "c0",
+                            DataType::Timestamp(TimeUnit::Microsecond, None),
+                            true,
+                        ),
+                        Field::new(
+                            "c1",
+                            DataType::Timestamp(TimeUnit::Microsecond, None),
+                            true,
+                        ),
                     ],
                     true,
                 ),
@@ -743,7 +764,8 @@ mod tests {
         // Arrow derives a field id for every field but a map's entry struct, and
         // metadata holds more than ids, so stamp each field with a key of its
         // own: coercion has to preserve arbitrary metadata at every level.
-        let arrow_schema = stamp_every_field(&parquet_to_arrow_schema(&descr, None).unwrap());
+        let arrow_schema =
+            stamp_every_field(&parquet_to_arrow_schema(&descr, None).unwrap());
 
         let result = Int96Coercer::new(&descr, &arrow_schema, &TimeUnit::Microsecond)
             .coerce()
@@ -759,7 +781,8 @@ mod tests {
         // against each other and would also pass on a schema carrying no ids.
         for (name, field_id) in [("c1", "2"), ("c3", "4"), ("c4", "6")] {
             assert_eq!(
-                result.field_with_name(name).unwrap().metadata()[PARQUET_FIELD_ID_META_KEY],
+                result.field_with_name(name).unwrap().metadata()
+                    [PARQUET_FIELD_ID_META_KEY],
                 field_id,
             );
         }
@@ -809,7 +832,11 @@ mod tests {
 
     /// Assert `coerced` carries the metadata of `original`, and so does every
     /// one of its children: struct fields, list elements, map entry structs.
-    fn assert_field_metadata_preserved(original: &FieldRef, coerced: &FieldRef, path: &str) {
+    fn assert_field_metadata_preserved(
+        original: &FieldRef,
+        coerced: &FieldRef,
+        path: &str,
+    ) {
         assert_eq!(
             original.metadata(),
             coerced.metadata(),
