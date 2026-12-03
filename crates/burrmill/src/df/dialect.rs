@@ -3289,9 +3289,8 @@ impl VisitorMut for Rewriter {
             | sq::TableFactor::Derived {
                 sample: Some(_), ..
             } => {
-                self.refused = Some(
-                    "TABLESAMPLE is not supported here; filter on a column, or LIMIT".into(),
-                );
+                self.refused =
+                    Some("TABLESAMPLE is not supported here; filter on a column, or LIMIT".into());
                 return ControlFlow::Break(());
             }
             _ => return ControlFlow::Continue(()),
