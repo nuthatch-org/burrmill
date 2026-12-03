@@ -118,3 +118,27 @@ fn epoch_of_an_interval() {
         vec![json!({"a": 63115200.0, "b": 41925600.0, "c": 3628800.0, "d": 2066.3434})]
     );
 }
+
+/// `lpad` and `rpad` with an empty fill refuse when the string needs padding, as DuckDB does
+/// (test/sql/function/string/test_pad.test:78, :98); one that needs none answers (:19, :24).
+#[test]
+fn pad_with_an_empty_fill_refuses_only_when_it_must_pad() {
+    let e = Engine::open_empty().unwrap();
+    for sql in [
+        "SELECT lpad('Hello', 10, '') AS a",
+        "SELECT rpad('Hello', 10, '') AS a",
+        "SELECT lpad(x, 10, '') AS a FROM (VALUES ('Hello')) t(x)",
+    ] {
+        let err = e.sql(sql).expect_err(sql).to_string();
+        assert!(err.contains("Insufficient padding"), "{sql}: {err}");
+    }
+    let got = rows(
+        &e,
+        "SELECT lpad('Base', 2, '') AS a, rpad('Base', 4, '') AS b, lpad(NULL, 5, '') AS c, \
+         lpad('Base', NULL, '') AS d, lpad('Base', 7, '-') AS e",
+    );
+    assert_eq!(
+        got,
+        vec![json!({"a": "Ba", "b": "Base", "c": null, "d": null, "e": "---Base"})]
+    );
+}
