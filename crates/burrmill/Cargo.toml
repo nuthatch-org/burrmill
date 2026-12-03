@@ -329,6 +329,11 @@ path = "tests/df_windowbudget.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_windowframes"
+path = "tests/df_windowframes.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_windowslices"
 path = "tests/df_windowslices.rs"
 required-features = ["datafusion"]
@@ -517,4 +522,14 @@ required-features = ["datafusion"]
 [[test]]
 name = "sandbox_corpus"
 path = "tests/sandbox_corpus.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "frozen_dialect"
+path = "tests/frozen_dialect.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "frozen_fuzz"
+path = "tests/frozen_fuzz.rs"
 required-features = ["datafusion"]

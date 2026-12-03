@@ -55,6 +55,7 @@ pub(crate) fn parse_statements_until(
     let expanded = crate::listcomp::before_parse(sql);
     super::depth::refuse_deep_tokens(&expanded)?;
     refuse_join_syntax(&expanded)?;
+    let expanded = super::exclude::blank(&expanded).map_err(BurrmillError::Parse)?;
     let expanded = super::literals::strip_separators(&expanded);
     let expanded = super::literals::join_adjacent(&expanded)?;
     let (expanded, asof_at) = super::asof::blank(&expanded);
@@ -83,6 +84,15 @@ pub(crate) fn parse_statements_until(
     });
     if asof {
         return Err(BurrmillError::Parse(ASOF_REFUSAL.into()));
+    }
+    for s in &parsed {
+        if let DfStatement::Statement(s) = s
+            && crate::walk::walk(s.as_ref(), &mut OrderedRecursion).is_break()
+        {
+            return Err(BurrmillError::Parse(
+                "ORDER BY, LIMIT and OFFSET are not allowed on a recursive query (Parser Error: recursive query is not allowed)".into(),
+            ));
+        }
     }
     let mut parsed: Vec<DfStatement> = parsed.into_iter().collect();
     for s in &mut parsed {
@@ -177,7 +187,7 @@ pub(crate) fn parse_written(sql: &str) -> Result<Vec<sq::Statement>> {
 fn refuse_join_syntax(sql: &str) -> Result<()> {
     use sqlparser::keywords::Keyword;
     use sqlparser::tokenizer::{Token, Tokenizer};
-    if !may_hold_keyword(sql, &["positional", "nearest", "type"]) {
+    if !may_hold_keyword(sql, &["positional", "nearest", "type", "key"]) {
         return Ok(());
     }
     let Ok(tokens) = Tokenizer::new(&Duck, sql).tokenize() else {
@@ -211,6 +221,18 @@ fn refuse_join_syntax(sql: &str) -> Result<()> {
         "right_anti",
     ];
     for i in 0..words.len() {
+        // `WITH RECURSIVE t(a) USING KEY (a) AS (...)`: the key list sits between the header and `AS`.
+        if keyword(i, Keyword::USING)
+            && bare(i + 1, "key")
+            && matches!(words.get(i + 2), Some(Token::LParen))
+            && using_key_header(&words[i + 2..])
+        {
+            return Err(BurrmillError::Parse(
+                "USING KEY is not supported here".into(),
+            ));
+        }
+    }
+    for i in 0..words.len() {
         let refused = if bare(i, "positional") && keyword(i + 1, Keyword::JOIN) {
             "POSITIONAL JOIN".to_string()
         } else if keyword(i, Keyword::JOIN)
@@ -237,6 +259,26 @@ fn refuse_join_syntax(sql: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Whether `words`, starting at a `(`, is a balanced list followed by `AS`: a CTE header's key list.
+fn using_key_header(words: &[&sqlparser::tokenizer::Token]) -> bool {
+    use sqlparser::keywords::Keyword;
+    use sqlparser::tokenizer::Token;
+    let mut depth = 0i32;
+    for (n, t) in words.iter().enumerate() {
+        match t {
+            Token::LParen => depth += 1,
+            Token::RParen => {
+                depth -= 1;
+                if depth == 0 {
+                    return matches!(words.get(n + 1), Some(Token::Word(w)) if w.keyword == Keyword::AS);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// DuckDB's own words for an explicit MARK join whose condition it cannot plan.
@@ -400,6 +442,45 @@ fn asof_error(msg: &str) -> bool {
 
 fn asof_refusal() -> sqlparser::parser::ParserError {
     sqlparser::parser::ParserError::ParserError(ASOF_REFUSAL.into())
+}
+
+/// A `WITH RECURSIVE` CTE whose union carries ORDER BY, LIMIT or OFFSET and reads itself: DuckDB
+/// refuses it, and DataFusion plans it (test/sql/cte/test_recursive_cte_union_all.test:117).
+struct OrderedRecursion;
+
+struct ReadsName<'a>(&'a sq::Ident);
+
+impl sq::Visitor for ReadsName<'_> {
+    type Break = ();
+
+    fn pre_visit_relation(&mut self, r: &sq::ObjectName) -> ControlFlow<()> {
+        match r.0.as_slice() {
+            [sq::ObjectNamePart::Identifier(i)] if i.value.eq_ignore_ascii_case(&self.0.value) => {
+                ControlFlow::Break(())
+            }
+            _ => ControlFlow::Continue(()),
+        }
+    }
+}
+
+impl sq::Visitor for OrderedRecursion {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, q: &sq::Query) -> ControlFlow<()> {
+        let Some(with) = q.with.as_ref().filter(|w| w.recursive) else {
+            return ControlFlow::Continue(());
+        };
+        for cte in &with.cte_tables {
+            let q = &cte.query;
+            if matches!(q.body.as_ref(), sq::SetExpr::SetOperation { .. })
+                && (q.order_by.is_some() || q.limit_clause.is_some())
+                && crate::walk::walk(&q.body, &mut ReadsName(&cte.alias.name)).is_break()
+            {
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
 }
 
 struct HasAsof;
@@ -1286,6 +1367,7 @@ fn rewrite(stmt: &mut DfStatement, known: &Known, names: &mut [Option<String>]) 
     let mut rw = Rewriter {
         refused: None,
         binder: None,
+        windows: Vec::new(),
         lambda: vec![],
         known,
         ctes,
@@ -1312,6 +1394,8 @@ struct Rewriter {
     ctes: std::collections::HashSet<String>,
     /// The relations of the `SELECT`s the walk is inside, for `COUNT(t.*)`.
     counts: super::rowcounts::Frames,
+    /// The named windows of the `SELECT`s the walk is inside, innermost last.
+    windows: Vec<super::namedwindow::Scope>,
 }
 
 struct CteNames<'a>(&'a mut std::collections::HashSet<String>);
@@ -3134,6 +3218,13 @@ impl VisitorMut for Rewriter {
 
     fn pre_visit_select(&mut self, s: &mut sq::Select) -> ControlFlow<()> {
         self.counts.enter_select(s);
+        match super::namedwindow::scope(s) {
+            Ok(scope) => self.windows.push(scope),
+            Err(why) => {
+                self.binder = Some(why);
+                return ControlFlow::Break(());
+            }
+        }
         name_null_separators(s);
         match export_state(s).and_then(|()| distinct_on(s)) {
             Ok(()) => {}
@@ -3151,6 +3242,7 @@ impl VisitorMut for Rewriter {
 
     fn post_visit_select(&mut self, _: &mut sq::Select) -> ControlFlow<()> {
         self.counts.leave_select();
+        self.windows.pop();
         ControlFlow::Continue(())
     }
 
@@ -3295,6 +3387,12 @@ impl VisitorMut for Rewriter {
         }
         if let SqlExpr::Function(f) = e {
             if let Some(sq::WindowType::WindowSpec(w)) = f.over.as_mut() {
+                if let Some(scope) = self.windows.last()
+                    && let Err(why) = super::namedwindow::merge(w, scope)
+                {
+                    self.binder = Some(why);
+                    return ControlFlow::Break(());
+                }
                 nulls_last(&mut w.order_by);
             }
             if let sq::FunctionArguments::List(l) = &mut f.args {
