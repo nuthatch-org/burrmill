@@ -250,7 +250,30 @@ fn child(col: &ArrayRef, i: usize) -> String {
     {
         return nested_string(&value(col, i, true), false);
     }
-    value(col, i, true)
+    // A TIME, TIMESTAMP or INTERVAL is cast to text and quoted as a string is, so one with a ':'
+    // is quoted and a date or `1 month` is not (test/sql/function/list/list_distinct.test:175).
+    if is_nested(col.data_type()) {
+        return value(col, i, true);
+    }
+    nested_string(&value(col, i, true), false)
+}
+
+fn is_nested(t: &DataType) -> bool {
+    use DataType as D;
+    match t {
+        D::Dictionary(_, v) => is_nested(v),
+        _ => matches!(
+            t,
+            D::List(_)
+                | D::LargeList(_)
+                | D::FixedSizeList(..)
+                | D::ListView(_)
+                | D::LargeListView(_)
+                | D::Struct(_)
+                | D::Map(..)
+                | D::Union(..)
+        ),
+    }
 }
 
 /// The text of a non-NULL value; `nested` for one inside a LIST, STRUCT or MAP.
@@ -659,6 +682,25 @@ mod tests {
         ]));
         assert_eq!(child(&col, 0), r"'long_prefix_\\x100'");
         assert_eq!(child(&col, 1), "plain");
+    }
+
+    /// A TIME, TIMESTAMP or INTERVAL inside a LIST is quoted when its text has a ':', as DuckDB's
+    /// cast does; a date, a number and `1 month` are not
+    /// (test/sql/function/list/list_distinct.test:175, :181).
+    #[test]
+    fn nested_times_quote_as_duckdb() {
+        use arrow::array::{
+            Date32Array, Int64Array, Time64MicrosecondArray, TimestampMicrosecondArray,
+        };
+        let time: ArrayRef =
+            std::sync::Arc::new(Time64MicrosecondArray::from(vec![53_977_000_000]));
+        assert_eq!(child(&time, 0), "'14:59:37'");
+        let ts: ArrayRef = std::sync::Arc::new(TimestampMicrosecondArray::from(vec![0]));
+        assert_eq!(child(&ts, 0), "'1970-01-01 00:00:00'");
+        let day: ArrayRef = std::sync::Arc::new(Date32Array::from(vec![0]));
+        assert_eq!(child(&day, 0), "1970-01-01");
+        let n: ArrayRef = std::sync::Arc::new(Int64Array::from(vec![-7]));
+        assert_eq!(child(&n, 0), "-7");
     }
 
     #[test]
