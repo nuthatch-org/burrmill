@@ -2774,6 +2774,21 @@ fn null_separator(f: &mut sq::Function) {
 /// aggregates take no names, so the name is dropped (#421,
 /// test/sql/aggregate/aggregates/test_decimal_aggregate_named_argument.test:5).
 fn parameter_names(f: &mut sq::Function) {
+    // DuckDB's fraction of `percentile_cont(quantile := 0.5) WITHIN GROUP (...)` is DataFusion's
+    // `percentile`.
+    if f.name.to_string().eq_ignore_ascii_case("percentile_cont")
+        && let sq::FunctionArguments::List(l) = &mut f.args
+    {
+        for a in &mut l.args {
+            if let sq::FunctionArg::Named { name, .. } = a
+                && name.quote_style.is_none()
+                && name.value.eq_ignore_ascii_case("quantile")
+            {
+                name.value = "percentile".into();
+            }
+        }
+        return;
+    }
     let param = match f.name.to_string().to_ascii_lowercase().as_str() {
         "avg" => "x",
         "sum" => "arg",

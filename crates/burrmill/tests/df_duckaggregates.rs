@@ -503,7 +503,10 @@ fn a_filter_does_not_hide_an_error_in_the_argument() {
     }
     // A cast that cannot fail is still filtered as before.
     assert_eq!(
-        rows(&e, "SELECT count(g::BIGINT) FILTER (WHERE keep) AS c FROM t"),
+        rows(
+            &e,
+            "SELECT count(g::BIGINT) FILTER (WHERE keep) AS c FROM t"
+        ),
         vec![json!({"c": 1})]
     );
 }
@@ -519,5 +522,19 @@ fn avg_of_null_is_null() {
     assert_eq!(
         rows(&e, "SELECT avg(NULL) AS n FROM range(3)"),
         vec![json!({"n": null})]
+    );
+}
+
+/// test_ordered_aggregates.test:214: the fraction of an ordered-set aggregate is named `quantile`.
+#[test]
+fn quantile_names_the_fraction_of_an_ordered_set_aggregate() {
+    let e = Engine::open_empty().unwrap();
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT percentile_cont(quantile := 0.5) WITHIN GROUP (ORDER BY i) AS m \
+             FROM generate_series(0,100) tbl(i)"
+        ),
+        vec![json!({"m": 50.0})]
     );
 }
