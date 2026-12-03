@@ -507,3 +507,17 @@ fn a_filter_does_not_hide_an_error_in_the_argument() {
         vec![json!({"c": 1})]
     );
 }
+
+/// test_avg.test:6 and test_aggregate_types_scalar.test:101: the average of NULL is a NULL.
+#[test]
+fn avg_of_null_is_null() {
+    let e = Engine::open_empty().unwrap();
+    assert_eq!(
+        rows(&e, "SELECT AVG(3) AS a, AVG(NULL) AS n"),
+        vec![json!({"a": 3.0, "n": null})]
+    );
+    assert_eq!(
+        rows(&e, "SELECT avg(NULL) AS n FROM range(3)"),
+        vec![json!({"n": null})]
+    );
+}
