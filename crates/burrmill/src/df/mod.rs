@@ -67,6 +67,7 @@ mod doubletext;
 mod duckfns;
 pub mod encode;
 mod errors;
+mod exclude;
 mod extreme;
 mod fastcast;
 mod files;
@@ -84,6 +85,7 @@ mod lists;
 mod literalkeys;
 #[cfg(unix)]
 mod localfs;
+mod namedwindow;
 mod names;
 mod nestedorder;
 mod ordered_agg;

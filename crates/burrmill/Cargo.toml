@@ -329,6 +329,11 @@ path = "tests/df_windowbudget.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_windowframes"
+path = "tests/df_windowframes.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_windowslices"
 path = "tests/df_windowslices.rs"
 required-features = ["datafusion"]
