@@ -4137,6 +4137,8 @@ impl AnalyzerRule for DuckSemantics {
                         e.transform_up(|e| {
                             let t = divide_as_double(e, &schema)?;
                             let t = t.transform_data(|e| modulo_by_zero(e, &schema))?;
+                            let t = t.transform_data(|e| concat_of_lists(e, &schema))?;
+                            let t = t.transform_data(|e| struct_cast_case(e, &schema))?;
                             let t = t.transform_data(|e| timestamp_as_duckdb(e, &schema))?;
                             let t = t.transform_data(|e| {
                                 round_before_int_cast(e, &schema, &self.round)
@@ -4206,6 +4208,7 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
                 | "try"
                 | "burrmill_hugeint"
                 | "burrmill_intdiv"
+                | "concat"
         ),
         // `round_before_int_cast`, `timestamp_as_text`, `case_nullability`, `hugeint_null_test`.
         Expr::Cast(_) | Expr::TryCast(_) | Expr::Case(_) | Expr::IsNull(_) | Expr::IsNotNull(_) => {
@@ -4574,6 +4577,63 @@ fn modulo_by_zero(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
         Operator::Modulo,
         Box::new(divisor),
     ))))
+}
+
+/// A cast of a STRUCT to field names that match the source's only apart from case is refused.
+/// DuckDB matches names case-insensitively (`{'a': [1]}::STRUCT(A INT[])` is `{'A': [1]}`);
+/// Arrow matches them exactly and fills a field it does not find with NULL, so the value was lost.
+fn struct_cast_case(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::Cast(c) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    let (DataType::Struct(to), DataType::Struct(from)) =
+        (&c.field.data_type(), c.expr.get_type(schema)?)
+    else {
+        return Ok(Transformed::no(e));
+    };
+    let differs = to.iter().any(|t| {
+        !from.iter().any(|f| f.name() == t.name())
+            && from.iter().any(|f| f.name().eq_ignore_ascii_case(t.name()))
+    });
+    if differs {
+        return plan_err!(
+            "casting a STRUCT to field names that differ from its own in case is not supported here"
+        );
+    }
+    Ok(Transformed::no(e))
+}
+
+/// `concat` of a list is refused. DataFusion's `concat` writes each argument as text and joins
+/// them (`concat([42], [43])` was `[42][43]`), where DuckDB's joins the lists (`[42, 43]`) and
+/// leaves a NULL list out; `list_concat` and `||` join lists.
+fn concat_of_lists(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::ScalarFunction(f) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    if f.func.name() != "concat" {
+        return Ok(Transformed::no(e));
+    }
+    for a in &f.args {
+        // Coercion has cast a list to text by now; what was written is under the cast.
+        let a = match a {
+            Expr::Cast(c) => c.expr.as_ref(),
+            a => a,
+        };
+        let list = matches!(
+            a.get_type(schema)?,
+            DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(..)
+        );
+        if list && f.args.len() == 1 {
+            // The one list is the answer, as DuckDB's `concat([42])` is `[42]`.
+            return Ok(Transformed::yes(a.clone()));
+        }
+        if list {
+            return plan_err!(
+                "concat of a list is not supported here; list_concat or || joins lists"
+            );
+        }
+    }
+    Ok(Transformed::no(e))
 }
 
 fn divide_as_double(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {

@@ -10,6 +10,7 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+- `test/sql/types`: wrong answers fall from 41 to 38 (the suite's from 229 to 225). `concat` of several lists, written as text (`[42][43]`), is refused, `concat` of one list is that list, and a STRUCT cast to field names that differ only in case, which filled the field with NULL, is refused (#419).
 - `test/sql/cte`: wrong answers fall from 8 to 0 and errors from 166 to 54, `USING KEY` and `ORDER BY` or `LIMIT` on a recursive union being refused as DuckDB does (#425).
 - `test/sql/window`: a window that starts from a named one (`OVER (w ORDER BY x)`, `WINDOW b AS (a ...)`) keeps the base's `PARTITION BY` and `ORDER BY`, and overriding either, copying a window with a frame, a duplicate name or a missing base is DuckDB's error (#427).
 - `test/sql/window`: a frame's `EXCLUDE NO OTHERS` reads as the frame it follows; `EXCLUDE CURRENT ROW`, `GROUP` and `TIES` are refused by name (DuckDB's words for `lead`, `lag`, `row_number` and the rank functions) rather than as a syntax error (#427).
