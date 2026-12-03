@@ -316,3 +316,268 @@ fn a_limit_over_a_branch_that_can_fail_is_refused_at_every_thread_count() {
         }
     }
 }
+
+/// 120 rows in four files of 30, with a column that fails each kind of expression: `big` does
+/// not fit an INT, `hi` is i64::MAX, `zero` divides nothing, `s` is not a date, and `late` is
+/// harmless in the first rows and fails from row 60.
+fn failing_rows(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("id", DataType::Int64, false),
+        Field::new("block_number", DataType::UInt64, false),
+        Field::new("amount", DataType::Int64, true),
+        Field::new("ts", DataType::UInt64, false),
+        Field::new("big", DataType::Int64, false),
+        Field::new("hi", DataType::Int64, false),
+        Field::new("zero", DataType::Int64, false),
+        Field::new("s", DataType::Utf8, false),
+        Field::new("late", DataType::Int64, false),
+    ]));
+    for file in 0..4i64 {
+        let ids: Vec<i64> = (file * 30..(file + 1) * 30).collect();
+        let col = |f: &dyn Fn(i64) -> i64| {
+            Arc::new(Int64Array::from_iter_values(ids.iter().map(|i| f(*i))))
+        };
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                col(&|i| i),
+                Arc::new(UInt64Array::from_iter_values(
+                    ids.iter().map(|i| 1 + *i as u64 / 3),
+                )),
+                col(&|i| i - 60),
+                Arc::new(UInt64Array::from_iter_values(
+                    ids.iter().map(|_| 1_704_240_000),
+                )),
+                col(&|_| 5_000_000_000),
+                col(&|_| i64::MAX),
+                col(&|_| 0),
+                Arc::new(StringArray::from_iter_values(
+                    ids.iter().map(|_| "not a date"),
+                )),
+                col(&|i| if i >= 60 { 5_000_000_000 } else { 1 }),
+            ],
+        )
+        .unwrap();
+        let f = std::fs::File::create(dir.join(format!("ev-{:064x}.parquet", file + 1))).unwrap();
+        let mut w = parquet::arrow::ArrowWriter::try_new(f, schema.clone(), None).unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+    }
+}
+
+/// What `sql` answers on a fresh engine of `threads`: a hash of the bytes, or the refusal or
+/// failure with its message.
+fn outcome(dir: &Path, threads: usize, sql: &str) -> String {
+    let e = Engine::builder()
+        .segments(dir)
+        .budget(Budget {
+            memory_bytes: 512 << 20,
+            threads,
+            spill: None,
+        })
+        .open()
+        .unwrap();
+    e.set_deterministic(true);
+    match e.sql_ipc(sql) {
+        Ok(b) => {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            b.hash(&mut h);
+            format!("answered {:016x}", h.finish())
+        }
+        Err(err) => {
+            let m = err.to_string();
+            if m.contains("deterministic mode") {
+                "refused".to_string()
+            } else {
+                format!("failed: {}", m.lines().next().unwrap_or(""))
+            }
+        }
+    }
+}
+
+/// Every outcome of `sql` over `runs` runs at each of 1, 2 and 8 threads, as a table row.
+fn outcomes(
+    dir: &Path,
+    sql: &str,
+    runs: usize,
+) -> Vec<(usize, std::collections::BTreeMap<String, usize>)> {
+    [1, 2, 8]
+        .into_iter()
+        .map(|threads| {
+            let mut seen = std::collections::BTreeMap::new();
+            for _ in 0..runs {
+                *seen.entry(outcome(dir, threads, sql)).or_insert(0) += 1;
+            }
+            (threads, seen)
+        })
+        .collect()
+}
+
+/// A UNION ALL whose second branch holds `branch`, under a LIMIT the first branch fills.
+fn union_over(branch: &str) -> String {
+    format!("SELECT * FROM (SELECT e.amount AS x FROM ev e UNION ALL SELECT {branch}) d LIMIT 20")
+}
+
+/// `expr` in the second branch's projection.
+fn projected(expr: &str) -> String {
+    union_over(&format!("{expr} FROM ev e"))
+}
+
+/// `pred` in the second branch's WHERE, as the oracle's seed 381 has it.
+fn filtered(pred: &str) -> String {
+    union_over(&format!("51 FROM ev e WHERE {pred}"))
+}
+
+/// #508: a LIMIT may stop before a failing expression is reached. Each statement must have one
+/// outcome at every thread count and on every run: the same bytes, or a refusal, or a failure.
+/// A failure's text is not compared, only that it is one.
+#[test]
+fn a_limit_that_stops_early_has_one_outcome_at_every_thread_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("ev");
+    failing_rows(&dir);
+    let cases: Vec<(&str, String)> = vec![
+        (
+            "decimal128 overflow, projected",
+            projected("CAST(e.ts AS DECIMAL(5, 0))"),
+        ),
+        (
+            "decimal128 overflow, filtered",
+            filtered("CAST(e.ts AS DECIMAL(5, 0)) > 0"),
+        ),
+        (
+            "decimal256 overflow, projected",
+            projected("CAST(e.ts AS DECIMAL(40, 38))"),
+        ),
+        (
+            "decimal64 overflow, projected",
+            projected("arrow_cast(e.ts, 'Decimal64(5, 0)')"),
+        ),
+        (
+            "decimal64 overflow, filtered",
+            filtered("arrow_cast(e.ts, 'Decimal64(5, 0)') > 0"),
+        ),
+        (
+            "decimal32 overflow, filtered",
+            filtered("arrow_cast(e.ts, 'Decimal32(5, 0)') > 0"),
+        ),
+        ("INT narrowing, projected", projected("CAST(e.big AS INT)")),
+        (
+            "INT narrowing, filtered",
+            filtered("CAST(e.big AS INT) > 0"),
+        ),
+        (
+            "SMALLINT narrowing, filtered",
+            filtered("CAST(e.big AS SMALLINT) > 0"),
+        ),
+        ("DATE narrowing, projected", projected("CAST(e.s AS DATE)")),
+        (
+            "DATE narrowing, filtered",
+            filtered("CAST(e.s AS DATE) IS NOT NULL"),
+        ),
+        (
+            "integer add overflow, projected",
+            projected("e.hi + e.amount"),
+        ),
+        (
+            "integer add overflow, filtered",
+            filtered("e.hi + e.amount > 0"),
+        ),
+        (
+            "integer multiply overflow, projected",
+            projected("e.hi * e.amount"),
+        ),
+        (
+            "integer multiply overflow, filtered",
+            filtered("e.hi * e.amount > 0"),
+        ),
+        (
+            "division by zero, projected",
+            projected("e.amount / e.zero"),
+        ),
+        (
+            "division by zero, filtered",
+            filtered("e.amount / e.zero > 0"),
+        ),
+        ("modulo by zero, projected", projected("e.amount % e.zero")),
+        (
+            "modulo by zero, filtered",
+            filtered("e.amount % e.zero > 0"),
+        ),
+        (
+            "failing cast in EXISTS",
+            filtered("EXISTS (SELECT 1 FROM ev f WHERE CAST(f.big AS INT) > 0)"),
+        ),
+        (
+            "failing cast in IN subquery",
+            filtered("e.id IN (SELECT CAST(f.big AS INT) FROM ev f)"),
+        ),
+        (
+            "failing cast in scalar subquery",
+            projected("(SELECT CAST(max(f.big) AS INT) FROM ev f)"),
+        ),
+        (
+            "failing cast in scalar subquery, filtered",
+            filtered("(SELECT CAST(max(f.big) AS INT) FROM ev f) > 0"),
+        ),
+        (
+            "no union: late failing cast under LIMIT",
+            "SELECT CAST(e.late AS INT) AS x FROM ev e LIMIT 20".to_string(),
+        ),
+        (
+            "no union: late failing cast in a filter under LIMIT",
+            "SELECT e.id FROM ev e WHERE CAST(e.late AS INT) > 0 LIMIT 20".to_string(),
+        ),
+        (
+            "no union: late division by zero under LIMIT",
+            "SELECT e.amount / (e.late - e.late) AS x FROM ev e LIMIT 20".to_string(),
+        ),
+        (
+            "no union: late failing cast under a join and LIMIT",
+            "SELECT a.id, CAST(b.late AS INT) AS x FROM ev a JOIN ev b ON a.id = b.id LIMIT 20"
+                .to_string(),
+        ),
+    ];
+    let mut diverging = Vec::new();
+    println!(
+        "{:<54} | {:<24} | {:<24} | {:<24}",
+        "case", "1 thread", "2 threads", "8 threads"
+    );
+    for (name, sql) in &cases {
+        let rows = outcomes(&dir, sql, 20);
+        let mut line = format!("{name:<54}");
+        let mut all = std::collections::BTreeSet::new();
+        for (_, seen) in &rows {
+            let mut classes = std::collections::BTreeMap::new();
+            for (o, n) in seen {
+                let class = if o.starts_with("failed") {
+                    "failed"
+                } else {
+                    o.split(' ').next().unwrap()
+                };
+                let class = if class == "answered" {
+                    o.as_str()
+                } else {
+                    class
+                };
+                *classes
+                    .entry(class.chars().take(17).collect::<String>())
+                    .or_insert(0) += n;
+            }
+            let cell: Vec<String> = classes.iter().map(|(o, n)| format!("{n}x {o}")).collect();
+            line += &format!(" | {:<24}", cell.join(", "));
+            all.extend(classes.into_keys());
+        }
+        println!("{line}");
+        if all.len() > 1 {
+            diverging.push(format!("{name}: {all:?}"));
+        }
+    }
+    assert!(
+        diverging.is_empty(),
+        "outcomes depend on scheduling:\n{}",
+        diverging.join("\n")
+    );
+}
