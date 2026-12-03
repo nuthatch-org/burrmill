@@ -462,3 +462,48 @@ fn a_boolean_or_null_key_of_a_query_is_duckdb_s_binder_error() {
         vec![json!({"l": 2})]
     );
 }
+
+/// distinct_aggregate_rewrite.test:211: a FILTER does not keep an aggregate's argument from being
+/// evaluated on the rows it drops, so a cast that fails on one of them fails the query, as DuckDB's
+/// does, with or without a GROUP BY.
+#[test]
+fn a_filter_does_not_hide_an_error_in_the_argument() {
+    let mut e = Engine::open_empty().unwrap();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("g", arrow::datatypes::DataType::Int32, true),
+        Field::new("value", arrow::datatypes::DataType::Utf8, true),
+        Field::new("keep", arrow::datatypes::DataType::Boolean, true),
+    ]));
+    let b = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(Int32Array::from(vec![1, 1])) as ArrayRef,
+            Arc::new(StringArray::from(vec!["bad", "1"])),
+            Arc::new(arrow::array::BooleanArray::from(vec![false, true])),
+        ],
+    )
+    .unwrap();
+    e.register_batch("t", vec![b]).unwrap();
+    for sql in [
+        "SELECT count(DISTINCT value::INTEGER) FILTER (WHERE keep) FROM t",
+        "SELECT count(value::INTEGER) FILTER (WHERE keep) FROM t",
+        "SELECT g, count(DISTINCT value::INTEGER) FILTER (WHERE keep) FROM t GROUP BY g",
+        "SELECT g, count(value::INTEGER) FILTER (WHERE keep) FROM t GROUP BY g",
+    ] {
+        match e.sql(sql) {
+            Ok(b) => panic!("{sql}: answered {b:?}"),
+            Err(err) => {
+                let err = err.to_string();
+                assert!(
+                    err.contains("Could not convert") || err.contains("not supported"),
+                    "{sql}: {err}"
+                );
+            }
+        }
+    }
+    // A cast that cannot fail is still filtered as before.
+    assert_eq!(
+        rows(&e, "SELECT count(g::BIGINT) FILTER (WHERE keep) AS c FROM t"),
+        vec![json!({"c": 1})]
+    );
+}
