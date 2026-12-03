@@ -28,7 +28,9 @@ use datafusion_catalog::default_table_source::source_as_provider;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion_common::{Column, NullEquality, Result};
 use datafusion_expr::logical_plan::{Aggregate, Join, JoinConstraint, Projection, SubqueryAlias};
-use datafusion_expr::{Expr, JoinType, LogicalPlan};
+use datafusion_expr::{Expr, JoinType, LogicalPlan, WindowFunctionDefinition};
+use datafusion_functions_window::rank::{dense_rank_udwf, rank_udwf};
+use datafusion_functions_window::row_number::row_number_udwf;
 use datafusion_optimizer::optimizer::ApplyOrder;
 use datafusion_optimizer::{OptimizerConfig, OptimizerRule};
 
@@ -148,7 +150,7 @@ fn reduce(
 /// A row that meets no key is dropped wherever the join sits, so it may move beneath a node that
 /// handles each row, or each partition, alone. That is a projection whose expressions neither
 /// vary nor can fail, a filter of such expressions, an alias, and a window every one of whose
-/// functions is partitioned by `g` and computes nothing that can fail: the partitions kept are whole, and each ranks as it did. A
+/// functions [`ranks_within`] `g`: the partitions kept are whole, and each ranks as it did. A
 /// node that can fail on a row the join would have dropped keeps the join above it.
 fn sink(
     plan: &LogicalPlan,
@@ -161,7 +163,7 @@ fn sink(
         LogicalPlan::SubqueryAlias(_) => passed_through(plan, g),
         LogicalPlan::Filter(f) if plain(&f.predicate) => Some((f.input.as_ref(), g.clone())),
         LogicalPlan::Window(w)
-            if !w.window_expr.is_empty() && w.window_expr.iter().all(|e| partitioned_by(e, g)) =>
+            if !w.window_expr.is_empty() && w.window_expr.iter().all(|e| ranks_within(e, g)) =>
         {
             Some((w.input.as_ref(), g.clone()))
         }
@@ -185,15 +187,19 @@ fn sink(
     )?))
 }
 
-/// Whether `e` is a window function partitioned by the column `g`, of arguments and an order that
-/// are [`plain`].
-fn partitioned_by(e: &Expr, g: &Column) -> bool {
+/// Whether `e` is the built-in `row_number`, `rank` or `dense_rank`, partitioned by the column
+/// `g`, of arguments and an order that are [`plain`]. Any other function may fail on a partition
+/// the join drops, as a `sum` that overflows does.
+fn ranks_within(e: &Expr, g: &Column) -> bool {
     match unaliased(e) {
         Expr::WindowFunction(w) => {
             let p = &w.params;
-            p.partition_by
-                .iter()
-                .any(|x| matches!(x, Expr::Column(c) if c == g))
+            // Equality is by implementation, so a user function of the same name does not pass.
+            matches!(&w.fun, WindowFunctionDefinition::WindowUDF(f)
+                if [row_number_udwf(), rank_udwf(), dense_rank_udwf()].contains(f))
+                && p.partition_by
+                    .iter()
+                    .any(|x| matches!(x, Expr::Column(c) if c == g))
                 && p.partition_by.iter().all(plain)
                 && p.args.iter().all(plain)
                 && p.order_by.iter().all(|o| plain(&o.expr))

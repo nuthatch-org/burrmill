@@ -281,3 +281,49 @@ fn an_expression_that_can_fail_keeps_the_join_above_it() {
     assert!(!semi_below_window(&plan), "{plan}");
     assert_eq!(rows(&e, sql), vec![vec!["7".to_string(), top3(7)]]);
 }
+
+/// The highest `f` of each kept key's rows, over a window partitioned by the key.
+fn windowed(f: &str) -> String {
+    format!(
+        "SELECT p.pk, a.m FROM p JOIN (SELECT w.pk, max(w.x) AS m FROM \
+         (SELECT pk, {f} OVER (PARTITION BY pk ORDER BY q, v) AS x FROM li) w GROUP BY w.pk) a \
+         ON a.pk = p.pk WHERE p.b = 0 ORDER BY p.pk"
+    )
+}
+
+fn per_kept_key(m: impl Fn(i64) -> i64) -> Vec<Vec<String>> {
+    (0..KEYS)
+        .filter(|&k| KEPT(k))
+        .map(|k| vec![k.to_string(), m(k).to_string()])
+        .collect()
+}
+
+#[test]
+fn a_ranking_window_ranks_only_the_kept_keys() {
+    let (_tmp, e) = fixture();
+    let of_k = |k: i64| (0..ROWS).filter(move |&i| KEY(i) == k);
+    // `(q, v)` is unique, so all three number a key's rows alike.
+    for f in ["row_number()", "rank()", "dense_rank()"] {
+        let sql = windowed(f);
+        let plan = analyzed(&e, &sql);
+        assert!(semi_below_window(&plan), "{f}\n{plan}");
+        assert_eq!(
+            rows(&e, &sql),
+            per_kept_key(|k| of_k(k).count() as i64),
+            "{f}"
+        );
+    }
+}
+
+#[test]
+fn a_window_that_is_not_ranking_keeps_the_join_above_it() {
+    let (_tmp, e) = fixture();
+    // A running `sum` over integers can overflow in a partition the join drops (#508).
+    let sql = windowed("sum(q)");
+    let plan = analyzed(&e, &sql);
+    assert!(!semi_below_window(&plan), "{plan}");
+    assert_eq!(
+        rows(&e, &sql),
+        per_kept_key(|k| (0..ROWS).filter(|&i| KEY(i) == k).map(QTY).sum())
+    );
+}
