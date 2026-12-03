@@ -4272,6 +4272,7 @@ impl AnalyzerRule for DuckSemantics {
                         e.transform_up(|e| {
                             let t = divide_as_double(e, &schema)?;
                             let t = t.transform_data(|e| modulo_by_zero(e, &schema))?;
+                            let t = t.transform_data(|e| concat_of_lists(e, &schema))?;
                             let t = t.transform_data(|e| timestamp_as_duckdb(e, &schema))?;
                             let t = t.transform_data(|e| {
                                 round_before_int_cast(e, &schema, &self.round)
@@ -4341,6 +4342,7 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
                 | "try"
                 | "burrmill_hugeint"
                 | "burrmill_intdiv"
+                | "concat"
         ),
         // `round_before_int_cast`, `timestamp_as_text`, `case_nullability`, `hugeint_null_test`.
         Expr::Cast(_) | Expr::TryCast(_) | Expr::Case(_) | Expr::IsNull(_) | Expr::IsNotNull(_) => {
@@ -4709,6 +4711,34 @@ fn modulo_by_zero(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
         Operator::Modulo,
         Box::new(divisor),
     ))))
+}
+
+/// `concat` of a list is refused. DataFusion's `concat` writes each argument as text and joins
+/// them (`concat([42], [43])` was `[42][43]`), where DuckDB's joins the lists (`[42, 43]`) and
+/// leaves a NULL list out; `list_concat` and `||` join lists.
+fn concat_of_lists(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::ScalarFunction(f) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    if f.func.name() != "concat" {
+        return Ok(Transformed::no(e));
+    }
+    for a in &f.args {
+        // Coercion has cast a list to text by now; what was written is under the cast.
+        let a = match a {
+            Expr::Cast(c) => c.expr.as_ref(),
+            a => a,
+        };
+        if matches!(
+            a.get_type(schema)?,
+            DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(..)
+        ) {
+            return plan_err!(
+                "concat of a list is not supported here; list_concat or || joins lists"
+            );
+        }
+    }
+    Ok(Transformed::no(e))
 }
 
 fn divide_as_double(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
