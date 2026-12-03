@@ -13,7 +13,21 @@ const IDLE: usize = 4;
 type Body<'a> = Box<dyn FnOnce(&dyn Fn(bool)) + Send + 'a>;
 type Job = Body<'static>;
 
-static PARKED: Mutex<Vec<mpsc::Sender<Job>>> = Mutex::new(Vec::new());
+/// The parked threads, as senders; a job goes to the last one.
+struct Pool {
+    parked: Mutex<Vec<mpsc::Sender<Job>>>,
+}
+
+/// What every statement uses; a test can make its own, so no other test touches its threads.
+static POOL: Pool = Pool::new();
+
+impl Pool {
+    const fn new() -> Self {
+        Pool {
+            parked: Mutex::new(Vec::new()),
+        }
+    }
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -42,6 +56,7 @@ impl<T> Signal<T> {
 }
 
 pub(super) struct Scope<'env> {
+    pool: &'static Pool,
     running: Arc<Signal<usize>>,
     _env: std::marker::PhantomData<&'env mut &'env ()>,
 }
@@ -57,6 +72,10 @@ impl<T> Handle<T> {
 /// As [`std::thread::scope`]: every job spawned in it has finished when it returns, unwinding
 /// included, which is what lets a job borrow from the caller.
 pub(super) fn scope<'env, R>(f: impl FnOnce(&Scope<'env>) -> R) -> R {
+    scope_in(&POOL, f)
+}
+
+fn scope_in<'env, R>(pool: &'static Pool, f: impl FnOnce(&Scope<'env>) -> R) -> R {
     struct Wait(Arc<Signal<usize>>);
     impl Drop for Wait {
         fn drop(&mut self) {
@@ -64,6 +83,7 @@ pub(super) fn scope<'env, R>(f: impl FnOnce(&Scope<'env>) -> R) -> R {
         }
     }
     let s = Scope {
+        pool,
         running: Arc::default(),
         _env: std::marker::PhantomData,
     };
@@ -90,8 +110,9 @@ impl<'env> Scope<'env> {
         });
         // SAFETY: `scope` neither returns nor unwinds past its frame until the count is zero, and
         // a job lets go of everything it borrowed before it takes itself off the count.
+        let pool = self.pool;
         let mut job: Job = unsafe { std::mem::transmute(job) };
-        while let Some(tx) = lock(&PARKED).pop() {
+        while let Some(tx) = lock(&self.pool.parked).pop() {
             match tx.send(job) {
                 Ok(()) => return Ok(handle),
                 Err(mpsc::SendError(back)) => job = back,
@@ -102,7 +123,7 @@ impl<'env> Scope<'env> {
         match std::thread::Builder::new()
             .name("burrmill-statement".into())
             .stack_size(super::PLAN_STACK_BYTES)
-            .spawn(move || work(tx, rx))
+            .spawn(move || work(pool, tx, rx))
         {
             Ok(_) => Ok(handle),
             // The job went with the closure, unrun, so it never took itself off.
@@ -114,12 +135,12 @@ impl<'env> Scope<'env> {
     }
 }
 
-fn work(tx: mpsc::Sender<Job>, rx: mpsc::Receiver<Job>) {
+fn work(pool: &'static Pool, tx: mpsc::Sender<Job>, rx: mpsc::Receiver<Job>) {
     let kept = std::cell::Cell::new(true);
     let park = |panicked: bool| {
         // A statement that failed between the two coercions left its plan, and its tables, here.
         super::coercion::forget();
-        let mut parked = lock(&PARKED);
+        let mut parked = lock(&pool.parked);
         kept.set(!panicked && parked.len() < IDLE);
         if kept.get() {
             parked.push(tx.clone());
@@ -137,19 +158,25 @@ fn work(tx: mpsc::Sender<Job>, rx: mpsc::Receiver<Job>) {
 mod tests {
     use super::*;
 
+    /// A pool no other test can park on, so what it keeps or drops is only this test's doing.
+    fn private_pool() -> &'static Pool {
+        Box::leak(Box::new(Pool::new()))
+    }
+
     #[test]
     fn a_job_borrows_and_the_thread_is_kept() {
+        let pool = private_pool();
         let words = ["a".to_string(), "b".to_string()];
-        let first = scope(|s| {
+        let first = scope_in(pool, |s| {
             s.spawn(|| (words.join(""), std::thread::current().id()))
                 .unwrap()
                 .join()
                 .unwrap()
         });
         assert_eq!(first.0, "ab");
-        // Another test may take the parked thread first, so only some later job need land on it.
+        // The pool is this test's alone, so the thread it parked is the one the next job gets.
         let again = (0..64).any(|_| {
-            scope(|s| {
+            scope_in(pool, |s| {
                 s.spawn(|| std::thread::current().id())
                     .unwrap()
                     .join()
@@ -161,8 +188,9 @@ mod tests {
 
     #[test]
     fn a_panic_comes_back_and_its_thread_is_not_kept() {
+        let pool = private_pool();
         let id = std::sync::Mutex::new(None);
-        let r = scope(|s| {
+        let r = scope_in(pool, |s| {
             s.spawn(|| {
                 *id.lock().unwrap() = Some(std::thread::current().id());
                 panic!("boom")
@@ -173,7 +201,7 @@ mod tests {
         assert!(r.is_err());
         let id = id.into_inner().unwrap();
         for _ in 0..64 {
-            let other = scope(|s| {
+            let other = scope_in(pool, |s| {
                 s.spawn(|| std::thread::current().id())
                     .unwrap()
                     .join()

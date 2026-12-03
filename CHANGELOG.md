@@ -11,6 +11,13 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 ## Unreleased
 
 - Deterministic mode refuses a LIMIT over a UNION whose branch holds any cast that can fail (DATE, INT, DECIMAL32/64/128/256, ...) or exact integer arithmetic (`+ - * %`), not only a DECIMAL128/256 cast: DATE, multiply overflow and modulo by zero answered at one thread and failed at two or more. A cast that widens is spared, and the message says what is checked (#508).
+
+## 0.5.5 - 2026-12-03
+
+What changed since 0.5.4 (#420, #425, #427, #503):
+
+- Wrong answers in DuckDB v2.0.1's sqllogictest suite fall from 264 at 0.5.4 to 229 (the committed baseline, `docs/bench/sqllogictest-baseline.tsv`).
+- Deterministic mode refuses, at every thread count, a `LIMIT` over a `UNION` when a branch contains a DECIMAL cast (#503). The check is that broad: it also refuses casts that cannot overflow. Other expressions that can fail are not covered, so deterministic mode is not yet repeatable for every statement (#508).
 - `test/sql/cte`: wrong answers fall from 8 to 0 and errors from 166 to 54, `USING KEY` and `ORDER BY` or `LIMIT` on a recursive union being refused as DuckDB does (#425).
 - `test/sql/window`: a window that starts from a named one (`OVER (w ORDER BY x)`, `WINDOW b AS (a ...)`) keeps the base's `PARTITION BY` and `ORDER BY`, and overriding either, copying a window with a frame, a duplicate name or a missing base is DuckDB's error (#427).
 - `test/sql/window`: a frame's `EXCLUDE NO OTHERS` reads as the frame it follows; `EXCLUDE CURRENT ROW`, `GROUP` and `TIES` are refused by name (DuckDB's words for `lead`, `lag`, `row_number` and the rank functions) rather than as a syntax error (#427).
@@ -19,6 +26,10 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 - `ORDER BY` an INTERVAL orders as DuckDB compares: `1 month` before `31 days`.
 - `length` of a list is its element count and `cardinality` its outer count; `epoch` of an INTERVAL counts a year as 365.25 days.
 - `list_has_any` and `list_has_all` of a NULL list are NULL and ignore NULL elements; `list_intersect` and `flatten` leave NULLs out.
+
+A receipt still verifies only on the release that made it. `corpus/receipts` and `demo/receipt.json`
+are regenerated for 0.5.5: every receipt's engine string and digest change; every statement, input
+and answer is unchanged.
 
 ## 0.5.4 - 2026-12-02
 
