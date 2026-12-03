@@ -398,3 +398,27 @@ fn concat_of_lists_is_refused_not_written_as_text() {
         vec![json!({"c": "a1b", "l": "[1, 2]"})]
     );
 }
+
+/// A STRUCT cast to field names that differ from the source's only in case is refused
+/// (test/sql/types/struct/struct_named_cast.test:17). Arrow matched names exactly and filled the
+/// field it did not find with NULL, `{'b': 84, 'A': NULL}` for `{'b': 84, 'A': [1, 2, 3]}`. A cast
+/// by exact names answers as before.
+#[test]
+fn struct_cast_to_names_in_another_case_is_refused() {
+    let e = Engine::open_empty().unwrap();
+    let msg = error(
+        &e,
+        "SELECT {'a': ['1', '2', '3'], 'b': 84}::STRUCT(b INT, A INT[])",
+    );
+    assert!(
+        msg.contains("differ from its own in case is not supported here"),
+        "{msg}"
+    );
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT ({'a': 42, 'b': 84}::STRUCT(b INT, a INT)).b AS s"
+        ),
+        vec![json!({"s": 84})]
+    );
+}
