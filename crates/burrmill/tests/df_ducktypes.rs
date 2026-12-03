@@ -464,9 +464,9 @@ fn concat_of_lists_is_refused_not_written_as_text() {
     assert_eq!(
         rows(
             &e,
-            "SELECT concat('a', 1, 'b') AS c, list_concat([1], [2])::VARCHAR AS l"
+            "SELECT concat('a', 1, 'b') AS c, list_concat([1], [2])::VARCHAR AS l, concat([42])::VARCHAR AS one"
         ),
-        vec![json!({"c": "a1b", "l": "[1, 2]"})]
+        vec![json!({"c": "a1b", "l": "[1, 2]", "one": "[42]"})]
     );
 }
 

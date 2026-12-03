@@ -4620,10 +4620,15 @@ fn concat_of_lists(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
             Expr::Cast(c) => c.expr.as_ref(),
             a => a,
         };
-        if matches!(
+        let list = matches!(
             a.get_type(schema)?,
             DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(..)
-        ) {
+        );
+        if list && f.args.len() == 1 {
+            // The one list is the answer, as DuckDB's `concat([42])` is `[42]`.
+            return Ok(Transformed::yes(a.clone()));
+        }
+        if list {
             return plan_err!(
                 "concat of a list is not supported here; list_concat or || joins lists"
             );
