@@ -5102,6 +5102,11 @@ fn compare_inner(
     // will not keep, and the cast would round its fractions away.
     let exact_avg = |args: &mut Vec<Expr>| -> DFResult<bool> {
         match args.as_mut_slice() {
+            // `avg(NULL)` is a NULL DOUBLE; DataFusion has no average of the NULL type.
+            [a] if a.get_type(schema)? == DataType::Null => {
+                *a = Expr::Cast(Cast::new(Box::new(a.clone()), DataType::Float64));
+                Ok(true)
+            }
             [a] if plainly_integer(a, schema)? => {
                 *a = Expr::Cast(Cast::new(Box::new(a.clone()), DataType::Decimal128(38, 0)));
                 Ok(true)
