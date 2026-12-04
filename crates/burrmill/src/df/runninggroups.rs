@@ -5,11 +5,13 @@
 //! the hash repartition and the final aggregate hash them again. DuckDB streams the same scan: the
 //! key only moves forward, so the open group is the only one that has to be remembered.
 //!
-//! A file proves that order in one of two ways. Parquet `sorting_columns` says a row group was
-//! written sorted, and each row group's minimum and maximum then have to follow the same order.
-//! Without that metadata the column is read once and checked; the answer is kept against the file's
-//! path, length and modification time, so a later statement does not read it again. Files that are
-//! not in that order stay on the hash aggregate.
+//! A file proves that order in one of two ways. Every row group declares the same leading
+//! ascending sort on the column and a null count of zero, and each row group's minimum and
+//! maximum follow that order. Min and max leave nulls out, so a null count above zero is not
+//! decided from the footer. Without that metadata the column is read once and checked, and a
+//! null fails the check. The answer is kept against the file's path, length and modification
+//! time, so a later statement does not read it again. Files that are not in that order stay on
+//! the hash aggregate.
 //!
 //! Files are handed to the scan in contiguous ranges of the key, and the scan is told to keep that
 //! assignment: work stealing or a byte-range split would put one order's rows on two partitions
@@ -24,7 +26,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll, Waker};
 
@@ -99,6 +101,7 @@ struct Held {
 struct Gate {
     n: usize,
     done: AtomicUsize,
+    failed: AtomicBool,
     held: Mutex<Vec<Held>>,
     waiters: Mutex<Vec<Waker>>,
 }
@@ -108,6 +111,7 @@ impl Gate {
         Self {
             n,
             done: AtomicUsize::new(0),
+            failed: AtomicBool::new(false),
             held: Mutex::new(Vec::new()),
             waiters: Mutex::new(Vec::new()),
         }
@@ -121,26 +125,91 @@ impl Gate {
                 .extend(groups);
         }
         self.done.fetch_add(1, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// One partition stopped before it could hand in its boundary groups. The last partition
+    /// is waiting on every range, so this counts as that partition's check-in and wakes it
+    /// with an error instead of a merge of the groups that did arrive.
+    fn fail(&self) {
+        self.failed.store(true, Ordering::SeqCst);
+        self.done.fetch_add(1, Ordering::SeqCst);
+        self.wake();
+    }
+
+    fn wake(&self) {
         let waiters = std::mem::take(&mut *self.waiters.lock().unwrap_or_else(|e| e.into_inner()));
         for w in waiters {
             w.wake();
         }
     }
 
-    fn poll(&self, cx: &mut Context<'_>) -> Poll<Vec<Held>> {
+    fn poll(&self, cx: &mut Context<'_>) -> Poll<Result<Vec<Held>>> {
+        if let Some(err) = self.stopped() {
+            return Poll::Ready(Err(err));
+        }
         if self.done.load(Ordering::SeqCst) == self.n {
-            let held = std::mem::take(&mut *self.held.lock().unwrap_or_else(|e| e.into_inner()));
-            return Poll::Ready(held);
+            return Poll::Ready(self.take_held());
         }
         self.waiters
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(cx.waker().clone());
+        if let Some(err) = self.stopped() {
+            return Poll::Ready(Err(err));
+        }
         if self.done.load(Ordering::SeqCst) == self.n {
-            let held = std::mem::take(&mut *self.held.lock().unwrap_or_else(|e| e.into_inner()));
-            Poll::Ready(held)
+            Poll::Ready(self.take_held())
         } else {
             Poll::Pending
+        }
+    }
+
+    fn stopped(&self) -> Option<DataFusionError> {
+        self.failed.load(Ordering::SeqCst).then(|| {
+            DataFusionError::Execution(
+                "a sorted group-by stopped before every range finished".into(),
+            )
+        })
+    }
+
+    fn take_held(&self) -> Result<Vec<Held>> {
+        if let Some(err) = self.stopped() {
+            return Err(err);
+        }
+        Ok(std::mem::take(
+            &mut *self.held.lock().unwrap_or_else(|e| e.into_inner()),
+        ))
+    }
+}
+
+/// Checks this partition in with the gate. Dropped unreleased — an error, or the stream being
+/// cancelled before it finishes — the gate is failed, so the last partition does not wait out
+/// the query.
+struct Ticket {
+    gate: Option<Arc<Gate>>,
+}
+
+impl Ticket {
+    fn new(gate: Option<Arc<Gate>>) -> Self {
+        Self { gate }
+    }
+
+    fn empty() -> Self {
+        Self { gate: None }
+    }
+
+    fn release(&mut self, groups: Vec<Held>) {
+        if let Some(gate) = self.gate.take() {
+            gate.register(groups);
+        }
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if let Some(gate) = self.gate.take() {
+            gate.fail();
         }
     }
 }
@@ -508,28 +577,39 @@ fn read_proof(path: &str, column: &str) -> Option<Proof> {
     })
 }
 
-/// `sorting_columns` names this column as the leading ascending key, and the row-group statistics
-/// follow. That is the writer's promise that each row group is sorted, plus the check that the row
-/// groups themselves are in that order, so the file is not read.
+/// Every row group names this column as its leading ascending sort, reports no nulls in it, and
+/// the row-group minima and maxima follow. That is the writer's promise that each row group is
+/// sorted, plus the check that the row groups themselves are in that order, so the file is not
+/// read. Min and max exclude nulls, so a positive null count — or a row group that does not
+/// declare the same sort — is not decided here. The column is then read, and a null there is
+/// unsorted.
 fn ends_from_metadata(builder: &ParquetRecordBatchReaderBuilder<File>, idx: usize) -> Option<Ends> {
-    let meta = builder.metadata();
-    let groups = meta.row_groups();
+    let groups = builder.metadata().row_groups();
     if groups.is_empty() {
         return None;
     }
-    let sorting = groups.first()?.sorting_columns()?;
-    let leading = sorting.first()?;
-    if leading.column_idx as usize != idx || leading.descending {
-        return None;
-    }
+    let mut nulls_first = None;
     let mut first = None;
     let mut last = None;
     let mut prev_max: Option<ScalarValue> = None;
     for group in groups {
+        let sorting = group.sorting_columns()?;
+        let leading = sorting.first()?;
+        if leading.column_idx as usize != idx || leading.descending {
+            return None;
+        }
+        match nulls_first {
+            None => nulls_first = Some(leading.nulls_first),
+            Some(same) if same != leading.nulls_first => return None,
+            Some(_) => {}
+        }
         if idx >= group.num_columns() {
             return None;
         }
         let stats = group.column(idx).statistics()?;
+        if stats.null_count_opt() != Some(0) {
+            return None;
+        }
         let (min, max) = stat_ends(stats)?;
         if let Some(prev) = &prev_max
             && cmp_value(prev, &min)? == std::cmp::Ordering::Greater
@@ -800,6 +880,9 @@ impl ExecutionPlan for RunningGroupsExec {
         if partition >= self.withhold.len() {
             return exec_err!("RunningGroupsExec partition {partition} is out of range");
         }
+        // Armed before the child is started. An error here, or the stream being dropped before
+        // it checks in, fails the gate so the last partition is not left waiting.
+        let ticket = Ticket::new(self.gate.clone());
         let input = self.input.execute(partition, Arc::clone(&context))?;
         let accs = self
             .aggr_expr
@@ -812,6 +895,7 @@ impl ExecutionPlan for RunningGroupsExec {
             .try_grow(64 * 1024)
             .map_err(|e| e.context("a sorted group-by's open group"))?;
         let baseline = BaselineMetrics::new(&self.metrics, partition);
+        let merges = self.gate.is_some() && partition + 1 == self.withhold.len();
         let stream = RunningStream {
             input,
             group_expr: self.group_expr.clone(),
@@ -829,8 +913,8 @@ impl ExecutionPlan for RunningGroupsExec {
             reservation,
             baseline,
             gate: self.gate.clone(),
-            partition,
-            partitions: self.withhold.len(),
+            ticket,
+            merges,
             phase: Phase::Read,
         };
         Ok(Box::pin(RecordBatchStreamAdapter::new(
@@ -884,8 +968,9 @@ struct RunningStream {
     reservation: MemoryReservation,
     baseline: BaselineMetrics,
     gate: Option<Arc<Gate>>,
-    partition: usize,
-    partitions: usize,
+    ticket: Ticket,
+    /// This partition combines the boundary groups once every range has checked in.
+    merges: bool,
     phase: Phase,
 }
 
@@ -1028,17 +1113,19 @@ impl RunningStream {
     fn finish(&mut self) -> Result<()> {
         self.drain(false)?;
         self.charge()?;
-        if let Some(gate) = &self.gate {
-            gate.register(std::mem::take(&mut self.held));
-            if self.partition + 1 == self.partitions {
-                self.phase = Phase::Wait;
-            } else {
-                self.phase = Phase::Done;
-            }
+        self.ticket.release(std::mem::take(&mut self.held));
+        self.phase = if self.merges {
+            Phase::Wait
         } else {
-            self.phase = Phase::Done;
-        }
+            Phase::Done
+        };
         Ok(())
+    }
+
+    /// The partition stopped before [`Ticket::release`]. Dropping the ticket fails the gate now,
+    /// rather than when the scheduler eventually drops this stream.
+    fn abandon(&mut self) {
+        drop(std::mem::replace(&mut self.ticket, Ticket::empty()));
     }
 
     fn merge_held(&mut self, held: Vec<Held>) -> Result<()> {
@@ -1179,22 +1266,31 @@ impl Stream for RunningStream {
                         continue;
                     };
                     match gate.poll(cx) {
-                        Poll::Ready(held) => match this.merge_held(held) {
+                        Poll::Ready(Ok(held)) => match this.merge_held(held) {
                             Ok(()) => continue,
                             Err(e) => return Poll::Ready(Some(Err(e))),
                         },
+                        Poll::Ready(Err(e)) => {
+                            this.phase = Phase::Done;
+                            return Poll::Ready(Some(Err(e)));
+                        }
                         Poll::Pending => return Poll::Pending,
                     }
                 }
                 Phase::Read => match this.input.as_mut().poll_next(cx) {
                     Poll::Ready(Some(Ok(batch))) => {
                         if let Err(e) = this.consume(batch) {
+                            this.abandon();
                             return Poll::Ready(Some(Err(e)));
                         }
                     }
-                    Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
+                    Poll::Ready(Some(Err(e))) => {
+                        this.abandon();
+                        return Poll::Ready(Some(Err(e)));
+                    }
                     Poll::Ready(None) => {
                         if let Err(e) = this.finish() {
+                            this.abandon();
                             return Poll::Ready(Some(Err(e)));
                         }
                     }
@@ -1262,5 +1358,65 @@ impl RunningStream {
         self.pending.push_back(batch);
         self.phase = Phase::Done;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::Wake;
+    use std::thread::Thread;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    struct Park(Thread);
+
+    impl Wake for Park {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    /// Poll until the gate opens or two seconds pass. A partition that never checks in used to
+    /// leave this wait pending for the rest of the query.
+    fn wait_for(gate: &Gate) -> Result<Vec<Held>> {
+        let waker = Waker::from(Arc::new(Park(std::thread::current())));
+        let mut cx = Context::from_waker(&waker);
+        let start = Instant::now();
+        loop {
+            match gate.poll(&mut cx) {
+                Poll::Ready(result) => return result,
+                Poll::Pending if start.elapsed() > Duration::from_secs(2) => {
+                    panic!("the last partition was still waiting on the gate");
+                }
+                Poll::Pending => std::thread::park_timeout(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    #[test]
+    fn an_error_before_register_releases_the_gate() {
+        let gate = Arc::new(Gate::new(2));
+        let waiting = Arc::clone(&gate);
+        let handle = std::thread::spawn(move || wait_for(&waiting));
+        // The other partition errors, or is cancelled, before `Ticket::release`.
+        drop(Ticket::new(Some(gate)));
+        match handle.join().unwrap() {
+            Err(err) => {
+                let err = err.to_string();
+                assert!(err.contains("stopped before every range finished"), "{err}");
+            }
+            Ok(_) => panic!("the gate merged after a partition failed"),
+        }
+    }
+
+    #[test]
+    fn every_partition_checking_in_opens_the_gate() {
+        let gate = Arc::new(Gate::new(2));
+        gate.register(Vec::new());
+        let waiting = Arc::clone(&gate);
+        let handle = std::thread::spawn(move || wait_for(&waiting));
+        gate.register(Vec::new());
+        assert!(handle.join().unwrap().unwrap().is_empty());
     }
 }
