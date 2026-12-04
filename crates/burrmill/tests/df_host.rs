@@ -746,7 +746,7 @@ fn a_sort_over_budget_spills_into_the_given_directory_only() {
 }
 
 /// nuthatch #1650: a batch is in no pool, so one of wide cells waiting behind the caller's is
-/// memory nothing accounts for.
+/// memory nothing accounts for. The range is two budgeted batches of 8,192.
 #[test]
 fn nothing_is_built_behind_a_wide_batch_the_caller_holds() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -770,7 +770,7 @@ fn nothing_is_built_behind_a_wide_batch_the_caller_holds() {
     let mut seen = 0;
     engine
         .sql_for_each(
-            "SELECT t_wide(CAST(range AS VARCHAR)) FROM range(8192)",
+            "SELECT t_wide(CAST(range AS VARCHAR)) FROM range(16384)",
             |b| {
                 seen += b.num_rows();
                 // Long enough for a statement reading ahead to have built its next batch.

@@ -206,17 +206,24 @@ fn scanned_rows(e: &Engine, table: &str, sql: &str) -> usize {
         .sum()
 }
 
-/// #97: a filter every reader of a shared subquery applies reaches inside it.
+/// #97: a filter every reader of a shared subquery applies reaches inside it. `id` is not a sort
+/// column, so the equality is not a row filter: the scan emits every row and the filter above
+/// keeps `a`.
 #[test]
 fn a_filter_every_reader_applies_reaches_the_shared_scan() {
     let (_t, e) = engine();
     let sql = "SELECT x.id, y.n FROM placed x JOIN placed y ON x.id = y.id WHERE x.id = 'a'";
     assert_eq!(rows(&e, sql), vec!["a|2"]);
-    assert_eq!(
-        scanned_rows(&e, "place", sql),
-        2,
-        "the shared scan read every id"
+    let plan = rows(&e, &format!("EXPLAIN ANALYZE {sql}")).join("\n");
+    let scan = plan
+        .lines()
+        .find(|l| l.contains("DataSourceExec") && l.contains("place-"))
+        .unwrap_or_else(|| panic!("no place scan\n{plan}"));
+    assert!(
+        scan.contains('a'),
+        "the shared filter did not reach the scan:\n{scan}"
     );
+    assert_eq!(scanned_rows(&e, "place", sql), 4, "{scan}");
 }
 
 /// #99: a repeated subquery holding a window, and no aggregate, was computed at every reach.

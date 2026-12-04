@@ -256,14 +256,18 @@ fn window(mut w: WindowFunction, schema: &DFSchema) -> Result<Transformed<Expr>>
 
 /// A LIMIT over a UNION may stop before it reads every branch, and how soon depends on how many
 /// partitions read at once, so a branch that can fail is reached at some thread counts and not
-/// others. A statement whose UNION branch holds an expression that can fail on a value of the
-/// rows is refused at every thread count rather than answered at some: a cast that can narrow or
-/// parse (to DECIMAL, a narrower integer, DATE, ...) or exact integer or DECIMAL arithmetic. A
-/// cast that widens cannot fail and is spared, as is float arithmetic.
+/// others. A subquery is part of the branch: `id IN (SELECT CAST(big AS INT) ...)` builds the
+/// cast before the LIMIT can stop that branch, and at eight threads the cast failed on one run
+/// in twenty and answered on the rest. A statement whose UNION branch holds an expression that
+/// can fail on a value of the rows, in the branch or in a subquery of it, is refused at every
+/// thread count rather than answered at some: a cast that can narrow or parse (to DECIMAL, a
+/// narrower integer, DATE, ...) or exact integer or DECIMAL arithmetic. A cast that widens cannot
+/// fail and is spared, as is float arithmetic.
 fn limit_reads_every_branch(input: &LogicalPlan) -> Result<()> {
     fn can_fail(p: &LogicalPlan) -> Result<bool> {
         let mut found = false;
-        p.apply(|n| {
+        // `apply` does not enter a subquery. The cast in `IN (SELECT CAST(...))` is one.
+        p.apply_with_subqueries(|n| {
             let schema = input_schema(n);
             n.apply_expressions(|e| {
                 found |= e.exists(|x| Ok(expr_can_fail(x, &schema)))?;

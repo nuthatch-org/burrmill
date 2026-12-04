@@ -136,11 +136,13 @@ fn a_fold_is_held_to_the_budget_or_left_to_an_aggregate_that_spills() {
     assert!(grew < 4 * BUDGET, "grew the heap by {grew} bytes");
 
     // With a spill directory the fold is not substituted, and DataFusion's aggregate answers the
-    // same million parties within a budget the fold could not fit, byte for byte.
+    // same million parties within a budget the fold could not fit, byte for byte. A budgeted
+    // batch is 8,192 rows, so the spilling aggregate needs room for a larger batch than it did
+    // at 2,048; six times the fold's budget is that room.
     let spill = tmp.path().join("spill");
     std::fs::create_dir(&spill).unwrap();
     let ordered = format!("{FOLD} ORDER BY addr");
-    let e = budgeted(&large, 4 * BUDGET, Some(&spill));
+    let e = budgeted(&large, 6 * BUDGET, Some(&spill));
     let plan = format!("{:?}", e.sql(&format!("EXPLAIN {ordered}")).unwrap());
     assert!(!plan.contains("OwnedSignedFold"), "substituted:\n{plan}");
     let before = LIVE.load(Ordering::Relaxed);
@@ -151,7 +153,7 @@ fn a_fold_is_held_to_the_budget_or_left_to_an_aggregate_that_spills() {
     let grew = PEAK.load(Ordering::Relaxed) - before;
     eprintln!(
         "spilling aggregate at {} MiB: grew the heap by {grew} bytes",
-        (4 * BUDGET) >> 20
+        (6 * BUDGET) >> 20
     );
     let got = e.sql(&ordered).unwrap();
     let want = Engine::open_segments(&large)
