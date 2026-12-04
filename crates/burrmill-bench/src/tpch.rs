@@ -7,7 +7,9 @@
 //! bytes (2 GiB), `QUERIES` as `1,6,15` (all), `DFCLI=<path to datafusion-cli>`.
 //!
 //! `SPILL=<dir>` gives Burrmill's budget a spill directory there, capped at `SPILL_CAP` bytes (500
-//! GiB), and the table then gives the most the directory held during a query. `ENGINE=burrmill` or
+//! GiB), and the table then gives the most the directory held during a query. Unset, the budget
+//! spills to a temporary directory: TPC-H Q21 at SF10 does not fit in the default 2 GiB with
+//! nowhere to spill. `SPILL=off` refuses instead. `ENGINE=burrmill` or
 //! `duckdb` runs one engine alone, comparing nothing, so the peak RSS printed for it is its own:
 //! the high-water mark is reset before each query (`/proc/self/clear_refs`), but what one engine's
 //! allocator kept would count against the other. `ANALYZE=1` prints Burrmill's `EXPLAIN ANALYZE`
@@ -180,7 +182,21 @@ pub fn run() -> anyhow::Result<()> {
     let runs = crate::env_usize("RUNS", 3);
     let budget = crate::env_usize("BUDGET", 2 << 30);
     let dfcli_bin = std::env::var("DFCLI").ok();
-    let spill = std::env::var("SPILL").ok().map(PathBuf::from);
+    let spill_env = std::env::var("SPILL").ok();
+    let spill_off = spill_env.as_deref() == Some("off");
+    // Held for the run: DataFusion writes under it, and dropping it removes the directory.
+    let spill_tmp = if spill_env.is_none() {
+        Some(tempfile::tempdir().map_err(|e| anyhow::anyhow!("spill directory: {e}"))?)
+    } else {
+        None
+    };
+    let spill = if spill_off {
+        None
+    } else {
+        spill_env
+            .map(PathBuf::from)
+            .or_else(|| spill_tmp.as_ref().map(|d| d.path().to_path_buf()))
+    };
     let spill_cap = crate::env_usize("SPILL_CAP", 500 << 30) as u64;
     let engine_only = std::env::var("ENGINE").unwrap_or_else(|_| "both".into());
     let (run_duck, run_burr) = match engine_only.as_str() {
