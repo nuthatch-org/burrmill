@@ -6,7 +6,8 @@
 //! a [`SharedDefs`] node at the root, and each occurrence becomes a [`SharedRef`] reading one
 //! cache: the first consumer computes the batches and the others read them. Nothing passes a
 //! reference from above, so every reader sees the same answer. What a cache holds is charged to the
-//! pool; one that does not fit is not kept, and each reader computes the subquery itself.
+//! pool; one that does not fit is not kept, and each reader computes the subquery itself, one reader
+//! at a time so the copies are not all in the pool together.
 //!
 //! Every copy had been analysed, optimised and planned again, so planning grew with how often a view
 //! was reached rather than with the statement (#92). The analyzer's rules after this one run through
@@ -63,6 +64,24 @@ struct State {
     /// The disjunction of the readers' filters already put on the definition, so a later pass
     /// does not put it there again.
     pushed: Mutex<Option<Expr>>,
+    /// Readers of a definition the pool would not hold each run it, and they take this one at a
+    /// time. Together, an 8,192-row batch of a wide column from each of them crosses the budget
+    /// when any one of them would fit.
+    rebuild: RebuildGate,
+}
+
+/// One permit for [`State::rebuild`]. Created on first use so [`State`] can stay `Default`.
+#[derive(Default)]
+struct RebuildGate(std::sync::OnceLock<Arc<tokio::sync::Mutex<()>>>);
+
+impl RebuildGate {
+    async fn permit(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.0
+            .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+            .lock_owned()
+            .await
+    }
 }
 
 /// What the first reader kept for the others.
@@ -1313,8 +1332,20 @@ impl ExecutionPlan for SharedExec {
                     ),
                 )),
                 // A `RepartitionExec` runs once per partition, and `hold` already ran this one.
-                // One partition reads the run whole, through a bounded coalesce.
-                Held::TooBig if partition == 0 => execute_stream(reset_plan_states(plan)?, ctx)?,
+                // One partition reads the run whole, through a bounded coalesce. The permit is
+                // held until this stream ends, so a second reader waits out the first.
+                Held::TooBig if partition == 0 => {
+                    let permit = state.rebuild.permit().await;
+                    let inner = execute_stream(reset_plan_states(plan)?, ctx)?;
+                    let schema = inner.schema();
+                    Box::pin(RecordBatchStreamAdapter::new(
+                        schema,
+                        Gated {
+                            inner,
+                            _permit: permit,
+                        },
+                    ))
+                }
                 Held::TooBig => Box::pin(RecordBatchStreamAdapter::new(
                     plan.schema(),
                     futures::stream::empty(),
@@ -1330,6 +1361,23 @@ impl ExecutionPlan for SharedExec {
             Arc::clone(&self.schema),
             stream,
         )))
+    }
+}
+
+/// Holds `permit` for as long as the rebuild stream is alive.
+struct Gated {
+    inner: SendableRecordBatchStream,
+    _permit: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl futures::Stream for Gated {
+    type Item = Result<RecordBatch>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.get_mut().inner.as_mut().poll_next(cx)
     }
 }
 
