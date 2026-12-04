@@ -302,7 +302,7 @@ fn builds_larger(build: &Arc<dyn ExecutionPlan>, probe: &Arc<dyn ExecutionPlan>)
 
 /// The bytes `p` reads, [`bytes_read`], cut by each filter between it and its scans to the share
 /// [`kept`] guesses that filter keeps; `None` if a scan cannot be measured.
-fn bytes_kept(p: &Arc<dyn ExecutionPlan>) -> Option<u64> {
+pub(super) fn bytes_kept(p: &Arc<dyn ExecutionPlan>) -> Option<u64> {
     if let Some(f) = p.downcast_ref::<FilterExec>() {
         let groups = if having(f.input()) {
             HAVING_GROUPS

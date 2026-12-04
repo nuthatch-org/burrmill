@@ -11,6 +11,7 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 ## Unreleased
 
 - A budgeted statement reads 8,192-row batches, DataFusion's own, where it read 2,048. The pool charges each batch for the bytes it holds, so a larger batch is a larger reservation and a statement still stops at its budget.
+- A Parquet scan evaluates its predicate in the reader only when that filter should drop most rows before the other columns are decoded: a dynamic filter from a small build side, a join filter that reaches the scan through another join from a build at most an eighth of the scan, a direct join's filter that spares a text column, or an equality or range on the scan's leading sort column. Other predicates stay on the filter above the scan. Row groups and pages are still pruned from statistics.
 
 ## 0.5.6 - 2026-12-04
 
