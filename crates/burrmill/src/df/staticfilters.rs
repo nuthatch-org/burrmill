@@ -124,6 +124,7 @@ fn probed_scan(p: &Arc<dyn ExecutionPlan>) -> Option<&Arc<dyn ExecutionPlan>> {
         return Some(p);
     }
     if p.is::<FilterExec>()
+        || p.is::<super::progressive::ProgressiveFilterExec>()
         || p.is::<ProjectionExec>()
         || p.is::<RepartitionExec>()
         || p.is::<CoalescePartitionsExec>()
