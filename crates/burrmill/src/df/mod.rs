@@ -90,6 +90,7 @@ mod names;
 mod nestedorder;
 mod ordered_agg;
 mod printf;
+mod progressive;
 mod rangebounds;
 mod rangejoin;
 mod regr;
@@ -1219,6 +1220,7 @@ fn scans(p: &Arc<dyn datafusion_physical_plan::ExecutionPlan>) -> Result<u64> {
         "OwnedSignedFoldExec" => 1,
         "ProjectionExec"
         | "FilterExec"
+        | "ProgressiveFilterExec"
         | "HashJoinExec"
         | "SortMergeJoinExec"
         | "CrossJoinExec"

@@ -791,6 +791,9 @@ impl MiniSession {
                 Arc::new(super::staticfilters::StaticRowFilters),
                 Arc::new(super::smallinputs::SmallInputs),
                 Arc::new(super::heldinput::HeldInput),
+                // After the filters a scan will hold have been chosen, so this replaces the
+                // `FilterExec` that evaluates them, including one lifted out of the reader.
+                Arc::new(super::progressive::ProgressiveFilters),
             ])
             // Only a bounded pool charges the views; unbounded, the copy buys nothing.
             .chain(budget.is_some().then(|| {

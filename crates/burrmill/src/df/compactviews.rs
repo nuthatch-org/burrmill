@@ -141,6 +141,8 @@ fn has_views(p: &Arc<dyn ExecutionPlan>) -> bool {
 fn bloats(p: &Arc<dyn ExecutionPlan>) -> bool {
     p.downcast_ref::<RepartitionExec>().is_some()
         || p.downcast_ref::<FilterExec>().is_some()
+        || p.downcast_ref::<super::progressive::ProgressiveFilterExec>()
+            .is_some()
         || p.downcast_ref::<HashJoinExec>().is_some()
         || p.downcast_ref::<NestedLoopJoinExec>().is_some()
         || p.downcast_ref::<SortMergeJoinExec>().is_some()
