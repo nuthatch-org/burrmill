@@ -13,6 +13,7 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 - A budgeted statement reads 8,192-row batches, DataFusion's own, where it read 2,048. The pool charges each batch for the bytes it holds, so a larger batch is a larger reservation and a statement still stops at its budget.
 - A Parquet scan evaluates its predicate in the reader only when that filter should drop most rows before the other columns are decoded: a dynamic filter from a small build side, a join filter that reaches the scan through another join from a build at most an eighth of the scan, a direct join's filter that spares a text column, or an equality or range on the scan's leading sort column. Other predicates stay on the filter above the scan. Row groups and pages are still pruned from statistics.
 - `burrmill-bench tpch` spills to a temporary directory unless `SPILL` is a path or `SPILL=off`. TPC-H Q21 at SF10 does not fit in the default 2 GiB budget with nowhere to spill; with a directory it does, as a sort-merge join.
+- Deterministic mode refuses a `LIMIT` over a `UNION` whose branch holds a failing cast or exact arithmetic inside a subquery (`IN (SELECT CAST(big AS INT) ...)`), not only in the branch itself. The subquery is built before the limit can stop the branch, so at eight threads the cast failed on one run and answered on the rest.
 
 ## 0.5.6 - 2026-12-04
 
