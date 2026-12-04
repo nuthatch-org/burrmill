@@ -4,13 +4,17 @@
 //! combined answer has to match one thread, which sees the key whole, and an unordered file stays
 //! on the hash aggregate.
 
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use arrow::array::{Array, ArrayRef, Int64Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, Engine};
+use parquet::file::metadata::{ParquetMetaDataReader, ParquetMetaDataWriter, SortingColumn};
+use parquet::file::properties::WriterProperties;
 
 fn write(dir: &Path, name: &str, k: Vec<i64>, v: Vec<i64>) {
     let schema = Arc::new(Schema::new(vec![
@@ -58,11 +62,12 @@ fn rows(e: &Engine, sql: &str) -> Vec<Vec<String>> {
             out.push(
                 cols.iter()
                     .map(|c| {
-                        c.as_any()
-                            .downcast_ref::<StringArray>()
-                            .unwrap()
-                            .value(i)
-                            .to_string()
+                        let s = c.as_any().downcast_ref::<StringArray>().unwrap();
+                        if s.is_null(i) {
+                            "NULL".to_string()
+                        } else {
+                            s.value(i).to_string()
+                        }
                     })
                     .collect(),
             );
@@ -126,6 +131,233 @@ fn an_unsorted_file_keeps_the_hash_aggregate() {
             vec!["1".to_string(), "4".to_string(), "1".to_string()],
             vec!["2".to_string(), "6".to_string(), "2".to_string()],
             vec!["3".to_string(), "6".to_string(), "1".to_string()],
+        ]
+    );
+}
+
+const SQL_NULLS: &str =
+    "SELECT k, sum(v) AS s, count(v) AS c FROM t GROUP BY k ORDER BY k NULLS FIRST";
+
+fn write_nulls(dir: &Path, name: &str, k: Vec<Option<i64>>, v: Vec<i64>, sorting: bool) {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, true),
+        Field::new("v", DataType::Int64, false),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(Int64Array::from(k)) as ArrayRef,
+            Arc::new(Int64Array::from(v)),
+        ],
+    )
+    .unwrap();
+    let props = sorting.then(|| {
+        WriterProperties::builder()
+            .set_sorting_columns(Some(vec![SortingColumn {
+                column_idx: 0,
+                descending: false,
+                nulls_first: true,
+            }]))
+            .build()
+    });
+    let f = std::fs::File::create(dir.join(format!("t-{name}.parquet"))).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(f, schema, props).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+}
+
+#[test]
+fn null_keys_stay_on_the_hash_aggregate() {
+    // One null group, whether or not the writer declared the sort. Min/max leave the nulls out,
+    // so two files would each emit their own null group if that metadata were trusted.
+    let cases = [
+        (false, 1, "no sorting_columns, one file"),
+        (true, 1, "sorting_columns, one file"),
+        (false, 2, "no sorting_columns, two files"),
+        (true, 2, "sorting_columns, two files"),
+    ];
+    for (sorting, files, label) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        write_nulls(
+            dir.path(),
+            "a",
+            vec![None, None, Some(1)],
+            vec![10, 5, 3],
+            sorting,
+        );
+        if files == 2 {
+            write_nulls(dir.path(), "b", vec![None, Some(2)], vec![4, 7], sorting);
+        }
+        let e = engine(dir.path(), 4);
+        let p = plan(&e, SQL_NULLS);
+        assert!(
+            !p.contains("RunningGroupsExec"),
+            "{label} was streamed:\n{p}"
+        );
+        let got = rows(&e, SQL_NULLS);
+        let expect = if files == 1 {
+            vec![
+                vec!["NULL".to_string(), "15".to_string(), "2".to_string()],
+                vec!["1".to_string(), "3".to_string(), "1".to_string()],
+            ]
+        } else {
+            vec![
+                vec!["NULL".to_string(), "19".to_string(), "3".to_string()],
+                vec!["1".to_string(), "3".to_string(), "1".to_string()],
+                vec!["2".to_string(), "7".to_string(), "1".to_string()],
+            ]
+        };
+        assert_eq!(got, expect, "{label}");
+    }
+}
+
+/// Two row groups, both written with the key as the leading sort. `change` replaces the second
+/// group's declaration. The values are 1, 2, 4, 2: the row-group ranges still look ordered, so
+/// trusting only the first group's sort would stream the key and split 2.
+fn write_two_groups(dir: &Path, change: Option<Vec<SortingColumn>>) {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, false),
+        Field::new("v", DataType::Int64, false),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(Int64Array::from(vec![1_i64, 2, 4, 2])) as ArrayRef,
+            Arc::new(Int64Array::from(vec![10_i64, 1, 3, 4])),
+        ],
+    )
+    .unwrap();
+    let props = WriterProperties::builder()
+        .set_max_row_group_row_count(Some(2))
+        .set_sorting_columns(Some(vec![SortingColumn {
+            column_idx: 0,
+            descending: false,
+            nulls_first: false,
+        }]))
+        .build();
+    let path = dir.join("t-a.parquet");
+    let f = std::fs::File::create(&path).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(f, schema, Some(props)).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+
+    let bytes = std::fs::read(&path).unwrap();
+    let meta = ParquetMetaDataReader::new()
+        .parse_and_finish(&std::fs::File::open(&path).unwrap())
+        .unwrap();
+    let mut builder = meta.into_builder();
+    let mut groups = builder.take_row_groups();
+    assert_eq!(groups.len(), 2, "the writer did not split the row groups");
+    let second = groups.pop().unwrap();
+    groups.push(
+        second
+            .into_builder()
+            .set_sorting_columns(change)
+            .build()
+            .unwrap(),
+    );
+    let _ = builder.take_column_index();
+    let _ = builder.take_offset_index();
+    let meta = builder.set_row_groups(groups).build();
+    let n = bytes.len();
+    let footer = u32::from_le_bytes(bytes[n - 8..n - 4].try_into().unwrap()) as usize;
+    let mut out = std::fs::File::create(&path).unwrap();
+    out.write_all(&bytes[..n - footer - 8]).unwrap();
+    ParquetMetaDataWriter::new(&mut out, &meta)
+        .finish()
+        .unwrap();
+}
+
+#[test]
+fn a_later_row_group_without_the_same_sort_is_not_trusted() {
+    let expect = vec![
+        vec!["1".to_string(), "10".to_string(), "1".to_string()],
+        vec!["2".to_string(), "5".to_string(), "2".to_string()],
+        vec!["4".to_string(), "3".to_string(), "1".to_string()],
+    ];
+    for (change, label) in [
+        (None, "the later row group declares no sort"),
+        (
+            Some(vec![SortingColumn {
+                column_idx: 0,
+                descending: true,
+                nulls_first: false,
+            }]),
+            "the later row group sorts descending",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_two_groups(dir.path(), change);
+        let e = engine(dir.path(), 2);
+        let p = plan(&e, SQL);
+        assert!(
+            !p.contains("RunningGroupsExec"),
+            "{label} was streamed:\n{p}"
+        );
+        assert_eq!(rows(&e, SQL), expect, "{label}");
+    }
+}
+
+#[test]
+fn overlapping_files_keep_the_hash_aggregate() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a", vec![1, 3], vec![10, 1]);
+    write(dir.path(), "b", vec![2, 4], vec![20, 2]);
+    let e = engine(dir.path(), 4);
+    let p = plan(&e, SQL);
+    assert!(
+        !p.contains("RunningGroupsExec"),
+        "overlapping files were streamed:\n{p}"
+    );
+    assert_eq!(
+        rows(&e, SQL),
+        vec![
+            vec!["1".to_string(), "10".to_string(), "1".to_string()],
+            vec!["2".to_string(), "20".to_string(), "1".to_string()],
+            vec!["3".to_string(), "1".to_string(), "1".to_string()],
+            vec!["4".to_string(), "2".to_string(), "1".to_string()],
+        ]
+    );
+}
+
+#[test]
+fn a_rewritten_file_is_proved_again() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a", vec![1, 1, 2], vec![10, 5, 3]);
+    let e = engine(dir.path(), 2);
+    let p = plan(&e, SQL);
+    assert!(
+        p.contains("RunningGroupsExec"),
+        "the first write was hashed:\n{p}"
+    );
+    assert_eq!(
+        rows(&e, SQL),
+        vec![
+            vec!["1".to_string(), "15".to_string(), "2".to_string()],
+            vec!["2".to_string(), "3".to_string(), "1".to_string()],
+        ]
+    );
+    let path = dir.path().join("t-a.parquet");
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    write(dir.path(), "a", vec![2, 1, 2], vec![1, 4, 5]);
+    let later = Ord::max(SystemTime::now(), modified + Duration::from_secs(60));
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let e = engine(dir.path(), 2);
+    let p = plan(&e, SQL);
+    assert!(
+        !p.contains("RunningGroupsExec"),
+        "the rewritten file kept the old proof:\n{p}"
+    );
+    assert_eq!(
+        rows(&e, SQL),
+        vec![
+            vec!["1".to_string(), "4".to_string(), "1".to_string()],
+            vec!["2".to_string(), "6".to_string(), "2".to_string()],
         ]
     );
 }
