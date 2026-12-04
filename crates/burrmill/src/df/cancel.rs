@@ -24,6 +24,8 @@ use arrow::record_batch::RecordBatch;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion_common::{DataFusionError, Result};
+use datafusion_datasource::file_scan_config::FileScanConfig;
+use datafusion_datasource::source::DataSourceExec;
 use datafusion_execution::{SendableRecordBatchStream, TaskContext};
 use datafusion_expr::ColumnarValue;
 use datafusion_physical_expr::PhysicalExpr;
@@ -58,6 +60,13 @@ pub(super) struct CancelExec {
 
 /// A plan is made for one statement, so the first token set is the only one.
 type Slot = Arc<OnceLock<CancelToken>>;
+
+/// Whether `plan` is a file scan that must be read in the order its files were grouped.
+fn preserves_file_order(plan: &Arc<dyn ExecutionPlan>) -> bool {
+    plan.downcast_ref::<DataSourceExec>()
+        .and_then(|d| d.data_source().downcast_ref::<FileScanConfig>())
+        .is_some_and(|c| c.preserve_order)
+}
 
 /// The token of the statement `ctx` runs.
 pub(super) fn statement_token(ctx: &TaskContext) -> CancelToken {
@@ -141,6 +150,15 @@ impl ExecutionPlan for CancelExec {
     }
     fn children(&self) -> Vec<&Arc<dyn ExecutionPlan>> {
         vec![&self.inner]
+    }
+    /// A scan read in file order is a key range. Round-robin under it would split that range, so
+    /// the distribution pass must not add one to use the remaining threads.
+    fn benefits_from_input_partitioning(&self) -> Vec<bool> {
+        if preserves_file_order(&self.inner) {
+            vec![false]
+        } else {
+            vec![true]
+        }
     }
     fn apply_expressions(
         &self,
