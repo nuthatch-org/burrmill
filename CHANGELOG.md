@@ -10,9 +10,17 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
-- A correlated top-N list subquery for a constant or filtered outer key ranks only that key's rows: the semi join on the keys moves beneath the window, so one pool's top 5 swaps no longer sorts every swap row (#519). Only where the nodes it passes cannot fail or vary, and a window's functions are all `row_number`, `rank` or `dense_rank`; otherwise the plan is as before.
+## 0.5.6 - 2026-12-04
 
-- Deterministic mode refuses a LIMIT over a UNION whose branch holds any cast that can fail (DATE, INT, DECIMAL32/64/128/256, ...) or exact integer arithmetic (`+ - * %`), not only a DECIMAL128/256 cast: DATE, multiply overflow and modulo by zero answered at one thread and failed at two or more. A cast that widens is spared, and the message says what is checked (#508).
+What changed since 0.5.5 (#511, #520):
+
+- A correlated top-N list subquery for a constant or filtered outer key ranks only that key's rows: the semi join on the keys moves beneath the window, so one pool's top 5 swaps no longer sorts every swap row (#519). Only where the nodes it passes cannot fail or vary, and a window's functions are all `row_number`, `rank` or `dense_rank`; otherwise the plan is as before.
+- Deterministic mode refuses a LIMIT over a UNION whose branch holds any cast that can fail (DATE, INT, DECIMAL32/64/128/256, ...) or exact integer or DECIMAL arithmetic (`+ - * %`), not only a DECIMAL128/256 cast: DATE, multiply overflow and modulo by zero answered at one thread and failed at two or more. A cast that widens is spared, and the message says what is checked (#508). The guard is a deny-list of the functions known to fail, so a new fallible rewrite function could slip past it, and deterministic mode is not claimed to be repeatable for every statement.
+- Wrong answers in DuckDB v2.0.1's sqllogictest suite are unchanged at 229 (the committed baseline, `docs/bench/sqllogictest-baseline.tsv`).
+
+A receipt still verifies only on the release that made it. `corpus/receipts` and `demo/receipt.json`
+are regenerated for 0.5.6: every receipt's engine string and digest change; every statement, input
+and answer is unchanged.
 
 ## 0.5.5 - 2026-12-03
 
