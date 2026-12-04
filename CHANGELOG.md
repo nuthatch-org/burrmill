@@ -10,6 +10,8 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+- A budgeted statement reads 8,192-row batches, DataFusion's own, where it read 2,048. The pool charges each batch for the bytes it holds, so a larger batch is a larger reservation and a statement still stops at its budget.
+
 ## 0.5.6 - 2026-12-04
 
 What changed since 0.5.5 (#511, #520):
