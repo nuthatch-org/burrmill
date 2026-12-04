@@ -10,6 +10,8 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+- A correlated top-N list subquery for a constant or filtered outer key ranks only that key's rows: the semi join on the keys moves beneath the window, so one pool's top 5 swaps no longer sorts every swap row (#519). Only where the nodes it passes cannot fail or vary, and a window's functions are all `row_number`, `rank` or `dense_rank`; otherwise the plan is as before.
+
 - Deterministic mode refuses a LIMIT over a UNION whose branch holds any cast that can fail (DATE, INT, DECIMAL32/64/128/256, ...) or exact integer arithmetic (`+ - * %`), not only a DECIMAL128/256 cast: DATE, multiply overflow and modulo by zero answered at one thread and failed at two or more. A cast that widens is spared, and the message says what is checked (#508).
 
 ## 0.5.5 - 2026-12-03
