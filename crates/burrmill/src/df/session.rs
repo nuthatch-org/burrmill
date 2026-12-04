@@ -196,14 +196,15 @@ pub(super) fn budget_pool(memory_bytes: usize, spills: bool) -> Arc<dyn MemoryPo
 /// back (#383). Spillers leave a sixteenth of the pool ([`SPILL_RESERVE`]) free between them: a
 /// consumer that cannot spill fails at the first batch it cannot reserve, and TPC-H Q21 at SF30
 /// under 2 GiB had its spillers hold all but 31 KB, and a sort's merge, which reads its spilled
-/// runs back and cannot spill again, refused 32 KB for its next batch. And a repartition does not
+/// runs back and cannot spill again, refused 32 KB for its next batch. A repartition does not
 /// borrow: what it holds is batches for a partition whose reader has not started, as a sort-merge
 /// join's second input waits for its first to be sorted, and Q21's repartitions had borrowed 1.1 GB
 /// that way while a sort holding nothing could get no batch to sort. Past its share it spills.
 ///
 /// A spiller holding nothing, which has nothing to spill, may also take the reserve, within its
-/// share (#434): a sort starting or just spilled was refused its batch while the others' loans held
-/// all but one share, and refused its statement.
+/// share or for one request up to an eighth of the pool (#434): a sort starting or just spilled
+/// was refused its batch while the others' loans held all but one share, and refused its statement.
+/// At 8,192 rows that first batch is larger than the share of eight partitions.
 #[derive(Debug)]
 pub(super) struct LendingSpillPool {
     pool_size: usize,
@@ -235,6 +236,12 @@ impl LendingSpillPool {
 /// Spillers leave one part in this of a spilling pool free for consumers that cannot spill.
 const SPILL_RESERVE: usize = 16;
 
+/// A sort's merge reservation is at least this. A spill replay asks for its next batch on a
+/// reservation still under this, and that batch is at least this wide at 8,192 rows.
+/// [`Loans::spill_room`] subtracts a full sixteenth from the request; the free bytes are the
+/// remainder of that sixteenth.
+const REPLAY_BATCH: usize = 256 << 10;
+
 impl Loans {
     /// What the spilling consumer `id` may take of `additional`. A loan leaves a share free because
     /// nothing makes a borrower give it back; the split counts small holders at what they hold, as a
@@ -245,15 +252,16 @@ impl Loans {
         let spill_available = pool_size.saturating_sub(self.unspillable);
         let fair = spill_available / self.spillers.max(1);
         let held = self.held.get(&id).copied().unwrap_or(0);
+        // One holding nothing has nothing to spill, so refused it refuses its statement: a sort
+        // starting, or asking for its next batch after it spilled. Within its share it may take
+        // the reserve (#434). An 8,192-row batch can be larger than the share once every
+        // partition is registered (eight sorts, each asking for about 9 MB of an 84 MB pool),
+        // so a single request up to an eighth of the pool may too. A repartition spills the
+        // batch instead. Past that it is a loan, and a loan leaves one share free.
+        if held == 0 && borrows && additional <= fair.max(pool_size / 8) {
+            return pool_size.saturating_sub(self.spillable + self.unspillable);
+        }
         if held + additional <= fair {
-            // One holding nothing has nothing to spill, so refused it refuses its statement: a sort
-            // starting, or asking for its next batch after it spilled. A loan leaves one share free
-            // for every consumer under its share, not one each, and Q21's 96 spillers made that
-            // 18 MB; so within its share it may take the reserve too (#434). A repartition spills
-            // the batch instead.
-            if held == 0 && borrows {
-                return pool_size.saturating_sub(self.spillable + self.unspillable);
-            }
             return free;
         }
         if !borrows {
@@ -342,12 +350,28 @@ impl MemoryPool for LendingSpillPool {
     fn try_grow(&self, r: &MemoryReservation, additional: usize) -> DFResult<()> {
         let mut s = self.state();
         let c = r.consumer();
-        let available = if c.can_spill() {
-            let borrows = !c.name().starts_with("RepartitionExec");
+        let borrows = c.can_spill() && !c.name().starts_with("RepartitionExec");
+        let mut available = if c.can_spill() {
             s.spill_room(c.id(), additional, self.pool_size, borrows)
         } else {
             self.pool_size.saturating_sub(s.spillable + s.unspillable)
         };
+        // Reading a spill back asks for one batch on a reservation that is still a few
+        // dozen KiB. The table was released, so this reservation has nothing to spill,
+        // and `spill_room` still subtracts a full sixteenth. At 8,192 rows that batch is
+        // about 1.5 MB and the free remainder is sometimes only a little more. A request
+        // at least as large as a starting sort's merge reservation, on a reservation
+        // still under that, may use what is actually free. A narrow sort's next 32 KiB
+        // batch stays on the ordinary path and cannot nibble the reserve.
+        if borrows
+            && additional > available
+            && r.size() < REPLAY_BATCH
+            && additional >= REPLAY_BATCH
+        {
+            available = self
+                .pool_size
+                .saturating_sub(s.spillable.saturating_add(s.unspillable));
+        }
         if additional > available {
             return Err(resources_datafusion_err!(
                 "Failed to allocate additional {} for {} with {} already allocated for this reservation - {} remain available for the total memory pool: {}",
@@ -1714,6 +1738,70 @@ mod lending_pool {
         MemoryConsumer::new("final")
             .register(&p)
             .try_grow(400)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_fresh_reservation_reads_a_spill_batch_the_reserve_formula_hides() {
+        // 8 MiB, so the reserve (512 KiB) is larger than one replay request's minimum.
+        // The merge holds more than the reserve. One aggregate holds its table; the
+        // other fills until only the reserve's remainder is free. Another chunk on the
+        // table is refused. The replay's fresh reservation can still read one batch.
+        let pool_size = 8 << 20;
+        let p = pool(pool_size);
+        let reserve = pool_size / SPILL_RESERVE;
+        let merge = MemoryConsumer::new("ExternalSorterMerge").register(&p);
+        merge.try_grow(reserve + (1 << 20)).unwrap();
+        let table = spiller(&p, "FinalHashAggregateStream[0]");
+        let other = spiller(&p, "FinalHashAggregateStream[1]");
+        table.try_grow(2 << 20).unwrap();
+        while other.try_grow(64 << 10).is_ok() {}
+        let batch = 1 << 20;
+        let need = REPLAY_BATCH + batch;
+        let raw = pool_size - p.reserved();
+        if raw < need {
+            other.shrink(need - raw);
+        }
+        assert!(
+            table.try_grow(batch).is_err(),
+            "the table itself should be at the reserve wall"
+        );
+        table.new_empty().try_grow(batch).unwrap();
+    }
+
+    #[test]
+    fn a_loan_leaves_the_reserve_a_later_merge_needs() {
+        // The merge already holds more than the reserve. A borrower still stops a
+        // sixteenth short, which is the batch a sort that has not started reserves.
+        let p = pool(1600);
+        let merge = MemoryConsumer::new("ExternalSorterMerge").register(&p);
+        merge.try_grow(200).unwrap();
+        let a = spiller(&p, "a");
+        let _b = spiller(&p, "b");
+        while a.try_grow(10).is_ok() {}
+        let left = 1600 - p.reserved();
+        assert!(
+            left >= 100,
+            "a loan spent the reserve a later merge needs, left {left}"
+        );
+    }
+
+    #[test]
+    fn spillers_still_leave_the_reserve_an_unspillable_has_not_covered() {
+        let p = pool(1600);
+        let merge = MemoryConsumer::new("ExternalSorterMerge").register(&p);
+        merge.try_grow(40).unwrap();
+        let a = spiller(&p, "a");
+        while a.try_grow(10).is_ok() {}
+        let left = 1600 - p.reserved();
+        // The 40 already reserved by the merge does not shrink the sixteenth.
+        assert!(
+            (100..110).contains(&left),
+            "a full sixteenth should remain, left {left}"
+        );
+        MemoryConsumer::new("later")
+            .register(&p)
+            .try_grow(50)
             .unwrap();
     }
 

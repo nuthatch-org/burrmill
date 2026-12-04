@@ -10,6 +10,7 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+- A final aggregate reading a spill back asks for the next batch on a reservation of a few dozen KiB. The pool still subtracts its whole reserve from that request, so with 8,192-row batches the batch (~1.5 MB) was refused on one schedule while the memory was free, and answered on the next. A request of at least 256 KiB on a reservation still under 256 KiB may use what is actually free. A sort that holds nothing may take one request up to an eighth of the pool when that batch is larger than its share.
 - A budgeted statement reads 8,192-row batches, DataFusion's own, where it read 2,048. The pool charges each batch for the bytes it holds, so a larger batch is a larger reservation and a statement still stops at its budget.
 - A Parquet scan evaluates its predicate in the reader only when that filter should drop most rows before the other columns are decoded: a dynamic filter from a small build side, a join filter that reaches the scan through another join from a build at most an eighth of the scan, a direct join's filter that spares a text column, or an equality or range on the scan's leading sort column. Other predicates stay on the filter above the scan. Row groups and pages are still pruned from statistics.
 - `burrmill-bench tpch` spills to a temporary directory unless `SPILL` is a path or `SPILL=off`. TPC-H Q21 at SF10 does not fit in the default 2 GiB budget with nowhere to spill; with a directory it does, as a sort-merge join.
