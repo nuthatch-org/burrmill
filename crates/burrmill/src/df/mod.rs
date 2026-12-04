@@ -125,6 +125,7 @@ mod wide;
 #[path = "generated/physical_planner.rs"]
 mod physical_planner;
 mod running;
+mod runninggroups;
 #[path = "generated/schema_equivalence.rs"]
 mod schema_equivalence;
 
