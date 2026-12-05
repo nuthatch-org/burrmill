@@ -423,3 +423,22 @@ fn list_sort_orders_intervals_normalized() {
     assert_eq!(sorted(&format!("list_sort([{tie}])"), 3), want);
     assert_eq!(sorted(&format!("list_sort([{tie}], 'DESC')"), 3), want);
 }
+
+/// EXTRACT of an INTERVAL's microsecond and millisecond is its seconds and below, fraction kept
+/// (interval/test_extract.test:104, :113, #420); DataFusion's came back whole seconds.
+#[test]
+fn interval_sub_second_parts_keep_their_fraction() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT EXTRACT(microsecond FROM i) AS us, EXTRACT(millisecond FROM i) AS ms \
+         FROM (VALUES (INTERVAL '2066343400 microseconds'), (INTERVAL '42 days')) t(i)",
+    );
+    assert_eq!(
+        got,
+        vec![
+            json!({"us": 26_343_400, "ms": 26_343}),
+            json!({"us": 0, "ms": 0}),
+        ]
+    );
+}

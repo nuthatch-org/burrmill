@@ -77,6 +77,9 @@ const SAFE_SCALARS: &[&str] = &[
     "burrmill_interval_length",
     // `intervals::IntervalFn`: an interval in seconds, a double.
     "burrmill_interval_epoch",
+    // `intervals::IntervalFn`: the seconds of an interval in micro- or milliseconds, under 6x10^7.
+    "burrmill_interval_microsecond",
+    "burrmill_interval_millisecond",
     "burrmill_text_to_int",
     "burrmill_text_to_decimal",
     // `strict::Div` and `strict::Rescale`: past 38 digits or a dropped digit, refused.

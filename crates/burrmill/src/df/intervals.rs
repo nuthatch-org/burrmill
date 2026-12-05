@@ -380,6 +380,10 @@ enum Kind {
     FromDuration,
     /// INTERVAL to `epoch`, DOUBLE seconds with a year as 365.25 days and a month as 30.
     Epoch,
+    /// INTERVAL to `microsecond`, BIGINT: the seconds and below of its time, in microseconds.
+    Micros,
+    /// INTERVAL to `millisecond`, BIGINT: the seconds and below of its time, in milliseconds.
+    Millis,
 }
 
 /// `burrmill_interval` and its kin: see [`Kind`].
@@ -410,6 +414,8 @@ impl ScalarUDFImpl for IntervalFn {
             Kind::Length => "burrmill_interval_length",
             Kind::FromDuration => "burrmill_duration_interval",
             Kind::Epoch => "burrmill_interval_epoch",
+            Kind::Micros => "burrmill_interval_microsecond",
+            Kind::Millis => "burrmill_interval_millisecond",
         }
     }
     fn signature(&self) -> &Signature {
@@ -421,6 +427,7 @@ impl ScalarUDFImpl for IntervalFn {
             Kind::ToText => DataType::Utf8,
             Kind::Length => DataType::Decimal128(38, 0),
             Kind::Epoch => DataType::Float64,
+            Kind::Micros | Kind::Millis => DataType::Int64,
         })
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
@@ -481,6 +488,20 @@ impl ScalarUDFImpl for IntervalFn {
                                 + v.nanoseconds as f64 / 1e9
                         })
                     })
+                    .collect();
+                Arc::new(out)
+            }
+            Kind::Micros | Kind::Millis => {
+                let div = if self.kind == Kind::Micros {
+                    1_000
+                } else {
+                    1_000_000
+                };
+                let a = arrow::compute::cast(&a, &MDN)?;
+                let out: arrow::array::Int64Array = a
+                    .as_primitive::<IntervalMonthDayNanoType>()
+                    .iter()
+                    .map(|v| v.map(|v| v.nanoseconds % 60_000_000_000 / div))
                     .collect();
                 Arc::new(out)
             }
@@ -689,6 +710,19 @@ pub fn sort_keys_as_duckdb(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
     })
 }
 
+/// The part of a `date_part` over an INTERVAL that DataFusion gets wrong, by its literal name.
+fn part_kind(part: &Expr) -> Option<Kind> {
+    let Expr::Literal(ScalarValue::Utf8(Some(p)), _) = part else {
+        return None;
+    };
+    match p.to_ascii_lowercase().as_str() {
+        "epoch" => Some(Kind::Epoch),
+        "microsecond" | "microseconds" => Some(Kind::Micros),
+        "millisecond" | "milliseconds" => Some(Kind::Millis),
+        _ => None,
+    }
+}
+
 /// One expression, once types are coerced: see the module.
 pub fn intervals_as_duckdb(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     match e {
@@ -757,16 +791,11 @@ pub fn intervals_as_duckdb(e: Expr, schema: &DFSchema) -> Result<Transformed<Exp
         Expr::ScalarFunction(ScalarFunction { ref func, ref args })
             if func.name() == "date_part"
                 && args.len() == 2
-                && matches!(
-                    &args[0],
-                    Expr::Literal(ScalarValue::Utf8(Some(p)), _) if p.eq_ignore_ascii_case("epoch")
-                )
+                && part_kind(&args[0]).is_some()
                 && is_interval(&args[1].get_type(schema)?) =>
         {
-            Ok(Transformed::yes(IntervalFn::call(
-                Kind::Epoch,
-                args[1].clone(),
-            )))
+            let kind = part_kind(&args[0]).unwrap_or(Kind::Epoch);
+            Ok(Transformed::yes(IntervalFn::call(kind, args[1].clone())))
         }
         Expr::ScalarFunction(ScalarFunction { ref func, ref args })
             if func.name() == "array_sort"
