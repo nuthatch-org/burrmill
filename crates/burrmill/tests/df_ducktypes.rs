@@ -371,3 +371,55 @@ fn double_past_float_range_errors() {
     let got = rows(&e, "SELECT TRY_CAST(1e300::DOUBLE AS FLOAT) AS a");
     assert_eq!(got, vec![json!({"a": null})]);
 }
+
+/// `list_sort` over INTERVALs orders by the normalized length, as ORDER BY does, and keeps the
+/// values as they came (list/list_sort_interval.test:16-87, #420). Arrow sorted the three fields
+/// one by one, so `31 days` came before `1 month`.
+#[test]
+fn list_sort_orders_intervals_normalized() {
+    let e = Engine::open_empty().unwrap();
+    let sorted = |list: &str, n: usize| -> Vec<Value> {
+        let picks: Vec<String> = (1..=n)
+            .map(|i| format!("({list})[{i}]::VARCHAR AS c{i}"))
+            .collect();
+        let row = rows(&e, &format!("SELECT {}", picks.join(", ")));
+        (1..=n).map(|i| row[0][format!("c{i}")].clone()).collect()
+    };
+    let text = |v: &[&str]| -> Vec<Value> { v.iter().map(|s| json!(s)).collect() };
+    let two = "INTERVAL '31 days', INTERVAL '1 month'";
+    let neg = "INTERVAL '-31 days', INTERVAL '-1 month'";
+    let nul = "INTERVAL '31 days', NULL, INTERVAL '1 month'";
+    assert_eq!(
+        sorted(&format!("list_sort([{two}])"), 2),
+        text(&["1 month", "31 days"])
+    );
+    assert_eq!(
+        sorted(&format!("list_reverse_sort([{two}])"), 2),
+        text(&["31 days", "1 month"])
+    );
+    assert_eq!(
+        sorted(&format!("list_sort([{two}], 'DESC')"), 2),
+        text(&["31 days", "1 month"])
+    );
+    assert_eq!(
+        sorted(&format!("list_sort([{nul}], 'ASC', 'NULLS FIRST')"), 3),
+        vec![Value::Null, json!("1 month"), json!("31 days")]
+    );
+    assert_eq!(
+        sorted(&format!("list_sort([{nul}], 'ASC', 'NULLS LAST')"), 3),
+        vec![json!("1 month"), json!("31 days"), Value::Null]
+    );
+    assert_eq!(
+        sorted(&format!("list_sort([{neg}])"), 2),
+        text(&["-31 days", "-1 month"])
+    );
+    assert_eq!(
+        sorted(&format!("list_sort([{neg}], 'DESC')"), 2),
+        text(&["-1 month", "-31 days"])
+    );
+    // Equal under normalization: the values come back as given, in the order given.
+    let tie = "INTERVAL '25 hours', INTERVAL '1 day 1 hour', INTERVAL '1500 minutes'";
+    let want = text(&["25:00:00", "1 day 01:00:00", "25:00:00"]);
+    assert_eq!(sorted(&format!("list_sort([{tie}])"), 3), want);
+    assert_eq!(sorted(&format!("list_sort([{tie}], 'DESC')"), 3), want);
+}
