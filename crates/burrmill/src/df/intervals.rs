@@ -380,6 +380,10 @@ enum Kind {
     FromDuration,
     /// INTERVAL to `epoch`, DOUBLE seconds with a year as 365.25 days and a month as 30.
     Epoch,
+    /// INTERVAL to `microsecond`, BIGINT: the seconds and below of its time, in microseconds.
+    Micros,
+    /// INTERVAL to `millisecond`, BIGINT: the seconds and below of its time, in milliseconds.
+    Millis,
 }
 
 /// `burrmill_interval` and its kin: see [`Kind`].
@@ -410,6 +414,8 @@ impl ScalarUDFImpl for IntervalFn {
             Kind::Length => "burrmill_interval_length",
             Kind::FromDuration => "burrmill_duration_interval",
             Kind::Epoch => "burrmill_interval_epoch",
+            Kind::Micros => "burrmill_interval_microsecond",
+            Kind::Millis => "burrmill_interval_millisecond",
         }
     }
     fn signature(&self) -> &Signature {
@@ -421,6 +427,7 @@ impl ScalarUDFImpl for IntervalFn {
             Kind::ToText => DataType::Utf8,
             Kind::Length => DataType::Decimal128(38, 0),
             Kind::Epoch => DataType::Float64,
+            Kind::Micros | Kind::Millis => DataType::Int64,
         })
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
@@ -484,6 +491,20 @@ impl ScalarUDFImpl for IntervalFn {
                     .collect();
                 Arc::new(out)
             }
+            Kind::Micros | Kind::Millis => {
+                let div = if self.kind == Kind::Micros {
+                    1_000
+                } else {
+                    1_000_000
+                };
+                let a = arrow::compute::cast(&a, &MDN)?;
+                let out: arrow::array::Int64Array = a
+                    .as_primitive::<IntervalMonthDayNanoType>()
+                    .iter()
+                    .map(|v| v.map(|v| v.nanoseconds % 60_000_000_000 / div))
+                    .collect();
+                Arc::new(out)
+            }
             Kind::FromDuration => {
                 let nanos: Vec<Option<i128>> = match a.data_type() {
                     DataType::Duration(TimeUnit::Second) => a
@@ -534,6 +555,118 @@ impl ScalarUDFImpl for IntervalFn {
     }
 }
 
+/// `array_sort` of a list of INTERVALs by normalized length, as DuckDB's `list_sort` does (the key
+/// is normalized, the value kept). Ties keep the order they came in. Arrow sorts the three fields
+/// one by one, so it put `31 days` before `1 month`.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct ListSortInterval {
+    descending: bool,
+    nulls_first: bool,
+    sig: Signature,
+}
+
+impl ListSortInterval {
+    /// The call, for an `array_sort(list, ['ASC'|'DESC', ['NULLS FIRST'|'NULLS LAST']])` over
+    /// intervals whose order is written as literals; `None` for anything else.
+    fn call(args: &[Expr]) -> Option<Expr> {
+        let word = |e: &Expr| match e {
+            Expr::Literal(ScalarValue::Utf8(Some(s)), _)
+            | Expr::Literal(ScalarValue::LargeUtf8(Some(s)), _)
+            | Expr::Literal(ScalarValue::Utf8View(Some(s)), _) => {
+                Some(s.trim().to_ascii_uppercase())
+            }
+            _ => None,
+        };
+        // DataFusion's defaults: ascending, NULLs first.
+        let (mut descending, mut nulls_first) = (false, true);
+        if let Some(e) = args.get(1) {
+            descending = match word(e)?.as_str() {
+                "ASC" => false,
+                "DESC" => true,
+                _ => return None,
+            };
+        }
+        if let Some(e) = args.get(2) {
+            nulls_first = match word(e)?.as_str() {
+                "NULLS FIRST" => true,
+                "NULLS LAST" => false,
+                _ => return None,
+            };
+        }
+        if args.len() > 3 {
+            return None;
+        }
+        Some(Expr::ScalarFunction(ScalarFunction::new_udf(
+            Arc::new(ScalarUDF::from(Self {
+                descending,
+                nulls_first,
+                sig: Signature::any(1, Volatility::Immutable),
+            })),
+            vec![args[0].clone()],
+        )))
+    }
+}
+
+impl ScalarUDFImpl for ListSortInterval {
+    fn name(&self) -> &str {
+        "burrmill_list_sort_interval"
+    }
+    fn signature(&self) -> &Signature {
+        &self.sig
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        Ok(args[0].clone())
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let (scalar, a) = one_arg(args, self.name())?;
+        let list = a.as_list::<i32>();
+        let keys = arrow::compute::cast(list.values(), &MDN)?;
+        let keys = keys.as_primitive::<IntervalMonthDayNanoType>();
+        let offsets = list.value_offsets();
+        let mut lengths = Vec::with_capacity(list.len());
+        let mut order: Vec<u32> = Vec::with_capacity(keys.len());
+        for row in 0..list.len() {
+            if list.is_null(row) {
+                lengths.push(0);
+                continue;
+            }
+            let (from, to) = (offsets[row] as usize, offsets[row + 1] as usize);
+            let mut idx: Vec<usize> = (from..to).collect();
+            // `sort_by` is stable, so equal lengths stay as given, descending or not.
+            idx.sort_by(|&x, &y| {
+                let key = |i: usize| keys.is_valid(i).then(|| length(keys.value(i)));
+                let (kx, ky) = (key(x), key(y));
+                match (kx, ky) {
+                    (None, None) => std::cmp::Ordering::Equal,
+                    (None, Some(_)) if self.nulls_first => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (Some(_), None) if self.nulls_first => std::cmp::Ordering::Greater,
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (Some(kx), Some(ky)) if self.descending => ky.cmp(&kx),
+                    (Some(kx), Some(ky)) => kx.cmp(&ky),
+                }
+            });
+            lengths.push(idx.len());
+            order.extend(idx.into_iter().map(|i| i as u32));
+        }
+        let DataType::List(field) = list.data_type() else {
+            return exec_err!("{}: not a list", self.name());
+        };
+        let values = arrow::compute::take(
+            list.values().as_ref(),
+            &arrow::array::UInt32Array::from(order),
+            None,
+        )?;
+        let out = arrow::array::ListArray::try_new(
+            Arc::clone(field),
+            arrow::buffer::OffsetBuffer::from_lengths(lengths),
+            values,
+            list.nulls().cloned(),
+        )?;
+        scalar_out(scalar, Arc::new(out))
+    }
+}
+
 /// DuckDB holds an interval's time in microseconds, Arrow in nanoseconds: past 2562047 hours it
 /// has no home here, and is refused rather than cut short.
 fn too_long(s: &str) -> DataFusionError {
@@ -575,6 +708,19 @@ pub fn sort_keys_as_duckdb(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
     } else {
         Transformed::no(p)
     })
+}
+
+/// The part of a `date_part` over an INTERVAL that DataFusion gets wrong, by its literal name.
+fn part_kind(part: &Expr) -> Option<Kind> {
+    let Expr::Literal(ScalarValue::Utf8(Some(p)), _) = part else {
+        return None;
+    };
+    match p.to_ascii_lowercase().as_str() {
+        "epoch" => Some(Kind::Epoch),
+        "microsecond" | "microseconds" => Some(Kind::Micros),
+        "millisecond" | "milliseconds" => Some(Kind::Millis),
+        _ => None,
+    }
 }
 
 /// One expression, once types are coerced: see the module.
@@ -645,16 +791,23 @@ pub fn intervals_as_duckdb(e: Expr, schema: &DFSchema) -> Result<Transformed<Exp
         Expr::ScalarFunction(ScalarFunction { ref func, ref args })
             if func.name() == "date_part"
                 && args.len() == 2
-                && matches!(
-                    &args[0],
-                    Expr::Literal(ScalarValue::Utf8(Some(p)), _) if p.eq_ignore_ascii_case("epoch")
-                )
+                && part_kind(&args[0]).is_some()
                 && is_interval(&args[1].get_type(schema)?) =>
         {
-            Ok(Transformed::yes(IntervalFn::call(
-                Kind::Epoch,
-                args[1].clone(),
-            )))
+            let kind = part_kind(&args[0]).unwrap_or(Kind::Epoch);
+            Ok(Transformed::yes(IntervalFn::call(kind, args[1].clone())))
+        }
+        Expr::ScalarFunction(ScalarFunction { ref func, ref args })
+            if func.name() == "array_sort"
+                && matches!(
+                    args[0].get_type(schema)?,
+                    DataType::List(ref f) if is_interval(f.data_type())
+                ) =>
+        {
+            match ListSortInterval::call(args) {
+                Some(call) => Ok(Transformed::yes(call)),
+                None => Ok(Transformed::no(e)),
+            }
         }
         Expr::Between(Between {
             expr,
