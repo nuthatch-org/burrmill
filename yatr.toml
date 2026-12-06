@@ -56,6 +56,11 @@ desc = "Clippy on the bench, which builds a bundled DuckDB"
 run = ["cargo clippy --locked -p burrmill-bench --all-targets --all-features -- -D warnings"]
 sources = ["crates/burrmill/**", "crates/burrmill-bench/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
+[tasks.nuthatch-bench]
+desc = "The #517 benchmark: Nuthatch query shapes against the pinned DuckDB 2.0.1 CLI, cold and warm, raw output in docs/bench/nuthatch-517"
+run = ["docs/bench/nuthatch.sh"]
+no_cache = true
+
 [tasks.deny]
 desc = "Advisories, licences, duplicates and sources, from deny.toml"
 run = ["cargo deny --all-features check"]

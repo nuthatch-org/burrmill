@@ -33,6 +33,7 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `ingest` | Clippy and tests on the tab's reader, bare and with json,parquet |  | cached on its inputs |
 | `ingest-size` | The reader's wasm32 graph has no C, and its gzip size |  | cached on its inputs |
 | `lint` | Clippy on burrmill, default graph and with datafusion |  | cached on its inputs |
+| `nuthatch-bench` | The #517 benchmark: Nuthatch query shapes against the pinned DuckDB 2.0.1 CLI, cold and warm, raw output in docs/bench/nuthatch-517 |  | always runs |
 | `sqllogictest` | DuckDB's sqllogictest suite at a pinned tag; fail if wrong answers rise or any passing record stops passing |  | cached on its inputs |
 | `tab` | Clippy and tests on burrmill-wasm |  | cached on its inputs |
 | `tab-build` | burrmill-wasm for wasm32, warnings refused |  | cached on its inputs |
