@@ -20,6 +20,12 @@ pub(crate) fn version(bin: &str) -> anyhow::Result<String> {
 /// Runs `script` in one CLI session, refusing on any error, and gives its stdout and the
 /// session's peak RSS in MiB, from `wait4`.
 fn session(bin: &str, script: &str) -> Result<(String, u64), String> {
+    session_timed(bin, script).map(|(o, r, _)| (o, r))
+}
+
+/// [`session`], and the wall time from spawn to exit: the process start is in it, the script's
+/// writing is not.
+fn session_timed(bin: &str, script: &str) -> Result<(String, u64, Duration), String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let (f, out, err) = (
         dir.path().join("script.sql"),
@@ -28,6 +34,7 @@ fn session(bin: &str, script: &str) -> Result<(String, u64), String> {
     );
     std::fs::write(&f, script).map_err(|e| e.to_string())?;
     let file = |p: &Path| std::fs::File::create(p).map_err(|e| e.to_string());
+    let at = std::time::Instant::now();
     let child = Command::new(bin)
         .args(["-no-agent", "-bail", "-init", "/dev/null", "-f"])
         .arg(&f)
@@ -42,6 +49,7 @@ fn session(bin: &str, script: &str) -> Result<(String, u64), String> {
     if pid < 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
+    let wall = at.elapsed();
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
     let (out, err) = (read(&out)?, read(&err)?);
     if !libc::WIFEXITED(status) || libc::WEXITSTATUS(status) != 0 || err.contains("Error") {
@@ -52,7 +60,7 @@ fn session(bin: &str, script: &str) -> Result<(String, u64), String> {
             .to_string());
     }
     // Linux gives ru_maxrss in KiB.
-    Ok((out, usage.ru_maxrss as u64 >> 10))
+    Ok((out, usage.ru_maxrss as u64 >> 10, wall))
 }
 
 /// The seconds `.timer` reported, in order, one for each statement after it was switched on.
@@ -140,4 +148,36 @@ fn read_rows(file: &Path) -> anyhow::Result<Vec<String>> {
         }
     }
     Ok(out)
+}
+
+/// One fresh CLI process running `setup` and then `sql` once with its rows discarded: the wall time
+/// from spawn to exit, process start and the statement's own time together (a cold start).
+pub(crate) fn wall(bin: &str, setup: &str, sql: &str) -> Result<Duration, String> {
+    let script = format!("{setup}\n.mode trash\n{};\n", sql.replace('\n', " "));
+    session_timed(bin, &script).map(|(_, _, wall)| wall)
+}
+
+/// One fresh CLI process running `sql` twice with its rows discarded, and the seconds `.timer`
+/// gave the second: the statement alone, with the process and what it reads already warm.
+pub(crate) fn second_run(bin: &str, setup: &str, sql: &str) -> Result<Duration, String> {
+    let sql = sql.replace('\n', " ");
+    let script = format!("{setup}\n.mode trash\n{sql};\n.timer on\n{sql};\n");
+    let (out, _) = session(bin, &script)?;
+    match timings(&out).as_slice() {
+        [t] => Ok(Duration::from_secs_f64(*t)),
+        other => Err(format!("{} timings, expected 1", other.len())),
+    }
+}
+
+/// The release this harness compares against, and nothing else.
+pub(crate) const PINNED: &str = "v2.0.1";
+
+/// `bin`'s `--version` line, refused unless it is the pinned release.
+pub(crate) fn pinned_version(bin: &str) -> anyhow::Result<String> {
+    let line = version(bin)?;
+    anyhow::ensure!(
+        line.split_whitespace().next() == Some(PINNED),
+        "refusing {bin}: it reports {line:?}, and this benchmark runs only DuckDB {PINNED}"
+    );
+    Ok(line)
 }
