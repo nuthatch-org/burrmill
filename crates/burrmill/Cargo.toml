@@ -274,6 +274,11 @@ path = "tests/df_joinfilters.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_datebounds"
+path = "tests/df_datebounds.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_staticfilters"
 path = "tests/df_staticfilters.rs"
 required-features = ["datafusion"]
