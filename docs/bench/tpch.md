@@ -245,6 +245,29 @@ Against the DuckDB run beside each, Q17 at SF10 went from 4.96x to 5.63x to 2.56
 at SF1 from 3.77x to 4.86x to 3.05x to 3.69x. What is left at SF10 is the two `lineitem` scans'
 dynamic filters, the outer join's still partitioned.
 
+## Q17 at SF10 on main 9bc31e0: #431's two causes are gone (#431)
+
+#431 named two causes for Q17's remaining gap: the semi join building on the 2M averaged parts
+(113.8 MB), and `checked_avg`'s partial aggregate at 423 ms CPU. Neither is in the plan on main
+today. `EXPLAIN ANALYZE` of Q17 at SF10, 8 threads, three rounds, is in
+[raw/q17-baseline.txt](raw/q17-baseline.txt), and the same rounds beside DuckDB 2.0.1 (v2.0.1
+8d78114e90, loadavg 6.4 to 7.0 before and after each) in [raw/q17-baseline-both.txt](raw/q17-baseline-both.txt):
+
+| What | #431 said | Measured on 9bc31e0 |
+|---|---|---|
+| Semi join build side | 2M parts, 113.8 MB | `HashJoinExec RightSemi`, build 2,040 rows, `build_mem_used` 84.0 KB (JoinedGroups, #438) |
+| Outer join build side | | 2,040 rows, 84.0 KB, also the small side |
+| `checked_avg` partial aggregate | 423 ms CPU | `elapsed_compute` 1.01 ms (14.05 K groups out of 61.38 K rows) |
+| Q17, Burrmill | 756 to 838 ms | 418 to 428 ms (`ENGINE=burrmill`), 415 to 425 ms (both engines) |
+| Q17, DuckDB 2.0.1 | 276 to 296 ms | 281 to 310 ms |
+| Ratio | 2.56x to 3.00x | 1.36x to 1.50x |
+| Answer | | same as DuckDB 2.0.1 in all three rounds (1 same, 0 refused, 0 different) |
+
+So the join already builds on the small side without statistics, because the part filter is
+pushed into the averaged side, and what Q17 spends is the two `lineitem` scans (the parquet
+`fetch_time` of 1.2 to 1.9 s summed over the 8 threads, the scans' dynamic filters pruning no
+row group). No engine change is made for #431.
+
 **Next widest.** A run of all 22 after the change (9adc6d8, best of 3, load 9.5 at 11:30:40 and
 16.7 at 11:32:32) had Q18 at 6.01x, Q12 at 5.84x, Q1 at 5.46x and Q17 at 3.05x. Q18 was at
 2.61x in the run of all 22 before the change, and the rule does not change its plan, so its 6.01x
