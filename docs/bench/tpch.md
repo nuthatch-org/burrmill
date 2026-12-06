@@ -516,6 +516,51 @@ as DuckDB's, and Q21 was refused as above. The widest ratios were Q11 at 3.89x (
 Q18 at 3.77x, Q1 at 3.48x, Q5 at 3.08x and Q8 at 3.06x. Q6 was at 2.65x, Q12 at 1.99x and Q15 at
 1.56x. At SF1, one run each at a load of 7.89, all 22 answers were the same as DuckDB's.
 
+## Q6 again: a date's whole-day bound compared as dates (#433)
+
+#485 had Q6 at SF10 at 2.20x DuckDB 2.0.1. On main f19371b, Q6 alone at SF10, 8 threads, 2 GiB, best
+of 5, three rounds, with the DuckDB 2.0.1 CLI (archive sha256 b676268b...5eca, `duckdb --version`
+v2.0.1 8d78114e90), took 240 to 253 ms against DuckDB's 101 to 110, 2.30x to 2.41x, at 1-minute
+loads of 5.30 to 6.25.
+
+**The profile** (`EXPLAIN ANALYZE`, load 5.75). Burrmill: the scan reads all 59.99M rows (no row
+filter: `row_pushdown_eval_time` 8 ns, `pushdown_rows_pruned` 0), `time_elapsed_scanning_total`
+1.91 s summed over its eight partitions, and the `ProgressiveFilterExec` above it takes 779 ms of
+CPU for 1.14M rows out; the partial aggregate takes 21 ms. DuckDB: the scan, with the same three
+filters in it, 1,139,264 rows out, 880 ms; the projection 20 ms. So the cost is the decode of four
+whole columns and then the filter over every row, not an operator past them, and not a row filter,
+which #453 showed costs more than it saves on a filter that keeps 1.9% scattered through every
+page. Reading `l_extendedprice` only for the kept rows needs the reader's selection to skip
+rows that are scattered, which is not in one reader schema's reach and is not tried here.
+
+**What was in the filter's reach.** Q6's `date '1994-01-01' + interval '1' year` arrives as a
+nanosecond timestamp, so the filter and the Parquet pruning predicate both read
+`CAST(l_shipdate AS Timestamp(ns)) < 788918400000000000`, a cast of every `l_shipdate` it meets
+(#453 left it as it was). With the SQL written as `date '1995-01-01'`, Q6 took 220 and 223 ms
+against 289 (load 3.97 to 5.75); the SQL is not edited.
+
+**The change.** `DateBounds` (`crates/burrmill/src/df/datebounds.rs`), an optimizer rule run last in
+each pass, rewrites a comparison of a `DATE` with a nanosecond timestamp that is a whole number of
+days as a comparison of dates, in a filter and in a scan's filters. A timestamp inside a day is
+left alone. Schema and scan are unchanged. `df_datebounds`
+(`crates/burrmill/tests/df_datebounds.rs`): `a_whole_day_bound_compares_dates_and_not_casts` fails
+with the rule off (the plan holds the cast) and passes with it; two more check the answer for all
+six comparisons and for a bound at noon.
+
+**Measured** 2026-12-06, the change (4e8748a) against f19371b, on the ThinkPad as above, 8 threads,
+2 GiB, no spill directory, best of 5, Burrmill and DuckDB in the same process, `QUERIES=6`. Every
+answer was the same as DuckDB's.
+
+| round | load before / after | DuckDB ms | before ms | ratio | load before / after | DuckDB ms | after ms | ratio |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | 5.30 / 5.83 | 101 | 243 | 2.41x | 4.77 / 5.03 | 109 | 215 | 1.97x |
+| 2 | 5.83 / 5.83 | 110 | 253 | 2.30x | 5.03 / 5.03 | 117 | 222 | 1.90x |
+| 3 | 5.83 / 6.25 | 103 | 240 | 2.33x | 5.03 / 5.35 | 116 | 219 | 1.89x |
+
+Q6 at SF10 went from 2.30x to 2.41x DuckDB 2.0.1 to 1.89x to 1.97x. What is left is the decode of
+`l_extendedprice` for 60M rows, of which 1.14M are kept, and the filter over all of them: the scan's
+1.9 s and the filter's 0.78 s of CPU against DuckDB's 0.88 s for both.
+
 ## Q11: one join for the groups and their total (#433)
 
 Q11 was the widest ratio at SF10 in the run of all 22 after #453, 3.89x. On 03ed088, with the DuckDB
