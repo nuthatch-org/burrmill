@@ -1,0 +1,67 @@
+WARNING:
+Using "PRAGMA enable_profiling=..." to set a setting is deprecated and will be removed in a future release, use "SET enable_profiling=..." instead.
+
+╭─ Summary ───────────╮
+│ Total Time:  0.388s │
+│ Data Read: 587.1 MB │
+╰─────────────────────╯
+╭─ Top N ───────────────────────────────────────╮
+│ Top: 100                                      │
+│ Order By: o_totalprice DESC, o_orderdate ASC  │
+│ 100 rows                                  0µs │
+╰───────────────────────┬───────────────────────╯
+╭─ Hash Group By ───────┴───────────────────────╮
+│ Groups: #0, #1, #2, #3, #4                    │
+│ Aggregates: sum(#5)                           │
+│ 624 rows                                  0µs │
+╰───────────────────────┬───────────────────────╯
+╭─ Projection ──────────┴───────────────────────╮
+│ Projections: c_name, c_custkey, o_orderkey,   │
+│              o_orderdate, o_totalprice,       │
+│              l_quantity                       │
+│ 4,368 rows                                0µs │
+╰───────────────────────┬───────────────────────╯
+╭─ Hash Join ───────────┴───────────────────────╮
+│ Join Type: INNER                              │
+│ Conditions: l_orderkey = o_orderkey           │
+│ 4,368 rows                                0µs │
+╰───────────────────────┬───────────────────────╯
+                        ├─────────────────────────────────────────────────╮
+╭─ Table Scan ──────────┴───────────────────────╮  ╭─ Hash Join ──────────┴──────────────────────╮
+│ Function: READ_PARQUET                        │  │ Join Type: INNER                            │
+│ Projections: l_orderkey, l_quantity           │  │ Conditions: o_custkey = c_custkey           │
+│ Dynamic Filters:                              │  │ 624 rows                            110.0ms │
+│ optional: l_orderkey IN PRF(o_orderkey)       │  ╰──────────────────────┬──────────────────────╯
+│ Total Files Read: 16                          │                         ├────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Filename(s):                                  │  ╭─ Hash Join ──────────┴──────────────────────╮                                                     ╭─ Table Scan ──────────┴───────────────────────╮
+│ /tmp/rk1352-ykHI/sf10/lineitem/*.parquet, ... │  │ Join Type: SEMI                             │                                                     │ Function: READ_PARQUET                        │
+│ Row Groups Scanned: 370 / 528                 │  │ Conditions: o_orderkey = #0                 │                                                     │ Projections: c_custkey, c_name                │
+│ 4,368 rows                            140.0ms │  │ 624 rows                                0µs │                                                     │ Total Files Read: 16                          │
+╰───────────────────────────────────────────────╯  ╰──────────────────────┬──────────────────────╯                                                     │ Filename(s):                                  │
+                                                                          ├─────────────────────────────────────────────────╮                          │ /tmp/rk1352-ykHI/sf10/customer/*.parquet, ... │
+                                                   ╭─ Table Scan ─────────┴──────────────────────╮  ╭─ Projection ──────────┴───────────────────────╮  │ Row Groups Scanned: 48 / 48                   │
+                                                   │ Function: READ_PARQUET                      │  │ Projections: #0                               │  │ 1,500,000 rows                        160.0ms │
+                                                   │ Projections: o_orderkey, o_custkey,         │  │ 624 rows                                  0µs │  ╰───────────────────────────────────────────────╯
+                                                   │              o_totalprice, o_orderdate      │  ╰───────────────────────┬───────────────────────╯
+                                                   │ Filters:                                    │  ╭─ Filter ──────────────┴───────────────────────╮
+                                                   │ optional: Dynamic Filter (o_totalprice)     │  │ Expression: sum(l_quantity) > 300.00          │
+                                                   │ Dynamic Filters:                            │  │ 624 rows                               30.0ms │
+                                                   │ optional: o_orderkey IN PRF(#0),            │  ╰───────────────────────┬───────────────────────╯
+                                                   │ optional: o_custkey IN PRF(c_custkey)       │  ╭─ Hash Group By ───────┴───────────────────────╮
+                                                   │ Total Files Read: 16                        │  │ Groups: #0                                    │
+                                                   │ Filename(s):                                │  │ Aggregates: sum(#1)                           │
+                                                   │ /tmp/rk1352-ykHI/sf10/orders/*.parquet, ... │  │ 15,000,000 rows                         1.76s │
+                                                   │ Row Groups Scanned: 159 / 160               │  ╰───────────────────────┒┎──────────────────────╯
+                                                   │ 624 rows                            430.0ms │  ╭─ Projection ──────────┚┖──────────────────────╮
+                                                   ╰─────────────────────────────────────────────╯  │ Projections: l_orderkey, l_quantity           │
+                                                                                                    │ 59,986,052 rows                           0µs │
+                                                                                                    ╰───────────────────────┒┎──────────────────────╯
+                                                                                                    ╭─ Table Scan ──────────┚┖──────────────────────╮
+                                                                                                    │ Function: READ_PARQUET                        │
+                                                                                                    │ Projections: l_orderkey, l_quantity           │
+                                                                                                    │ Total Files Read: 16                          │
+                                                                                                    │ Filename(s):                                  │
+                                                                                                    │ /tmp/rk1352-ykHI/sf10/lineitem/*.parquet, ... │
+                                                                                                    │ Row Groups Scanned: 528 / 528                 │
+                                                                                                    │ 59,986,052 rows                       290.0ms │
+                                                                                                    ╰───────────────────────────────────────────────╯

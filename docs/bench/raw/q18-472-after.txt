@@ -1,0 +1,30 @@
+round 1 load before: 4.82 09:32:18
+DuckDB: CLI /home/grokbot/orchestra/worktrees/rk1352-build/target/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over /tmp/rk1352-ykHI/sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmp5QeGJx, best of 5, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q18: Burrmill's pool held at most 1513 MiB; the process held 261 MiB before
+| 18 | 348 | 1591 | 623 | 2231 | 0 | 1.79x | 1352 | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+round 1 load after: 6.06 09:32:31
+round 2 load before: 6.06 09:32:31
+DuckDB: CLI /home/grokbot/orchestra/worktrees/rk1352-build/target/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over /tmp/rk1352-ykHI/sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmpTsSrMs, best of 5, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q18: Burrmill's pool held at most 1515 MiB; the process held 257 MiB before
+| 18 | 355 | 1648 | 635 | 2343 | 0 | 1.79x | 1366 | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+round 2 load after: 5.89 09:32:44
+round 3 load before: 5.89 09:32:44
+DuckDB: CLI /home/grokbot/orchestra/worktrees/rk1352-build/target/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over /tmp/rk1352-ykHI/sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmpiJc9wS, best of 5, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q18: Burrmill's pool held at most 1515 MiB; the process held 257 MiB before
+| 18 | 359 | 1747 | 631 | 2288 | 0 | 1.76x | 1381 | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+round 3 load after: 5.96 09:32:58

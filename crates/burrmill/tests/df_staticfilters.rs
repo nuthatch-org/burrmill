@@ -331,3 +331,24 @@ fn a_tiny_build_sides_filter_stays_in_the_reader() {
     assert!(scan.contains("DynamicFilter"), "no join filter in {scan}");
     assert_ne!(pruned_in_reader(&e, sql), "0", "{sql}");
 }
+
+/// TPC-H Q18's `orders` scan: a join on a `HAVING`'s few groups and a join on a larger build side
+/// meet in one scan, and the reader evaluates its conjuncts in order, each over the rows the one
+/// before kept. The groups' filter goes first whichever join reaches the scan first; at SF10 that
+/// took the row filter from 880 to 80 ms of CPU (#472).
+#[test]
+fn a_havings_groups_filter_is_evaluated_before_a_larger_joins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = engine(tmp.path());
+    let sql = "SELECT count(*) AS c, CAST(sum(r.price) AS BIGINT) AS s \
+               FROM rows r JOIN keys a ON a.k = r.d \
+               JOIN (SELECT k AS g FROM keys GROUP BY k HAVING sum(k) > 19000) h ON h.g = r.n";
+    let (c, s) = expected(|n, d, _| n > 19000 && n % 100 == 0 && d == 0);
+    assert_eq!(answer(&e, sql), [format!(r#"{{"c":{c},"s":{s}}}"#)]);
+    let scan = probed_rows_scan(&e, sql);
+    let first = scan.find("DynamicFilter").expect("a join filter");
+    let predicate = &scan[first..];
+    let on_n = predicate.find("n@").expect("the groups' filter on n");
+    let on_d = predicate.find("d@").expect("the larger join's filter on d");
+    assert!(on_n < on_d, "the groups' filter is not first in {scan}");
+}

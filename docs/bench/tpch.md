@@ -661,6 +661,59 @@ as DuckDB's, and Q21 was refused as above. The widest ratios were Q1 at 3.23x (1
 Q5 at 3.15x, Q9 at 2.89x, Q4 at 2.88x and Q17 at 2.81x. Q18 was at 2.42x. At SF1, one run each at a
 load of 9.92, all 22 answers were the same as DuckDB's.
 
+## Q18 again: the `HAVING`'s groups filter the `orders` scan first (#472)
+
+#472 had Q18 at SF10 at 2.40x DuckDB 2.0.1 (the #485 comment). On main 9e842f3, Q18 alone at SF10,
+8 threads, 2 GiB, best of 5, three rounds, with the DuckDB 2.0.1 CLI (sha256 of its archive
+b676268b...5eca, `duckdb --version` v2.0.1 8d78114e90), took 735 to 750 ms against DuckDB's 354 to
+356, 2.07x to 2.12x. The load was 4.8 to 6.4 throughout, under 10.
+
+**The cause.** `EXPLAIN ANALYZE` of Q18 on 9e842f3 (load 5.89), with DuckDB's beside it
+([raw/q18-472-explain-burrmill-before.txt](raw/q18-472-explain-burrmill-before.txt),
+[raw/q18-472-explain-duckdb.txt](raw/q18-472-explain-duckdb.txt)):
+
+| Operator | Burrmill 9e842f3 | DuckDB 2.0.1 |
+|---|---|---|
+| `lineitem` aggregate, 59.99M rows to 15.00M groups | partial 1.97 s CPU, final 1.59 s | hash group-by, 1.76 s |
+| `orders` scan, 624 rows out | `row_pushdown_eval_time` 880 ms; reader 1.34 s | 430 ms |
+| `customer` join, 624 rows out | `elapsed_compute` 78 ms, build 1.50M rows | 110 ms |
+| `HAVING`'s filter, 624 of 15.00M | 39.6 ms | 30 ms |
+
+The `orders` scan held three dynamic filters in the order the joins reached it: the customer join's
+partitioned `CASE` over `o_custkey`, the groups' `o_orderkey` filter, and a top-k's. The reader
+evaluates them one after another, each over the rows the one before kept, so the `CASE` ran on all
+15M orders and the groups' filter, which keeps 624, ran after it (`pushdown_rows_pruned` 15.00M).
+The aggregate is left alone: its CPU is the larger figure, but the profile does not show it to be
+wrong, and no change to it is made here.
+
+**The change.** `StaticRowFilters` (`crates/burrmill/src/df/staticfilters.rs`), where it keeps a
+scan's row filter, now puts first the conjuncts whose dynamic filters all come from a small build
+side (a few rows, or a `HAVING`'s groups, the test it already uses), the others after in their own
+order. A scan whose conjuncts are in that order already is unchanged, and so is any scan whose
+filter it takes out of the reader. `a_havings_groups_filter_is_evaluated_before_a_larger_joins`
+(`crates/burrmill/tests/df_staticfilters.rs`) fails with the reorder off (the predicate starts with
+the `d` join's filter) and passes with it. After the change the `orders` scan's
+`row_pushdown_eval_time` was 80 ms against 880
+([raw/q18-472-explain-burrmill-after.txt](raw/q18-472-explain-burrmill-after.txt)).
+
+**Measured** 2026-12-06 on the change against 9e842f3, on the ThinkPad as above, 8 threads, 2 GiB,
+no spill directory, best of 5, Burrmill and DuckDB in the same process, `QUERIES=18`; each round's
+1-minute load is the one before and after it. Raw output in
+[raw/q18-472-before.txt](raw/q18-472-before.txt) and [raw/q18-472-after.txt](raw/q18-472-after.txt).
+The answer was the same as DuckDB's in all six runs.
+
+| round | load before / after | DuckDB ms | before ms | ratio | load before / after | DuckDB ms | after ms | ratio |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | 5.45 / 5.77 | 356 | 750 | 2.11x | 4.82 / 6.06 | 348 | 623 | 1.79x |
+| 2 | 5.77 / 6.00 | 354 | 750 | 2.12x | 6.06 / 5.89 | 355 | 635 | 1.79x |
+| 3 | 6.00 / 6.40 | 356 | 735 | 2.07x | 5.89 / 5.96 | 359 | 631 | 1.76x |
+
+Q18 at SF10 went from 2.07x to 2.12x DuckDB 2.0.1 to 1.76x to 1.79x. What is left is the aggregate
+over `lineitem`, 3.6 s of CPU against DuckDB's 1.76 s, which a change here would have to be a
+faster group-by for. Run it as
+
+    QUERIES=18 DIR=sf10 THREADS=8 RUNS=5 DUCKDB=target/duckdb-2.0.1/duckdb DFCLI=$(which datafusion-cli) cargo run --release -p burrmill-bench -- tpch
+
 ## Q1: decimal arithmetic and sums without a check per row (#433)
 
 Q1 was the widest ratio at SF10 in the run of all 22 after #464, 3.23x. On fb2da5a, with the DuckDB
