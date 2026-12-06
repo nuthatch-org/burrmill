@@ -223,7 +223,7 @@ fn ints(v: impl Iterator<Item = i64>) -> ArrayRef {
 /// An address with the provider's number in it; every third is written in capitals, which the
 /// statements' `LOWER` folds.
 fn address(n: u64) -> String {
-    if n % 3 == 0 {
+    if n.is_multiple_of(3) {
         format!("0x{n:040X}")
     } else {
         format!("0x{n:040x}")
@@ -719,10 +719,8 @@ pub fn run() -> anyhow::Result<()> {
         let engine = Arc::new(burrmill_engine(&dir, s, threads, memory)?);
         let mut got = burrmill_rows(&engine, &s.sql)
             .map_err(|e| anyhow::anyhow!("Burrmill refused {}: {e}", s.name))?;
-        if crate::env_flag("BREAK_PARITY") {
-            if got.pop().is_none() {
-                got.push("\"BREAK_PARITY\"".into());
-            }
+        if crate::env_flag("BREAK_PARITY") && got.pop().is_none() {
+            got.push("\"BREAK_PARITY\"".into());
         }
         let setup = duck_setup(&dir, s, threads);
         let want = match &duck_cli {
