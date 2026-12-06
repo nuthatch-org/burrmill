@@ -65,7 +65,10 @@ const INDEXER_ROWS: usize = 100_000;
 const T_ROWS: usize = 1_000_000;
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the repo root")
 }
 
 /// The statements of the three files, each picked by what it starts with and checked to be the only
@@ -701,7 +704,7 @@ pub fn run() -> anyhow::Result<()> {
     ));
     out.line(format!("settings: {threads} threads for both engines, Burrmill memory budget {} MiB, {rounds} rounds of cold and of warm per shape", memory >> 20));
     out.line("cold: a fresh process of the engine registers the tables and runs the statement once; wall time from spawn to exit, after the fixture files' pages were evicted with posix_fadvise(DONTNEED). A true cold page cache needs root to drop (/proc/sys/vm/drop_caches), which this run does not have: the engine's own binary and libraries and all other files stay cached, and the fixture's residency is measured below.");
-    out.line("warm: a fresh process runs the statement once unmeasured, then again; the second run's time, taken inside the process: warm page cache, warm process, tables registered.");
+    out.line("warm: a fresh process runs the statement once unmeasured, then again; the second run's time, taken inside the process (DuckDB's from its CLI .timer, which rounds to 1 ms): warm page cache, warm process, tables registered.");
 
     if ensure_fixture(&dir)? {
         out.line(format!("fixture written to {}", dir.display()));
@@ -742,7 +745,7 @@ pub fn run() -> anyhow::Result<()> {
             } else {
                 "ANSWERS DIFFER"
             },
-                s.source
+            s.source
         ));
         std::thread::spawn(move || drop(engine))
             .join()
@@ -866,10 +869,6 @@ pub fn run() -> anyhow::Result<()> {
             "round {round}/{rounds} loadavg after: {}",
             loadavg()
         ));
-        let biggest = dir.join("transfer.parquet");
-        if let Some(p) = resident_percent(&biggest) {
-            out.line(format!("round {round}: transfer.parquet {p:.0}% resident in the page cache after the round's warm runs"));
-        }
     }
     // What eviction does, measured once on a table the rounds read.
     let probe = dir.join("transfer.parquet");
