@@ -763,6 +763,8 @@ impl MiniSession {
                         // filtered dimension; the next pass pushes projections into its semi join.
                         Arc::new(super::transitivekeys::TransitiveKeys),
                         Arc::new(super::bound::BoundValues(Arc::clone(&limits))),
+                        // Once the constants are folded, which leaves the timestamp it reads.
+                        Arc::new(super::datebounds::DateBounds),
                         Arc::new(super::sharing::PruneShared),
                     ])
                     .map(|r| {
