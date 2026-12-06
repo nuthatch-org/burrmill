@@ -48,11 +48,11 @@ use datafusion_datasource::file_scan_config::{FileScanConfig, FileScanConfigBuil
 use datafusion_datasource::source::DataSourceExec;
 use datafusion_datasource_parquet::source::ParquetSource;
 use datafusion_expr::Operator;
-use datafusion_physical_expr::PhysicalExpr;
 use datafusion_physical_expr::expressions::{
     BinaryExpr, Column, DynamicFilterPhysicalExpr, Literal,
 };
 use datafusion_physical_expr::utils::{collect_columns, split_conjunction};
+use datafusion_physical_expr::{PhysicalExpr, conjunction};
 use datafusion_physical_plan::ExecutionPlan;
 use datafusion_physical_plan::aggregates::AggregateExec;
 use datafusion_physical_plan::coalesce_partitions::CoalescePartitionsExec;
@@ -239,6 +239,39 @@ fn prunes_strongly(
     on_leading_sort(predicate, scan)
 }
 
+/// `predicate` with the conjuncts of a small build side's dynamic filter first, the rest in their
+/// order, or `predicate` itself when that is its order already. The reader evaluates the conjuncts
+/// one after another over the rows the ones before it kept, and the filters reach the scan in the
+/// order of the joins above it, not of how many rows each drops. TPC-H Q18's `orders` scan met the
+/// customer join's partitioned `CASE` first, on all 15M rows, and the `HAVING`'s 624 groups after
+/// it: 880 ms of CPU in the row filter at SF10, most of it over rows the groups drop.
+fn small_builds_first(
+    predicate: &Arc<dyn PhysicalExpr>,
+    joins: &JoinFilters,
+) -> Arc<dyn PhysicalExpr> {
+    let conjuncts = split_conjunction(predicate);
+    let small = |c: &Arc<dyn PhysicalExpr>| {
+        let ids = dynamic_ids(c);
+        !ids.is_empty()
+            && ids.iter().all(|id| {
+                joins
+                    .builds
+                    .get(id)
+                    .is_some_and(|b| few_rows(b) || having_groups(b))
+            })
+    };
+    let mut ordered: Vec<Arc<dyn PhysicalExpr>> = conjuncts.iter().map(|c| Arc::clone(c)).collect();
+    ordered.sort_by_key(|c| !small(c));
+    if ordered
+        .iter()
+        .zip(&conjuncts)
+        .all(|(a, b)| Arc::ptr_eq(a, b))
+    {
+        return Arc::clone(predicate);
+    }
+    conjunction(ordered)
+}
+
 /// Whether `build` should drop most of a scan that reads `scan_bytes`: a few rows, a `HAVING`'s
 /// groups, or at most `1/times` of those bytes.
 fn small_build(build: &Arc<dyn ExecutionPlan>, scan_bytes: Option<u64>, times: u64) -> bool {
@@ -320,7 +353,16 @@ impl PhysicalOptimizerRule for StaticRowFilters {
                     return Ok(Transformed::no(p));
                 };
                 if prunes_strongly(&predicate, &p, address(&p), &joins) {
-                    return Ok(Transformed::no(p));
+                    let first = small_builds_first(&predicate, &joins);
+                    if Arc::ptr_eq(&first, &predicate) {
+                        return Ok(Transformed::no(p));
+                    }
+                    let config = FileScanConfigBuilder::from(config.clone())
+                        .with_source(Arc::new(source.with_predicate(first)))
+                        .build();
+                    return Ok(Transformed::yes(
+                        DataSourceExec::from_data_source(config) as _
+                    ));
                 }
                 let source = source.clone().with_pushdown_filters(false);
                 let config = FileScanConfigBuilder::from(config.clone())
