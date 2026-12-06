@@ -3394,6 +3394,7 @@ impl VisitorMut for Rewriter {
                     return ControlFlow::Break(());
                 }
                 nulls_last(&mut w.order_by);
+                fold_frame_offsets(w);
             }
             if let sq::FunctionArguments::List(l) = &mut f.args {
                 for c in l.clauses.iter_mut() {
@@ -6026,6 +6027,48 @@ mod tests {
                     .contains(&format!("{name}("))
             });
             assert!(rewritten, "{name} reaches the planner as written");
+        }
+    }
+}
+
+/// A constant offset in a window frame, `RANGE BETWEEN 1 + 1 PRECEDING`, as the integer it is:
+/// DataFusion reads only a literal there, and DuckDB folds the sum before it binds the frame
+/// (test/sql/sql_export/range_folded_offset.test:16). Only `+`, `-` and `*` over unsigned integer
+/// literals, and only a result that fits and is not negative.
+fn fold_frame_offsets(w: &mut sq::WindowSpec) {
+    fn fold(e: &SqlExpr) -> Option<u64> {
+        match e {
+            SqlExpr::Nested(inner) => fold(inner),
+            SqlExpr::Value(v) => match &v.value {
+                sq::Value::Number(n, false) if n.bytes().all(|b| b.is_ascii_digit()) => {
+                    n.parse().ok()
+                }
+                _ => None,
+            },
+            SqlExpr::BinaryOp { left, op, right } => {
+                let (l, r) = (fold(left)?, fold(right)?);
+                match op {
+                    BinaryOperator::Plus => l.checked_add(r),
+                    BinaryOperator::Minus => l.checked_sub(r),
+                    BinaryOperator::Multiply => l.checked_mul(r),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    let Some(frame) = w.window_frame.as_mut() else {
+        return;
+    };
+    let bounds = std::iter::once(&mut frame.start_bound).chain(frame.end_bound.as_mut());
+    for b in bounds {
+        if let sq::WindowFrameBound::Preceding(Some(e)) | sq::WindowFrameBound::Following(Some(e)) =
+            b
+            && matches!(e.as_ref(), SqlExpr::BinaryOp { .. } | SqlExpr::Nested(_))
+            && let Some(n) = fold(e)
+            && i64::try_from(n).is_ok()
+        {
+            **e = SqlExpr::Value(sq::Value::Number(n.to_string(), false).into());
         }
     }
 }
