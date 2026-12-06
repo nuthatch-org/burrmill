@@ -1,0 +1,39 @@
+# baseline both engines, unmodified main 9bc31e0
+duckdb: v2.0.1 (Cyanoptera) 8d78114e90
+loadavg before: 6.38 8.88 11.60 5/1636 2848224
+## round 1
+    Finished `release` profile [optimized] target(s) in 0.17s
+     Running `target/release/burrmill-bench tpch`
+DuckDB: CLI /home/grokbot/orchestra/scratch/rookery/rk202-tests/duck/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmpd57i6A, best of 3, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q17: Burrmill's pool held at most 23 MiB; the process held 257 MiB before
+| 17 | 281 | 534 | 415 | 379 | 0 | 1.48x | - | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+loadavg: 6.38 8.88 11.60 7/1636 2849039
+## round 2
+    Finished `release` profile [optimized] target(s) in 0.19s
+     Running `target/release/burrmill-bench tpch`
+DuckDB: CLI /home/grokbot/orchestra/scratch/rookery/rk202-tests/duck/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmpezwjb4, best of 3, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q17: Burrmill's pool held at most 23 MiB; the process held 257 MiB before
+| 17 | 283 | 521 | 425 | 378 | 0 | 1.50x | - | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+loadavg: 6.99 8.97 11.61 6/1636 2849846
+## round 3
+    Finished `release` profile [optimized] target(s) in 0.18s
+     Running `target/release/burrmill-bench tpch`
+DuckDB: CLI /home/grokbot/orchestra/scratch/rookery/rk202-tests/duck/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmpxfIZ9M, best of 3, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q17: Burrmill's pool held at most 30 MiB; the process held 259 MiB before
+| 17 | 310 | 536 | 422 | 374 | 0 | 1.36x | - | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+loadavg: 6.99 8.97 11.61 6/1634 2850812
