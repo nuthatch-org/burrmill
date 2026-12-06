@@ -43,10 +43,10 @@ impl AnalyzerRule for FastTextCasts {
                 if !e.exists(|x| Ok(is_cast(x)))? {
                     return Ok(Transformed::no(e));
                 }
-                let name = e.schema_name().to_string();
+                let was = e.clone();
                 let t = e.transform_up(|e| fast(e, &schema))?;
-                if t.transformed && names_matter && t.data.schema_name().to_string() != name {
-                    Ok(Transformed::yes(t.data.alias(name)))
+                if t.transformed && names_matter {
+                    Ok(Transformed::yes(super::dag::alias_back(&was, t.data)))
                 } else {
                     Ok(t)
                 }

@@ -50,11 +50,41 @@ pub(crate) fn keeping_name(
     if !t.transformed {
         return Ok(t);
     }
-    let name = was.schema_name().to_string();
-    let same = t.data.schema_name().to_string() == name;
-    match same {
-        true => Ok(t),
-        false => Ok(Transformed::yes(t.data.alias(name))),
+    Ok(Transformed::yes(alias_back(&was, t.data)))
+}
+
+/// `now` under the schema name `was` had. A grouping set takes no alias, which would hide it from
+/// its aggregate (no `__grouping_id`): its members are aliased in place, where the sets match.
+pub(crate) fn alias_back(was: &Expr, now: Expr) -> Expr {
+    use datafusion_expr::expr::GroupingSet as G;
+    let members = |was: &[Expr], now: Vec<Expr>| -> Vec<Expr> {
+        match was.len() == now.len() {
+            true => was.iter().zip(now).map(|(w, n)| alias_back(w, n)).collect(),
+            false => now,
+        }
+    };
+    match (was, now) {
+        (Expr::GroupingSet(G::Rollup(w)), Expr::GroupingSet(G::Rollup(n))) => {
+            Expr::GroupingSet(G::Rollup(members(w, n)))
+        }
+        (Expr::GroupingSet(G::Cube(w)), Expr::GroupingSet(G::Cube(n))) => {
+            Expr::GroupingSet(G::Cube(members(w, n)))
+        }
+        (Expr::GroupingSet(G::GroupingSets(w)), Expr::GroupingSet(G::GroupingSets(n))) => {
+            Expr::GroupingSet(G::GroupingSets(match w.len() == n.len() {
+                true => w.iter().zip(n).map(|(w, n)| members(w, n)).collect(),
+                false => n,
+            }))
+        }
+        (_, now @ Expr::GroupingSet(_)) => now,
+        (was, now) => {
+            let name = was.schema_name().to_string();
+            let same = now.schema_name().to_string() == name;
+            match same {
+                true => now,
+                false => now.alias(name),
+            }
+        }
     }
 }
 
