@@ -805,6 +805,7 @@ test/sql/aggregate/grouping_sets/grouping_sets_sum_having.test	8
 test/sql/aggregate/grouping_sets/grouping_sets_sum_having.test	33
 test/sql/aggregate/grouping_sets/grouping_sets_sum_having.test	41
 test/sql/aggregate/grouping_sets/grouping_sets_sum_having.test	49
+test/sql/aggregate/grouping_sets/grouping_sets_sum_having.test	57
 test/sql/aggregate/grouping_sets/issue_3730.test	5
 test/sql/aggregate/grouping_sets/issue_3730.test	11
 test/sql/aggregate/grouping_sets/issue_3730.test	19
@@ -8835,6 +8836,8 @@ test/sql/sql_export/pruned_offset.test	22
 test/sql/sql_export/pure_values_input.test	5
 test/sql/sql_export/pure_values_input.test	8
 test/sql/sql_export/pure_values_input.test	27
+test/sql/sql_export/range_folded_offset.test	18
+test/sql/sql_export/range_folded_offset.test	35
 test/sql/sql_export/range_frames.test	5
 test/sql/sql_export/range_frames.test	8
 test/sql/sql_export/recursive_state.test	14
@@ -8854,7 +8857,10 @@ test/sql/sql_export/result_modifiers.test	51
 test/sql/sql_export/result_modifiers.test	58
 test/sql/sql_export/result_modifiers.test	65
 test/sql/sql_export/result_modifiers.test	80
+test/sql/sql_export/result_modifiers.test	98
+test/sql/sql_export/result_modifiers.test	112
 test/sql/sql_export/result_modifiers.test	126
+test/sql/sql_export/result_modifiers.test	143
 test/sql/sql_export/result_modifiers.test	153
 test/sql/sql_export/result_modifiers.test	171
 test/sql/sql_export/result_modifiers.test	175
@@ -8988,6 +8994,7 @@ test/sql/sql_export/structural_expressions.test	93
 test/sql/sql_export/structural_expressions.test	98
 test/sql/sql_export/structural_expressions.test	103
 test/sql/sql_export/structural_expressions.test	108
+test/sql/sql_export/structural_expressions.test	113
 test/sql/sql_export/structural_expressions.test	121
 test/sql/sql_export/structural_expressions.test	131
 test/sql/sql_export/structural_expressions.test	134
@@ -11395,9 +11402,18 @@ test/sql/types/nested/array/array_value_comparison.test	38
 test/sql/types/nested/array/array_value_comparison.test	43
 test/sql/types/nested/array/array_value_comparison.test	48
 test/sql/types/nested/array/array_value_comparison.test	54
+test/sql/types/nested/array/tuple_with_array_row_layout.test	5
 test/sql/types/nested/array/tuple_with_array_row_layout.test	10
 test/sql/types/nested/array/tuple_with_array_row_layout.test	13
+test/sql/types/nested/array/tuple_with_array_row_layout.test	18
+test/sql/types/nested/array/tuple_with_array_row_layout.test	25
+test/sql/types/nested/array/tuple_with_array_row_layout.test	32
+test/sql/types/nested/array/tuple_with_array_row_layout.test	39
+test/sql/types/nested/array/tuple_with_array_row_layout.test	45
+test/sql/types/nested/array/tuple_with_array_row_layout.test	50
 test/sql/types/nested/array/tuple_with_array_row_layout.test	57
+test/sql/types/nested/array/tuple_with_array_row_layout.test	64
+test/sql/types/nested/array/tuple_with_array_row_layout.test	70
 test/sql/types/nested/list/any_list.test	6
 test/sql/types/nested/list/any_list.test	11
 test/sql/types/nested/list/any_list.test	16
@@ -12133,6 +12149,7 @@ test/sql/types/struct/struct_projection_pushdown_optimizer_bug.test	4
 test/sql/types/struct/struct_stats.test	16
 test/sql/types/struct/struct_stats.test	24
 test/sql/types/struct/test_tuple.test	34
+test/sql/types/struct/test_tuple.test	64
 test/sql/types/struct/unnamed_struct_comparison.test	21
 test/sql/types/struct/unnest_column_names.test	88
 test/sql/types/struct/unnest_struct.test	5

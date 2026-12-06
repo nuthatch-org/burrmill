@@ -1,0 +1,55 @@
+# sqllogictest test/sql/sql_export, DuckDB v2.0.1, before (origin/main f19371b)
+# load before: load average: 3.94, 1.98, 2.25
+# counts: error 45, pass 444, refused 310, skipped 1649, wrong 5, 
+# suite: 79719 records: 12918 pass, 7571 refused, 219 wrong, 2799 error, 56212 skipped
+# file, line, class, detail (every wrong and error)
+test/sql/sql_export/aggregate_literals.test	5	error	substrate error: Execution error: In an aggregate with DISTINCT, ORDER BY expressions must appear in argument list
+test/sql/sql_export/aggregate_literals.test	24	wrong	row 1 column 3: DECIMAL(38,0) <> HUGEINT
+test/sql/sql_export/correlated_metadata.test	129	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/correlated_metadata.test	144	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/correlated_sql_export.test	20	error	plan error: Optimizer rule 'optimize_projections' failed caused by Schema error: Schema contains duplicate unqualified field name "CASE WHEN EXISTS THEN Boolean(false) WHEN EXISTS THEN Boolean(NULL) ELSE Boolean(true) END"
+test/sql/sql_export/correlated_sql_export.test	32	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/correlated_sql_export.test	54	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/cte_names.test	25	error	plan error: Error during planning: WITH query name "r0" specified more than once
+test/sql/sql_export/cte_result_matrices.test	98	error	plan error: Error during planning: WITH query name "c" specified more than once
+test/sql/sql_export/explain_sql_roundtrip.test	88	error	parse error: Parser Error: syntax error at or near "SELECT" SQL error: sql parser error: Expected: joined table, found: SELECT at Line: 1, Column: 32
+test/sql/sql_export/explain_sql_roundtrip.test	108	wrong	row 1 column 1: 1000 <> 494
+test/sql/sql_export/expression_results.test	37	error	plan error: Error during planning: Function 'date_part' does not support named arguments
+test/sql/sql_export/mark_results.test	11	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/mark_results.test	16	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/mark_results.test	31	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/mark_results.test	36	error	plan error: Optimizer rule 'optimize_projections' failed caused by Check optimizer-specific invariants after optimizer rule: optimize_projections caused by Internal error: Assertion failed: compatible: Failed due to a difference in schemas: original schema: DFSchema { inner: Schema { fields: [Field ...
+test/sql/sql_export/mark_results.test	46	error	plan error: Error during planning: Too many columns! The subquery should only return one column: Int64(1), Int64(2)
+test/sql/sql_export/mark_results.test	51	error	plan error: Error during planning: Too many columns! The subquery should only return one column: column1, column2
+test/sql/sql_export/nested_values.test	12	wrong	row 1 column 1: {'c0': 1, 'c1': a} <> (1, a)
+test/sql/sql_export/range_folded_offset.test	18	error	plan error: Error during planning: Invalid window frame: frame offsets for RANGE must be either a numeric value, a string value or an interval
+test/sql/sql_export/range_folded_offset.test	26	error	plan error: Execution error: INTERVAL expression cannot be Value(ValueWithSpan { value: Number("1", false), span: Span(Location(1,60)..Location(1,61)) })
+test/sql/sql_export/range_folded_offset.test	35	error	plan error: Error during planning: Invalid window frame: frame offsets for RANGE must be either a numeric value, a string value or an interval
+test/sql/sql_export/range_origin_inputs.test	17	error	plan error: Error during planning: Invalid window frame: frame offsets for RANGE must be either a numeric value, a string value or an interval
+test/sql/sql_export/recursive_state.test	29	wrong	0 rows, expected 3
+test/sql/sql_export/recursive_state.test	58	error	no segments: Catalog Error: Table with name recurring.c does not exist! Error during planning: no table recurring.c
+test/sql/sql_export/recursive_state.test	65	error	no segments: Catalog Error: Table with name recurring.c does not exist! Error during planning: no table recurring.c
+test/sql/sql_export/recursive_state.test	72	error	no segments: Catalog Error: Table with name recurring.c does not exist! Error during planning: no table recurring.c
+test/sql/sql_export/recursive_state.test	77	error	no segments: Catalog Error: Table with name recurring.c does not exist! Error during planning: no table recurring.c
+test/sql/sql_export/recursive_state.test	86	error	no segments: Catalog Error: Table with name recurring.c does not exist! Error during planning: no table recurring.c
+test/sql/sql_export/recursive_state.test	148	error	no segments: Catalog Error: Table with name recurring.c does not exist! Error during planning: no table recurring.c
+test/sql/sql_export/recursive_state.test	155	error	no segments: Catalog Error: Table with name recurring.r0 does not exist! Error during planning: no table recurring.r0
+test/sql/sql_export/recursive_state.test	182	error	parse error: Parser Error: syntax error at or near "nocase" SQL error: sql parser error: Expected: end of statement, found: nocase at Line: 1, Column: 30
+test/sql/sql_export/result_modifiers.test	33	error	parse error: Parser Error: syntax error at or near "1" SQL error: sql parser error: Expected: end of statement, found: 1 at Line: 1, Column: 106
+test/sql/sql_export/result_modifiers.test	98	error	plan error: Binder Error: Referenced column "__grouping_id" not found in FROM clause! fast_text_casts caused by Schema error: No field named __grouping_id. Valid fields are "GROUPING SETS ((t.x)(t.x + Int64(0))()(t.x))", "count(Int64(1))".
+test/sql/sql_export/result_modifiers.test	112	error	plan error: Binder Error: Referenced column "__grouping_id" not found in FROM clause! fast_text_casts caused by Schema error: No field named __grouping_id. Valid fields are "GROUPING SETS ((t.x)(t.x * Int64(1))()(t.x))", "count(Int64(1))".
+test/sql/sql_export/result_modifiers.test	143	error	plan error: Binder Error: Referenced column "__grouping_id" not found in FROM clause! fast_text_casts caused by Schema error: No field named __grouping_id. Valid fields are "GROUPING SETS ((Int64(1) + Int64(1))(Int64(2) + Int64(0))())", "count(Int64(1))".
+test/sql/sql_export/rewritten_functions.test	38	error	plan error: Error during planning: Too many columns! The subquery should only return one column: first_value, second_value
+test/sql/sql_export/rewritten_functions.test	50	error	plan error: Error during planning: Too many columns! The subquery should only return one column: measurements.x, measurements.y
+test/sql/sql_export/rewritten_functions.test	62	error	plan error: Error during planning: Too many columns! The subquery should only return one column: measurements.x, sum(measurements.y)
+test/sql/sql_export/scope_reuse.test	102	error	substrate error: Execution error: Conversion Error: Could not convert string 'bad' to INT32
+test/sql/sql_export/secure_view_predicates.test	60	error	substrate error: Execution error: Conversion Error: Could not convert string 'bad' to INT32
+test/sql/sql_export/secure_view_predicates.test	97	error	substrate error: Execution error: Conversion Error: Could not convert string 'hidden' to INT32
+test/sql/sql_export/slices_and_limits.test	47	error	plan error: Execution error: Placeholder ':2' was not provided a value for execution.
+test/sql/sql_export/source_results.test	126	error	plan error: Binder Error: Referenced column "rowid" not found in FROM clause! Schema error: No field named rowid. Valid fields are scan_rows.i, scan_rows.j, scan_rows."text value", scan_rows.n, scan_rows.xs.
+test/sql/sql_export/structural_expressions.test	113	wrong	row 1 column 1: {'c0': 42} <> (42,)
+test/sql/sql_export/union_type_witness.test	25	error	parse error: Parser Error: syntax error at or near ":=" SQL error: sql parser error: Expected: ), found: := at Line: 1, Column: 79
+test/sql/sql_export/union_type_witness.test	82	error	parse error: Parser Error: syntax error at or near "COLLATE" SQL error: sql parser error: Expected: ), found: COLLATE at Line: 1, Column: 77
+test/sql/sql_export/window_unnest_results.test	149	error	plan error: Error during planning: unnest() requires exactly one argument
+test/sql/sql_export/window_unnest_results.test	169	error	plan error: Binder Error: Referenced column "ordinality" not found in FROM clause! Schema error: No field named ordinality. Valid fields are "range()".range, "range()".range.
+test/sql/sql_export/window_unnest_results.test	194	error	plan error: Binder Error: Referenced column "ordinality" not found in FROM clause! Schema error: No field named ordinality. Valid fields are "generate_series()".generate_series, "generate_series()".generate_series.
