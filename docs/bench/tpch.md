@@ -740,9 +740,10 @@ reader's row filter (`row_pushdown_eval_time`) is 545 ms. It keeps 3.05K of 59.9
 decoding. Reading `lineitem` with no filter in the same harness (indicative, load 7 to 8):
 `count(l_shipinstruct)` alone took 69 ms against DuckDB's 14, `l_shipmode` and `l_shipinstruct`
 together with their predicate 134 against 54, and `sum(l_extendedprice * (1 - l_discount))` 135
-against 83. The two string columns are what is slow: both are dictionary-encoded with 4 and 7
-values, the reader turns each of 60M rows into a 16-byte string view, and DuckDB filters on the
-dictionary.
+against 83. The two string columns are what is slow: both are dictionary-encoded (measured, from the
+file's metadata) with 4 and 7 values in TPC-H. That the reader turns each of 60M rows into a
+16-byte string view (about 1.85 GB of output for the two columns, measured) while DuckDB filters
+on the dictionary is inferred, not measured: there is no CPU profile (below).
 
 **A change tried and not kept.** The scan's three static conjuncts (`l_shipmode`, `l_shipinstruct`,
 `l_quantity`) run before the join's `l_partkey` dynamic filter, so the filter, which keeps 4.75K
@@ -758,7 +759,7 @@ and `row_pushdown_eval_time` went from 545 ms to 2.87 s. The partitioned `CASE`,
 answer was the same. It is not in this PR. (A first run of the same change at loads of 8 to 10 gave
 793 to 849 ms, indicative.)
 
-**What is left, and not done.** The 200 ms is the reader's decode of two low-cardinality string
+**What is left, and not done.** The 200 ms is, inferred, the reader's decode of two low-cardinality string
 columns into views. The change that would close it is reading dictionary-encoded strings as
 dictionaries (arrow-rs can) and comparing the indexes, which changes the type of those columns for
 every scan that reads them and its comparisons, casts and sorts above. That is not the smallest
