@@ -1,0 +1,30 @@
+round 1 load before: 3.82 11:12:27
+DuckDB: CLI target/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over /home/grokbot/orchestra/tmp/rk1373/sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmpxGM8JO, best of 5, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q19: Burrmill's pool held at most 4 MiB; the process held 258 MiB before
+| 19 | 195 | 539 | 653 | 428 | 0 | 3.35x | - | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+round 1 load after: 4.24 11:12:32
+round 2 load before: 4.24 11:12:32
+DuckDB: CLI target/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over /home/grokbot/orchestra/tmp/rk1373/sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmp999OHk, best of 5, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q19: Burrmill's pool held at most 4 MiB; the process held 257 MiB before
+| 19 | 189 | 545 | 605 | 419 | 0 | 3.20x | - | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+round 2 load after: 4.70 11:12:37
+round 3 load before: 4.70 11:12:37
+DuckDB: CLI target/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over /home/grokbot/orchestra/tmp/rk1373/sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/.tmpU5wfSb, best of 5, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q19: Burrmill's pool held at most 4 MiB; the process held 258 MiB before
+| 19 | 206 | 555 | 671 | 421 | 0 | 3.26x | - | same |
+
+1 the same as DuckDB, 0 refused, 0 different
+round 3 load after: 5.04 11:12:42

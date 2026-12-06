@@ -714,6 +714,58 @@ faster group-by for. Run it as
 
     QUERIES=18 DIR=sf10 THREADS=8 RUNS=5 DUCKDB=target/duckdb-2.0.1/duckdb DFCLI=$(which datafusion-cli) cargo run --release -p burrmill-bench -- tpch
 
+## Q19 at SF10: the gap is the `lineitem` scan's string decode, and no small change closes it (#433)
+
+Q19 alone at SF10 on main f19371b, 8 threads, 2 GiB, best of 5, three rounds, with the DuckDB 2.0.1
+CLI (sha256 of its archive b676268b...5eca checked, `duckdb --version` v2.0.1 8d78114e90), took
+402 to 408 ms against DuckDB's 196 to 218, 1.87x to 2.06x, answers the same each round (measured,
+[raw/q19-433-before.txt](raw/q19-433-before.txt)). The #433 figure above, 2.32x, was taken on a
+slower, busier machine; the ratio here is lower for that reason, and the gap is still about two
+to one.
+
+| Round | Load before / after | DuckDB ms | Burrmill ms | Ratio |
+|---:|---|---:|---:|---:|
+| 1 | 1.58 / 1.58 | 196 | 404 | 2.06x |
+| 2 | 1.58 / 2.33 | 205 | 402 | 1.96x |
+| 3 | 2.33 / 3.03 | 218 | 408 | 1.87x |
+
+**The profile.** `EXPLAIN ANALYZE` on both engines (load 2.6 to 2.8,
+[raw/q19-433-explain-burrmill-before.txt](raw/q19-433-explain-burrmill-before.txt),
+[raw/q19-433-explain-duckdb.txt](raw/q19-433-explain-duckdb.txt)). Everything above the
+`lineitem` scan is small: the `part` side is 4.75K rows, the join takes 2.6 ms of compute and
+gives 1,134 rows, and the aggregate sees 3.05K. The `lineitem` scan reports
+`time_elapsed_processing` of 3.08 s across 8 threads, which is the query's wall time, of which the
+reader's row filter (`row_pushdown_eval_time`) is 545 ms. It keeps 3.05K of 59.99M rows
+(`pushdown_rows_pruned` 59.98M), reads 884 MB, where DuckDB reads 963 MB, and so spends the rest on
+decoding. Reading `lineitem` with no filter in the same harness (indicative, load 7 to 8):
+`count(l_shipinstruct)` alone took 69 ms against DuckDB's 14, `l_shipmode` and `l_shipinstruct`
+together with their predicate 134 against 54, and `sum(l_extendedprice * (1 - l_discount))` 135
+against 83. The two string columns are what is slow: both are dictionary-encoded with 4 and 7
+values, the reader turns each of 60M rows into a 16-byte string view, and DuckDB filters on the
+dictionary.
+
+**A change tried and not kept.** The scan's three static conjuncts (`l_shipmode`, `l_shipinstruct`,
+`l_quantity`) run before the join's `l_partkey` dynamic filter, so the filter, which keeps 4.75K
+of 2M parts, sees 2.7M rows. `small_builds_first` puts a dynamic filter first only when its build
+is a few rows or a `HAVING`'s groups. Making it put first any build the scan's own rule calls small
+(`small_build`, 1/256th of the bytes read) moved it first here. Q19 got slower: 605 to 671 ms
+against 189 to 206 (3.20x to 3.35x, load 3.8 to 5.0, measured,
+[raw/q19-433-experiment-dynamic-first.txt](raw/q19-433-experiment-dynamic-first.txt), the change in
+[the patch](raw/q19-433-experiment-dynamic-first.patch), the profile in
+[raw/q19-433-explain-burrmill-experiment.txt](raw/q19-433-explain-burrmill-experiment.txt)),
+and `row_pushdown_eval_time` went from 545 ms to 2.87 s. The partitioned `CASE`, a hash of
+`l_partkey` and a lookup, costs about 40 ns a row, and it is cheaper on 2.7M rows than on 60M. The
+answer was the same. It is not in this PR. (A first run of the same change at loads of 8 to 10 gave
+793 to 849 ms, indicative.)
+
+**What is left, and not done.** The 200 ms is the reader's decode of two low-cardinality string
+columns into views. The change that would close it is reading dictionary-encoded strings as
+dictionaries (arrow-rs can) and comparing the indexes, which changes the type of those columns for
+every scan that reads them and its comparisons, casts and sorts above. That is not the smallest
+change, and it is not made here; the query was not edited. Nothing in the engine changed, so the
+"after" is the "before". Not measured: SF1, other queries, a `perf` profile (`perf_event_paranoid`
+is 3 on this machine, so no CPU profile by function), and the datafusion-cli column.
+
 ## Q1: decimal arithmetic and sums without a check per row (#433)
 
 Q1 was the widest ratio at SF10 in the run of all 22 after #464, 3.23x. On fb2da5a, with the DuckDB

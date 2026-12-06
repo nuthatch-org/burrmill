@@ -1,0 +1,41 @@
+diff --git a/crates/burrmill/src/df/staticfilters.rs b/crates/burrmill/src/df/staticfilters.rs
+index 87476b1..474b013 100644
+--- a/crates/burrmill/src/df/staticfilters.rs
++++ b/crates/burrmill/src/df/staticfilters.rs
+@@ -247,17 +247,26 @@ fn prunes_strongly(
+ /// it: 880 ms of CPU in the row filter at SF10, most of it over rows the groups drop.
+ fn small_builds_first(
+     predicate: &Arc<dyn PhysicalExpr>,
++    scan: &Arc<dyn ExecutionPlan>,
++    at: usize,
+     joins: &JoinFilters,
+ ) -> Arc<dyn PhysicalExpr> {
+     let conjuncts = split_conjunction(predicate);
++    let scan_bytes = bytes_read(scan);
+     let small = |c: &Arc<dyn PhysicalExpr>| {
+         let ids = dynamic_ids(c);
++        let direct = joins.direct.get(&at);
+         !ids.is_empty()
+             && ids.iter().all(|id| {
++                let times = if direct.is_some_and(|d| d.contains(id)) {
++                    SMALL_DIRECT
++                } else {
++                    SMALL_THROUGH
++                };
+                 joins
+                     .builds
+                     .get(id)
+-                    .is_some_and(|b| few_rows(b) || having_groups(b))
++                    .is_some_and(|b| small_build(b, scan_bytes, times))
+             })
+     };
+     let mut ordered: Vec<Arc<dyn PhysicalExpr>> = conjuncts.iter().map(|c| Arc::clone(c)).collect();
+@@ -353,7 +362,7 @@ impl PhysicalOptimizerRule for StaticRowFilters {
+                     return Ok(Transformed::no(p));
+                 };
+                 if prunes_strongly(&predicate, &p, address(&p), &joins) {
+-                    let first = small_builds_first(&predicate, &joins);
++                    let first = small_builds_first(&predicate, &p, address(&p), &joins);
+                     if Arc::ptr_eq(&first, &predicate) {
+                         return Ok(Transformed::no(p));
+                     }
