@@ -563,3 +563,8 @@ required-features = ["datafusion"]
 name = "generated_determinism"
 path = "tests/generated_determinism.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "df_rowsubqueries"
+path = "tests/df_rowsubqueries.rs"
+required-features = ["datafusion"]

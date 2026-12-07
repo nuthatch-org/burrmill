@@ -2305,6 +2305,107 @@ fn tuple_cmp(a: &[SqlExpr], b: &[SqlExpr], op: &BinaryOperator) -> SqlExpr {
     binop(head, Or, SqlExpr::Nested(Box::new(binop(eq, And, tail))))
 }
 
+/// The elements of a written row, `(a, b)` or `row(a, b)`, of two or more.
+fn row_elements(e: &SqlExpr) -> Option<Vec<SqlExpr>> {
+    let v = match e {
+        SqlExpr::Tuple(v) => v.clone(),
+        SqlExpr::Function(f) if f.name.to_string().eq_ignore_ascii_case("row") => {
+            let sq::FunctionArguments::List(l) = &f.args else {
+                return None;
+            };
+            l.args
+                .iter()
+                .map(|a| match a {
+                    sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(x)) => Some(x.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+        _ => return None,
+    };
+    (v.len() >= 2).then_some(v)
+}
+
+/// `(a, b) op ANY (subquery)` and `op ALL`, `IN` and `NOT IN` among them, over a subquery of as many
+/// columns as the row has, as DuckDB answers them: the row compared with each of the subquery's
+/// rows (equality column by column, the others in order), ANY true if any comparison is, ALL false
+/// if any is, and otherwise NULL if any comparison is NULL. DataFusion takes the subquery for one
+/// column and refuses it. A subquery whose columns cannot be counted here is left alone.
+fn row_quantified(
+    left: &SqlExpr,
+    op: &BinaryOperator,
+    sub: &sq::Query,
+    any: bool,
+    negated: bool,
+) -> Option<SqlExpr> {
+    use BinaryOperator::*;
+    let a = row_elements(left)?;
+    let sq::SetExpr::Select(sel) = sub.body.as_ref() else {
+        return None;
+    };
+    let wild = |i: &sq::SelectItem| {
+        matches!(
+            i,
+            sq::SelectItem::Wildcard(_) | sq::SelectItem::QualifiedWildcard(..)
+        )
+    };
+    let counted = match sel.projection.as_slice() {
+        [one] if wild(one) => true,
+        items => items.len() == a.len() && !items.iter().any(wild),
+    };
+    if !counted {
+        return None;
+    }
+    let cols: Vec<String> = (1..=a.len()).map(|i| format!("__bm_c{i}")).collect();
+    let b: Vec<SqlExpr> = cols
+        .iter()
+        .map(|c| SqlExpr::Identifier(sq::Ident::new(c.as_str())))
+        .collect();
+    let p = match op {
+        Eq | NotEq => {
+            let eq = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| binop(x.clone(), Eq, y.clone()))
+                .reduce(|l, r| binop(l, And, r))?;
+            if matches!(op, Eq) {
+                eq
+            } else {
+                SqlExpr::UnaryOp {
+                    op: sq::UnaryOperator::Not,
+                    expr: Box::new(SqlExpr::Nested(Box::new(eq))),
+                }
+            }
+        }
+        Gt | Lt | GtEq | LtEq => tuple_cmp(&a, &b, op),
+        _ => return None,
+    };
+    // A true comparison decides ANY, and a false one ALL.
+    let (decisive, hit, miss) = if any {
+        (format!("({p})"), "true", "false")
+    } else {
+        (format!("NOT ({p})"), "false", "true")
+    };
+    let sql = format!(
+        "(SELECT CASE WHEN count(*) FILTER (WHERE {decisive}) > 0 THEN {hit} \
+         WHEN count(*) FILTER (WHERE ({p}) IS NULL) > 0 THEN NULL ELSE {miss} END \
+         FROM ({sub}) AS __bm_row({cols}))",
+        cols = cols.join(", "),
+    );
+    let mut e = sqlparser::parser::Parser::new(&Duck)
+        .try_with_sql(&sql)
+        .ok()?
+        .parse_expr()
+        .ok()?;
+    if negated {
+        e = SqlExpr::UnaryOp {
+            op: sq::UnaryOperator::Not,
+            expr: Box::new(e),
+        };
+    }
+    Some(SqlExpr::Nested(Box::new(e)))
+}
+
 /// A `NATURAL JOIN` whose sides have columns named alike but for case, refused: DuckDB joins on
 /// them, as it compares names without case, where DataFusion's join matches names exactly and
 /// would keep both. Sides whose columns the statement and the nest's tables do not tell are let be.
@@ -3607,6 +3708,39 @@ impl VisitorMut for Rewriter {
                 right,
             } if !matches!(right.as_ref(), SqlExpr::Subquery(_)) => {
                 if let Some(q) = quantified(left, compare_op, right, false) {
+                    *e = q;
+                }
+            }
+            SqlExpr::InSubquery {
+                expr,
+                subquery,
+                negated,
+            } => {
+                if let Some(q) = row_quantified(expr, &BinaryOperator::Eq, subquery, true, *negated)
+                {
+                    *e = q;
+                }
+            }
+            SqlExpr::AnyOp {
+                left,
+                compare_op,
+                right,
+                ..
+            } if matches!(right.as_ref(), SqlExpr::Subquery(_)) => {
+                if let SqlExpr::Subquery(sub) = right.as_ref()
+                    && let Some(q) = row_quantified(left, compare_op, sub, true, false)
+                {
+                    *e = q;
+                }
+            }
+            SqlExpr::AllOp {
+                left,
+                compare_op,
+                right,
+            } if matches!(right.as_ref(), SqlExpr::Subquery(_)) => {
+                if let SqlExpr::Subquery(sub) = right.as_ref()
+                    && let Some(q) = row_quantified(left, compare_op, sub, false, false)
+                {
                     *e = q;
                 }
             }
