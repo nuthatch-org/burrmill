@@ -2323,6 +2323,9 @@ test/sql/cte/materialized/recursive_array_slice_materialized.test	8
 test/sql/cte/materialized/recursive_array_slice_materialized.test	32
 test/sql/cte/materialized/recursive_array_slice_materialized.test	60
 test/sql/cte/materialized/recursive_cte_complex_pipelines.test	43
+test/sql/cte/materialized/recursive_cte_complex_pipelines.test	47
+test/sql/cte/materialized/recursive_cte_complex_pipelines.test	65
+test/sql/cte/materialized/recursive_cte_complex_pipelines.test	79
 test/sql/cte/materialized/recursive_cte_error_materialized.test	5
 test/sql/cte/materialized/recursive_cte_error_materialized.test	8
 test/sql/cte/materialized/recursive_cte_error_materialized.test	15
@@ -2387,6 +2390,7 @@ test/sql/cte/materialized/test_materialized_cte.test	233
 test/sql/cte/materialized/test_materialized_cte.test	239
 test/sql/cte/materialized/test_materialized_cte.test	256
 test/sql/cte/materialized/test_nested_recursive_cte_materialized.test	5
+test/sql/cte/materialized/test_nested_recursive_cte_materialized.test	34
 test/sql/cte/materialized/test_outer_joins_recursive_cte_materialized.test	5
 test/sql/cte/materialized/test_outer_joins_recursive_cte_materialized.test	8
 test/sql/cte/materialized/test_outer_joins_recursive_cte_materialized.test	13
@@ -2403,6 +2407,7 @@ test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	38
 test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	44
 test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	52
 test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	56
+test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	64
 test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	72
 test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	94
 test/sql/cte/materialized/test_recursive_cte_union_all_materialized.test	100
@@ -2419,6 +2424,7 @@ test/sql/cte/materialized/test_recursive_cte_union_materialized.test	66
 test/sql/cte/materialized/test_recursive_cte_union_materialized.test	72
 test/sql/cte/materialized/test_recursive_cte_union_materialized.test	88
 test/sql/cte/materialized/test_recursive_cte_union_materialized.test	92
+test/sql/cte/materialized/test_recursive_cte_union_materialized.test	100
 test/sql/cte/materialized/test_recursive_cte_union_materialized.test	109
 test/sql/cte/materialized/test_recursive_cte_union_materialized.test	114
 test/sql/cte/materialized/test_recursive_cte_union_materialized.test	119
@@ -2437,6 +2443,9 @@ test/sql/cte/recursive_cte_column_pruning.test	58
 test/sql/cte/recursive_cte_column_pruning.test	72
 test/sql/cte/recursive_cte_column_pruning.test	102
 test/sql/cte/recursive_cte_complex_pipelines.test	43
+test/sql/cte/recursive_cte_complex_pipelines.test	47
+test/sql/cte/recursive_cte_complex_pipelines.test	65
+test/sql/cte/recursive_cte_complex_pipelines.test	79
 test/sql/cte/recursive_cte_complex_pipelines.test	133
 test/sql/cte/recursive_cte_error.test	5
 test/sql/cte/recursive_cte_error.test	8
@@ -2510,6 +2519,7 @@ test/sql/cte/test_issue_5673.test	17
 test/sql/cte/test_moderate_union_all.test	5
 test/sql/cte/test_moderate_union_all.test	107
 test/sql/cte/test_nested_recursive_cte.test	5
+test/sql/cte/test_nested_recursive_cte.test	34
 test/sql/cte/test_outer_joins_recursive_cte.test	5
 test/sql/cte/test_outer_joins_recursive_cte.test	8
 test/sql/cte/test_outer_joins_recursive_cte.test	55
@@ -2538,6 +2548,7 @@ test/sql/cte/test_recursive_cte_union.test	101
 test/sql/cte/test_recursive_cte_union.test	108
 test/sql/cte/test_recursive_cte_union.test	124
 test/sql/cte/test_recursive_cte_union.test	128
+test/sql/cte/test_recursive_cte_union.test	136
 test/sql/cte/test_recursive_cte_union.test	145
 test/sql/cte/test_recursive_cte_union.test	150
 test/sql/cte/test_recursive_cte_union.test	155
@@ -2551,6 +2562,7 @@ test/sql/cte/test_recursive_cte_union_all.test	38
 test/sql/cte/test_recursive_cte_union_all.test	44
 test/sql/cte/test_recursive_cte_union_all.test	52
 test/sql/cte/test_recursive_cte_union_all.test	56
+test/sql/cte/test_recursive_cte_union_all.test	64
 test/sql/cte/test_recursive_cte_union_all.test	95
 test/sql/cte/test_recursive_cte_union_all.test	117
 test/sql/cte/test_recursive_cte_union_all.test	123
