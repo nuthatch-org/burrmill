@@ -10,6 +10,12 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+## 0.5.7 - 2026-12-08
+
+What changed since 0.5.6 (#420, #422, #425, #428, #433, #472, #517, #522, #523, #524, #525, #538):
+
+Spilling to disk is now on by default: `burrmill-bench tpch` spills to a temporary directory unless `SPILL` is a path or `SPILL=off`. The TPC-H Q12 slowdown at SF10 is fixed (#538): 654, 719, 760 ms before and 386, 370, 444 ms after (8 threads, median of 5, three runs of the old and the new binary).
+
 - A recursive term of another type than its seed is cast to the seed's types. A checked `SUM` is DECIMAL(38,0) where the seed's `1` is BIGINT, and the statement was refused at planning (`field data type differs`) where DuckDB widens it; it now answers, and a value that does not fit the seed's type fails the cast instead of wrapping. In DuckDB's sqllogictest, `cte/` goes from 318 pass, 161 refused, 0 wrong, 54 error to 330 pass, 161 refused, 0 wrong, 42 error, and the suite from 13,000 to 13,012 passing at 208 wrong (#425).
 - A join keeps its hash join under a spilling budget when the filters under its build side keep few rows. The build side was sized by the bytes of the files it scans, so TPC-H Q12 at SF10, building on `lineitem` (2.5 GB) under a ship mode, two dates compared with each other and a year of receipt dates, became a sort-merge join that sorts `orders` whole too, and held 656 MiB in the pool against 25 MiB as a hash join. A filter now scales that size: a column equal to a literal keeps a tenth of the rows, a column compared for order with a literal or another column a half, and anything else all of them. Q21's `NOT EXISTS` over `lineitem` is still over the limit and still spills. Q12 at SF10, 8 threads, median of 5 on a machine with a load of 20-30, three runs of the old and the new binary one after the other: 654, 719, 760 ms before and 386, 370, 444 ms after.
 - A grouped aggregate whose input is already ordered by the group key runs one group at a time. Every row group's `sorting_columns` has to name that key as the leading ascending sort and report no nulls in it, and the row-group minima and maxima have to follow; otherwise the column is read, and a null or a step backwards stays on the hash aggregate. Files are read as contiguous ranges of the key, and a key that crosses from one range into the next is combined from the partial states. The operator holds the open group and one batch and does not spill; the pool is charged for that, and a budget that cannot spare it refuses the statement.
@@ -21,6 +27,16 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 - Deterministic mode refuses a `LIMIT` over a `UNION` whose branch holds a failing cast or exact arithmetic inside a subquery (`IN (SELECT CAST(big AS INT) ...)`), not only in the branch itself. The subquery is built before the limit can stop the branch, so at eight threads the cast failed on one run and answered on the rest.
 - A shared subquery the pool cannot hold is rebuilt by one reader at a time. The readers used to run together, and with 8,192-row batches their copies of a wide column crossed the budget on some runs even when each reader alone fit.
 - A filter evaluates its conjuncts one at a time, cheapest per row it drops first, and does not evaluate a later conjunct on a row an earlier one already rejected. The order starts from the selectivity guess and then follows the share each conjunct actually keeps. A conjunct that can fail, or a volatile one, stays in `FilterExec`, whose own short-circuit decides whether it runs. An `OR` is the same, branch by branch, a matching branch first. Two comparisons, a date range, stay in `FilterExec` too: the first keeps about half the rows, and copying that half costs more than the second comparison. TPC-H Q14 at SF10, 8 threads, was 6–7% slower with the copy. At SF1, 8 threads, best of 5, Q1 stays 108–113 ms (one conjunct, still `FilterExec`) and Q6, Q12 and Q19 stay inside the run-to-run spread of the old filter; the filter's own CPU in one `EXPLAIN ANALYZE` fell from 131 ms to 119 ms on Q6, 118 ms to 89 ms on Q12 and 153 ms to 128 ms on Q19's `lineitem` filter. At 1 thread Q12 went from 201 ms to 186 ms.
+- A row `IN`, `ANY` or `ALL` over a multi-column subquery is answered (#422).
+- sqllogictest: fewer wrong answers and errors in `test/sql/sql_export` (#428).
+- TPC-H Q6 at SF10 compares a date's whole-day bound as dates (#433).
+- A HAVING's groups filter is evaluated first in a scan's row filter (TPC-H Q18, #472).
+- `burrmill-bench` gains the #517 harness: Nuthatch's query shapes against the pinned DuckDB 2.0.1 CLI (the `nuthatch-bench` task; raw output in `docs/bench/nuthatch-517`).
+- Wrong answers in DuckDB v2.0.1's sqllogictest suite are 208 (the committed baseline, `docs/bench/sqllogictest-baseline.tsv`), down from 229 at 0.5.6.
+
+A receipt still verifies only on the release that made it. `corpus/receipts` and `demo/receipt.json`
+are regenerated for 0.5.7: every receipt's engine string and digest change; every statement, input
+and answer is unchanged.
 
 ## 0.5.6 - 2026-12-04
 
