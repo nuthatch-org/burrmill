@@ -63,6 +63,7 @@ pub use receipt::Receipt;
 mod datebounds;
 mod distinct;
 mod distinctrows;
+mod recursivetypes;
 mod doubles;
 mod doubletext;
 mod duckfns;
