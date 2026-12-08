@@ -650,6 +650,7 @@ const NOT_BARE_LABELS: &[&str] = &[
     "at",
     "asof",
     "positional",
+    "window",
 ];
 
 /// DuckDB's dialect with `IS [NOT] DISTINCT FROM` bound as DuckDB binds it. sqlparser reads its
@@ -1568,6 +1569,30 @@ fn typeof_literal(f: &mut sq::Function) {
             format: None,
         };
     }
+}
+
+/// `IGNORE NULLS` or `RESPECT NULLS` on a call that does not take it, in DuckDB's words: only the
+/// value functions of a window do.
+fn null_treatment_refusal(f: &sq::Function) -> Option<String> {
+    let given = f.null_treatment.is_some()
+        || matches!(&f.args, sq::FunctionArguments::List(l)
+            if l.clauses.iter().any(|c| matches!(c, sq::FunctionArgumentClause::IgnoreOrRespectNulls(_))));
+    if !given {
+        return None;
+    }
+    if f.over.is_none() {
+        return Some(
+            "Parser Error: RESPECT/IGNORE NULLS is not supported for non-window functions".into(),
+        );
+    }
+    let name = f.name.to_string().to_ascii_lowercase();
+    let takes = matches!(
+        name.as_str(),
+        "first_value" | "last_value" | "first" | "last" | "nth_value" | "lead" | "lag" | "fill"
+    );
+    (!takes).then(|| {
+        "Binder Error: RESPECT/IGNORE NULLS is not supported for windowed aggregates".into()
+    })
 }
 
 fn rename_function(f: &mut sq::Function) {
@@ -3308,6 +3333,30 @@ impl VisitorMut for Rewriter {
         if let SqlExpr::Lambda(l) = e {
             self.lambda.truncate(self.lambda.len() - l.params.len());
         }
+        if let SqlExpr::Function(f) = e
+            && f.over.is_some()
+            && f.name.to_string().eq_ignore_ascii_case("bit_xor")
+        {
+            // Over a frame with no value DuckDB's bit_xor is NULL; DataFusion's is 0.
+            let mut count = f.clone();
+            count.name = sq::ObjectName::from(vec![sq::Ident::new("count")]);
+            count.filter = f.filter.clone();
+            let some = binop(
+                SqlExpr::Function(count),
+                BinaryOperator::Gt,
+                SqlExpr::Value(sq::Value::Number("0".into(), false).into()),
+            );
+            *e = SqlExpr::Case {
+                case_token: sq::helpers::attached_token::AttachedToken::empty(),
+                end_token: sq::helpers::attached_token::AttachedToken::empty(),
+                operand: None,
+                conditions: vec![sq::CaseWhen {
+                    condition: some,
+                    result: e.clone(),
+                }],
+                else_result: None,
+            };
+        }
         ControlFlow::Continue(())
     }
 
@@ -3487,6 +3536,13 @@ impl VisitorMut for Rewriter {
             null_separator(f);
         }
         if let SqlExpr::Function(f) = e {
+            if let Some(sq::WindowType::NamedWindow(n)) = &f.over
+                && let Some(scope) = self.windows.last()
+                && let Err(why) = super::namedwindow::exists(n, scope)
+            {
+                self.binder = Some(why);
+                return ControlFlow::Break(());
+            }
             if let Some(sq::WindowType::WindowSpec(w)) = f.over.as_mut() {
                 if let Some(scope) = self.windows.last()
                     && let Err(why) = super::namedwindow::merge(w, scope)
@@ -3509,6 +3565,10 @@ impl VisitorMut for Rewriter {
                 }
             }
             nulls_last(&mut f.within_group);
+            if let Some(why) = null_treatment_refusal(f) {
+                self.binder = Some(why);
+                return ControlFlow::Break(());
+            }
             parameter_names(f);
             rename_function(f);
             // sqlparser's DuckDB dialect reads `f(flag = 'true')` as a named argument; DuckDB, in an
