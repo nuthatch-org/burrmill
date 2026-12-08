@@ -32,8 +32,8 @@ use datafusion_physical_expr::expressions::{CastExpr, Column};
 use datafusion_physical_expr::{
     EquivalenceProperties, LexOrdering, PhysicalExpr, PhysicalSortExpr,
 };
-use datafusion_physical_plan::async_func::AsyncFuncExec;
 use datafusion_physical_plan::aggregates::AggregateExec;
+use datafusion_physical_plan::async_func::AsyncFuncExec;
 use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::{
     CrossJoinExec, HashJoinExec, NestedLoopJoinExec, PiecewiseMergeJoinExec, SortMergeJoinExec,

@@ -780,7 +780,10 @@ fn a_streaming_operator_reads_its_input_uncompacted() {
             );
         }
     }
-    assert!(checked >= 2, "no filter and aggregate in the plan:\n{shown}");
+    assert!(
+        checked >= 2,
+        "no filter and aggregate in the plan:\n{shown}"
+    );
     let (rows, _) = run(&e, sql).unwrap();
     assert!(!rows.is_empty());
 }
