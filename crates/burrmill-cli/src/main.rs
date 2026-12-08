@@ -247,6 +247,15 @@ fn kind(p: &Path) -> Kind {
 
 /// The table `name` over the file or directory at `path`, read as its extension says.
 fn file(b: EngineBuilder, path: &Path, name: &str) -> EngineBuilder {
+    // A Parquet path with no directory part is read as an object-store key and not found, so
+    // `my.parquet` is opened as `./my.parquet`.
+    let dotted;
+    let path = if path.is_relative() && path.components().count() == 1 {
+        dotted = Path::new(".").join(path);
+        dotted.as_path()
+    } else {
+        path
+    };
     match kind(path) {
         Kind::Csv => b.csv(path, name),
         Kind::Json => b.json(path, name),
@@ -285,6 +294,37 @@ fn engine(a: &Args) -> Result<Engine, String> {
     e.set_strict_decimals(a.strict);
     e.set_deterministic(a.deterministic);
     Ok(e)
+}
+
+/// An engine error, with what to do instead when the refusal is one the user can act on.
+fn explain(e: impl std::fmt::Display) -> String {
+    let m = e.to_string();
+    if m.contains("exact arithmetic overflow, refused") {
+        format!(
+            "{m}\n  hint: the result does not fit its type and Burrmill will not wrap it. Cast an \
+             operand to a wider type (CAST(x AS HUGEINT) or DECIMAL(38,0)), or filter out the rows \
+             that are out of range; TRY_CAST gives NULL instead of an error."
+        )
+    } else {
+        m
+    }
+}
+
+/// A write failure, with what to do instead when the format cannot hold a nested column.
+fn explain_write(e: &str, format: Format) -> String {
+    if e.contains("Nested type") {
+        let hint = match format {
+            Format::Csv => {
+                "use --format json, parquet or arrow, which keep list and struct columns, or flatten them in the SQL (a[1], s.field, or CAST(x AS VARCHAR))"
+            }
+            _ => {
+                "use --format parquet, which keeps list and struct columns, or flatten them in the SQL (a[1], s.field, or CAST(x AS VARCHAR))"
+            }
+        };
+        format!("{e}\n  hint: this format cannot hold a list or struct column. To keep one, {hint}")
+    } else {
+        e.to_string()
+    }
 }
 
 fn write(
@@ -340,29 +380,34 @@ fn run(a: &Args) -> Result<(), String> {
         let text = std::fs::read_to_string(&a.first).map_err(|x| format!("{}: {x}", a.first))?;
         let r = Receipt::parse(text.trim()).map_err(|x| x.to_string())?;
         e.set_strict_decimals(r.strict_decimals);
-        e.verify_receipt(&r).map_err(|x| x.to_string())?;
+        e.verify_receipt(&r).map_err(explain)?;
         eprintln!("verified: {}", r.statement);
         return Ok(());
     }
     let batches = match &a.receipt {
         Some(path) => {
-            let (batches, r) = e.sql_receipt(&a.first).map_err(|x| x.to_string())?;
+            let (batches, r) = e.sql_receipt(&a.first).map_err(explain)?;
             std::fs::write(path, r.to_json() + "\n")
                 .map_err(|x| format!("{}: {x}", path.display()))?;
             batches
         }
-        None => e.sql(&a.first).map_err(|x| x.to_string())?,
+        None => e.sql(&a.first).map_err(explain)?,
     };
     match &a.out {
         Some(path) => {
             let f = std::fs::File::create(path).map_err(|x| format!("{}: {x}", path.display()))?;
             write(a.format, &batches, &mut std::io::BufWriter::new(f))
+                .map_err(|x| explain_write(&x, a.format))
         }
         None => {
             let mut out = std::io::BufWriter::new(std::io::stdout());
-            write(a.format, &batches, &mut out)?;
+            write(a.format, &batches, &mut out).map_err(|x| explain_write(&x, a.format))?;
             if a.format == Format::Json && !batches.is_empty() {
-                out.write_all(b"\n").map_err(|x| x.to_string())?;
+                out.write_all(
+                    b"
+",
+                )
+                .map_err(|x| x.to_string())?;
             }
             out.flush().map_err(|x| x.to_string())
         }
