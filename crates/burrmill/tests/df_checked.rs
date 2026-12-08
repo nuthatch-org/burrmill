@@ -612,6 +612,43 @@ fn a_recursive_fold_is_tainted_only_by_what_it_casts() {
     assert!(m.contains("TRY_CAST") || m.contains("did not fit"), "{m}");
 }
 
+/// A recursive term whose type differs from the seed's (a SUM is DECIMAL(38,0), the seed an
+/// INTEGER) is cast to the seed's, as DuckDB's `UNION` would (#425): it answers, where it was a
+/// planning error. A value that does not fit the seed's type is refused, never wrapped.
+#[test]
+fn a_recursive_term_is_cast_to_the_types_of_its_seed() {
+    let (_t, e) = transfers(&[&[("a", "5")]]);
+    assert_eq!(
+        one(
+            &e,
+            "WITH RECURSIVE t AS (SELECT 1 AS x UNION ALL SELECT sum(x + 1) AS x FROM t WHERE x < 3 GROUP BY x) \
+             SELECT sum(x) FROM t"
+        ),
+        "6"
+    );
+    assert_eq!(
+        one(
+            &e,
+            "WITH RECURSIVE t AS (SELECT 1 AS x UNION SELECT sum(x + 1) FROM t WHERE x < 3) SELECT count(*) FROM t"
+        ),
+        "4"
+    );
+    assert_eq!(
+        one(
+            &e,
+            "WITH RECURSIVE t AS (SELECT CAST(1 AS DECIMAL(38,0)) AS x UNION ALL SELECT x + 1 FROM t WHERE x < 3) \
+             SELECT sum(x) FROM t"
+        ),
+        "6"
+    );
+    let m = refused(
+        &e,
+        "WITH RECURSIVE t AS (SELECT 1 AS x UNION ALL SELECT CAST(x AS DECIMAL(38,0)) * 9223372036854775807 + 1 FROM t WHERE x < 2) \
+         SELECT count(*) FROM t",
+    );
+    assert!(!m.is_empty(), "{m}");
+}
+
 /// A fold that carries a table's `_dec` companions along, as `SELECT *` does, sums its own clean
 /// column: the companions taint only themselves, round after round.
 #[test]
