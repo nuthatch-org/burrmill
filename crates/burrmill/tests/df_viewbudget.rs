@@ -758,3 +758,29 @@ fn a_partitioned_join_filter_at_the_scan_drops_no_row() {
     let (rows, _) = run(&e, sql).unwrap();
     assert_eq!(rows, vec![serde_json::json!({"n": ROWS})]);
 }
+
+/// A filter or an aggregate finishes with each batch before it takes the next, so the compaction
+/// that bounds a retained batch's buffers would only copy the batch it is about to drop.
+#[test]
+fn a_streaming_operator_reads_its_input_uncompacted() {
+    let e = engine();
+    let sql = "WITH s AS (SELECT block_number, arrow_cast(who, 'Utf8View') AS who, \
+               arrow_cast(amount, 'Utf8View') AS amount FROM t) \
+               SELECT who, count(*) AS n, max(amount) AS m FROM s WHERE amount <> 'x' GROUP BY who";
+    let shown = plan(&e, sql);
+    let lines: Vec<&str> = shown.split("\\n").map(str::trim).collect();
+    let mut checked = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if l.starts_with("FilterExec") || l.starts_with("AggregateExec") {
+            checked += 1;
+            let next = lines[i + 1..].iter().find(|n| !n.starts_with("CancelExec"));
+            assert!(
+                !next.is_some_and(|n| n.starts_with("CompactViewsExec")),
+                "`{l}` reads a compacted input:\n{shown}"
+            );
+        }
+    }
+    assert!(checked >= 2, "no filter and aggregate in the plan:\n{shown}");
+    let (rows, _) = run(&e, sql).unwrap();
+    assert!(!rows.is_empty());
+}
