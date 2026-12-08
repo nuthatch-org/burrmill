@@ -903,6 +903,9 @@ pub struct SegmentTable {
     groups: usize,
     url: ObjectStoreUrl,
     lowercase: HashSet<String>,
+    /// What the footers say of the whole table, read on the first scan. The segments of a listing
+    /// are sealed and never rewritten, so it stays right for as long as the listing does.
+    statistics: std::sync::OnceLock<datafusion_common::Statistics>,
 }
 
 impl SegmentTable {
@@ -940,7 +943,93 @@ impl SegmentTable {
                 ObjectStoreUrl::local_filesystem()
             },
             lowercase: table.lowercase.iter().cloned().collect(),
+            statistics: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The table's row count and each column's range and null count, merged over every segment's
+    /// footer, which a scan reads in any case. A column is exact where every segment's footer is.
+    /// `None` where a footer cannot be read, so that the scan, which will meet the same error,
+    /// says so, and the plan stays as it was without statistics.
+    async fn footer_statistics(
+        &self,
+        store: &Arc<dyn object_store::ObjectStore>,
+        footers: &Arc<FileMetadataCache>,
+    ) -> Option<datafusion_common::Statistics> {
+        use datafusion_common::Statistics;
+        use datafusion_common::stats::ColumnStatistics;
+        use datafusion_datasource_parquet::metadata::DFParquetMetadata;
+        use futures::StreamExt;
+
+        if let Some(known) = self.statistics.get() {
+            return Some(known.clone());
+        }
+        let files = &self.listed.located;
+        if files.is_empty() {
+            return None;
+        }
+        let schema = &self.file_schema;
+        let mut merged: Option<Statistics> = None;
+        let (store, footers) = (store.as_ref(), footers);
+        let metas: Vec<object_store::ObjectMeta> =
+            files.iter().map(|f| f.object_meta.clone()).collect();
+        let mut reads = futures::stream::iter(metas)
+            .map(|meta| async move {
+                let meta = DFParquetMetadata::new(store, &meta)
+                    .with_file_metadata_cache(Some(Arc::clone(footers)))
+                    .with_page_index_policy(Some(parquet::file::metadata::PageIndexPolicy::Skip))
+                    .fetch_metadata()
+                    .await?;
+                DFParquetMetadata::statistics_from_parquet_metadata(&meta, schema)
+            })
+            .buffer_unordered(FOOTERS_IN_FLIGHT);
+        while let Some(read) = reads.next().await {
+            let one = read.ok()?;
+            // A footer may type a column as the table does not (widened integers), and a range of
+            // another type would mislead whatever read it.
+            let typed = one.column_statistics.len() == schema.fields().len()
+                && one
+                    .column_statistics
+                    .iter()
+                    .zip(schema.fields())
+                    .all(|(c, f)| {
+                        [c.min_value.get_value(), c.max_value.get_value()]
+                            .into_iter()
+                            .flatten()
+                            .all(|v| v.is_null() || v.data_type() == *f.data_type())
+                    });
+            let one = if typed {
+                one
+            } else {
+                let mut cleared = one;
+                cleared.column_statistics =
+                    vec![ColumnStatistics::new_unknown(); schema.fields().len()];
+                cleared
+            };
+            // A footer's range leaves out the NaNs of a float column, which DataFusion and DuckDB
+            // both order above every number, so an aggregate answered from the range would not
+            // match; an inexact range is only ever read as an estimate.
+            let mut one = one;
+            for (c, f) in one.column_statistics.iter_mut().zip(schema.fields()) {
+                if f.data_type().is_floating() {
+                    c.min_value = std::mem::take(&mut c.min_value).to_inexact();
+                    c.max_value = std::mem::take(&mut c.max_value).to_inexact();
+                }
+            }
+            merged = Some(match merged {
+                None => one,
+                Some(acc) => Statistics::try_merge_iter([&acc, &one], schema).ok()?,
+            });
+        }
+        let mut stats = merged?;
+        // The scan's statistics cover its partition columns, whose values the footers do not hold.
+        stats.column_statistics.extend(
+            self.partitions
+                .iter()
+                .map(|_| ColumnStatistics::new_unknown()),
+        );
+        let _ = self.statistics.set(stats.clone());
+        Some(stats)
     }
 }
 
@@ -991,6 +1080,7 @@ impl TableProvider for SegmentTable {
         // A footer cache is read only through this factory; a limit on the cache manager alone
         // leaves every statement reading every footer again (burrmill#98).
         let footers = footers_for(&url, state.runtime_env());
+        let stats = self.footer_statistics(&store, &footers).await;
         let table_schema = datafusion_datasource::TableSchema::builder(self.file_schema.clone())
             .with_table_partition_cols(self.partitions.clone())
             .build();
@@ -1025,7 +1115,7 @@ impl TableProvider for SegmentTable {
             groups[i % n].push(f.clone());
         }
         let file_source: Arc<dyn FileSource> = Arc::new(source);
-        let cfg = FileScanConfigBuilder::new(url, file_source)
+        let mut cfg = FileScanConfigBuilder::new(url, file_source)
             .with_file_groups(groups.into_iter().map(FileGroup::new).collect())
             .with_projection_indices(projection.cloned())?
             .with_limit(limit)
@@ -1035,8 +1125,11 @@ impl TableProvider for SegmentTable {
                 state.runtime_env().memory_pool.memory_limit(),
                 state.config().target_partitions(),
                 state.config().batch_size(),
-            )))
-            .build();
+            )));
+        if let Some(stats) = stats {
+            cfg = cfg.with_statistics(stats);
+        }
+        let cfg = cfg.build();
         Ok(super::cancel::CancelExec::wrap_scan(
             DataSourceExec::from_data_source(cfg),
             opened,
