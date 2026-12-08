@@ -22,6 +22,16 @@
 //! sort-merge join, Q18 under 2 GiB was refused: its sorts could get no batch beside what its other
 //! join had built.
 //!
+//! A filter under the build side counts for what it keeps, roughly. TPC-H Q12 builds on `lineitem`,
+//! 2.5 GB of files at SF10, under a ship mode, two dates compared with each other and a year of
+//! receipt dates. Sized by its files it became a sort-merge join, which sorts `orders` whole as
+//! well and held 656 MiB in the pool against 25 MiB as a hash join, and ran about twice as long.
+//! A column compared with a literal for equality is taken to keep a tenth of the rows, and one
+//! compared for order, with a literal or with another column, a half; any other predicate keeps
+//! them all, so a guess can only come from those. Q21's `NOT EXISTS` builds on `lineitem` kept by
+//! one comparison of two of its columns, a half of 2.5 GB, still over the limit, and stays a
+//! sort-merge join.
+//!
 //! The rule is placed only for a budget with a spill directory; without one a sort-merge join could
 //! only refuse later, and plans stay as they were. It runs straight after the choice of build
 //! sides, so the sorts and repartitions the sort-merge join needs are placed by the passes after
@@ -34,15 +44,18 @@ use std::sync::Arc;
 use datafusion_common::Result;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
-use datafusion_physical_expr::expressions::Column;
+use datafusion_expr::Operator;
+use datafusion_physical_expr::PhysicalExpr;
+use datafusion_physical_expr::expressions::{BinaryExpr, Column, Literal};
 use datafusion_physical_plan::ExecutionPlan;
 use datafusion_physical_plan::aggregates::AggregateExec;
+use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::{HashJoinExec, SortMergeJoinExec};
 use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_session::PhysicalOptimizerRule;
 
 use super::sharing::few_rows;
-use super::smallinputs::bytes_read;
+use super::smallinputs::measure;
 
 #[derive(Debug)]
 pub(super) struct SpillingJoins {
@@ -61,7 +74,37 @@ impl SpillingJoins {
     fn fits(&self, build: &Arc<dyn ExecutionPlan>) -> bool {
         few_rows(build)
             || grouped(build)
-            || bytes_read(build).is_some_and(|b| b <= self.build_bytes)
+            || measure(build, &kept).is_some_and(|b| b <= self.build_bytes)
+    }
+}
+
+/// The fraction of its input's rows `p` is taken to answer: a filter's, and all of them for any
+/// other operator.
+fn kept(p: &dyn ExecutionPlan) -> f64 {
+    p.downcast_ref::<FilterExec>()
+        .map_or(1.0, |f| selectivity(f.predicate()))
+}
+
+/// The fraction of rows a predicate is taken to keep. The guesses of a run of conjuncts multiply,
+/// down to a thousandth, since a guess is not a count.
+fn selectivity(e: &Arc<dyn PhysicalExpr>) -> f64 {
+    let Some(b) = e.downcast_ref::<BinaryExpr>() else {
+        return 1.0;
+    };
+    let (l, r) = (b.left(), b.right());
+    let against_literal =
+        (l.is::<Column>() && r.is::<Literal>()) || (l.is::<Literal>() && r.is::<Column>());
+    let between_columns = l.is::<Column>() && r.is::<Column>();
+    match b.op() {
+        Operator::And => (selectivity(l) * selectivity(r)).max(0.001),
+        Operator::Or => (selectivity(l) + selectivity(r)).min(1.0),
+        Operator::Eq if against_literal => 0.1,
+        Operator::Lt | Operator::LtEq | Operator::Gt | Operator::GtEq
+            if against_literal || between_columns =>
+        {
+            0.5
+        }
+        _ => 1.0,
     }
 }
 

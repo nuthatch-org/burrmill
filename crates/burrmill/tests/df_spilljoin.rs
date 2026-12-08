@@ -170,3 +170,39 @@ fn a_join_building_on_groups_keeps_its_hash_join() {
     );
     assert_eq!(count(&e, sql).unwrap(), 6 * (KEYS / 2));
 }
+
+#[test]
+fn a_filtered_build_side_keeps_its_hash_join() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("t.parquet");
+    write(&file);
+    let spill = tmp.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let budget = 32 << 20;
+    assert!(
+        std::fs::metadata(&file).unwrap().len() > budget as u64,
+        "the unfiltered side must not fit"
+    );
+    // As TPC-H Q12: the table's files are larger than the pool, but the side that builds is kept
+    // to a few rows by an equality and two ranges on literals, so it fits in a hash join.
+    let filtered = "SELECT count(*) AS n FROM t a JOIN t b ON a.k = b.k \
+        WHERE a.s = 1 AND a.k >= 0 AND a.k < 700000";
+    let e = engine(&file, budget, Some(&spill));
+    let p = plan(&e, filtered);
+    assert!(
+        p.contains("HashJoinExec") && !p.contains("SortMergeJoinExec"),
+        "{p}"
+    );
+    // The odd keys have a supplier per pass; a key below 700000 has one row with s = 1.
+    let want: i64 = (0..700_000i64).filter(|k| k % 2 == 1).count() as i64 * 3;
+    assert_eq!(count(&e, filtered).unwrap(), want);
+
+    // One comparison of two columns, as Q21's `NOT EXISTS`, keeps half, which does not fit.
+    let half = "SELECT count(*) AS n FROM t a WHERE EXISTS \
+        (SELECT 1 FROM t b WHERE b.k = a.k AND b.s <> a.s AND b.s > b.k)";
+    let p = plan(&e, half);
+    assert!(
+        p.contains("SortMergeJoinExec") && !p.contains("HashJoinExec"),
+        "{p}"
+    );
+}
