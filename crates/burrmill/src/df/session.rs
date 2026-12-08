@@ -793,12 +793,18 @@ impl MiniSession {
                 let after_selection = r.name() == "join_selection";
                 // Before the top-k filters are pushed, so the scans get the corrected one.
                 let before_post = r.name() == "FilterPushdown(Post)";
-                before_post
+                // Before distribution, so a sorted group-by is not given a hash repartition.
+                let before_requirements = r.name() == "EnsureRequirements";
+                before_requirements
                     .then(|| {
-                        Arc::new(super::topkfilter::TopKMergeOrder)
+                        Arc::new(super::runninggroups::RunningGroups)
                             as Arc<dyn PhysicalOptimizerRule + Send + Sync>
                     })
                     .into_iter()
+                    .chain(before_post.then(|| {
+                        Arc::new(super::topkfilter::TopKMergeOrder)
+                            as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+                    }))
                     .chain(std::iter::once(r))
                     .chain(after_selection.then(|| {
                         Arc::new(super::buildside::BuildOnSmaller)
