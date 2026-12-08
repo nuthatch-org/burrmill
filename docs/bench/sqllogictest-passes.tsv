@@ -12756,6 +12756,7 @@ test/sql/window/test_ignore_nulls.test	34
 test/sql/window/test_ignore_nulls.test	53
 test/sql/window/test_ignore_nulls.test	72
 test/sql/window/test_ignore_nulls.test	90
+test/sql/window/test_ignore_nulls.test	109
 test/sql/window/test_ignore_nulls.test	130
 test/sql/window/test_ignore_nulls.test	149
 test/sql/window/test_ignore_nulls.test	168
@@ -12767,6 +12768,9 @@ test/sql/window/test_ignore_nulls.test	246
 test/sql/window/test_ignore_nulls.test	257
 test/sql/window/test_ignore_nulls.test	279
 test/sql/window/test_ignore_nulls.test	304
+test/sql/window/test_ignore_nulls.test	332
+test/sql/window/test_ignore_nulls.test	338
+test/sql/window/test_ignore_nulls.test	345
 test/sql/window/test_invalid_window.test	5
 test/sql/window/test_invalid_window.test	8
 test/sql/window/test_invalid_window.test	12
@@ -12843,6 +12847,7 @@ test/sql/window/test_streaming_lead_lag.test	295
 test/sql/window/test_streaming_lead_lag.test	307
 test/sql/window/test_streaming_lead_lag.test	311
 test/sql/window/test_streaming_nthvalue.test	24
+test/sql/window/test_streaming_nthvalue.test	41
 test/sql/window/test_streaming_nthvalue.test	51
 test/sql/window/test_streaming_nthvalue.test	67
 test/sql/window/test_streaming_nthvalue.test	80
@@ -12935,7 +12940,15 @@ test/sql/window/test_window_clause.test	102
 test/sql/window/test_window_clause.test	111
 test/sql/window/test_window_clause.test	120
 test/sql/window/test_window_clause.test	127
+test/sql/window/test_window_clause_scope.test	6
+test/sql/window/test_window_clause_scope.test	11
 test/sql/window/test_window_clause_scope.test	28
+test/sql/window/test_window_clause_scope.test	39
+test/sql/window/test_window_clause_scope.test	44
+test/sql/window/test_window_clause_scope.test	60
+test/sql/window/test_window_clause_scope.test	65
+test/sql/window/test_window_clause_scope.test	71
+test/sql/window/test_window_clause_scope.test	77
 test/sql/window/test_window_constant_aggregate.test	6
 test/sql/window/test_window_constant_aggregate.test	26
 test/sql/window/test_window_constant_aggregate.test	46
@@ -13002,6 +13015,7 @@ test/sql/window/test_window_value_edges.test	5
 test/sql/window/test_window_value_edges.test	8
 test/sql/window/test_window_value_edges.test	82
 test/sql/window/test_window_value_edges.test	85
+test/sql/window/test_window_value_edges.test	130
 test/sql/window/test_window_value_edges.test	137
 test/sql/window/test_window_value_edges.test	147
 test/sql/window/test_window_value_edges.test	160
