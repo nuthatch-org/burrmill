@@ -649,6 +649,58 @@ fn a_recursive_term_is_cast_to_the_types_of_its_seed() {
     assert!(!m.is_empty(), "{m}");
 }
 
+/// The CTE forms DuckDB's own tests use that DataFusion planned otherwise or refused (#425): two
+/// unaliased scalar subqueries, a `*` beside a column it repeats from an unaliased derived table,
+/// fewer column aliases than columns, a name reused by a `WITH` in a subquery, and the two errors
+/// a `WITH` raises by name.
+#[test]
+fn a_with_clause_plans_as_duckdbs_does() {
+    let (_t, e) = transfers(&[&[("a", "5")]]);
+    assert_eq!(
+        one(
+            &e,
+            "SELECT (SELECT count(*) FROM transfer WHERE value = 5) + (SELECT count(*) FROM transfer WHERE value = 6)"
+        ),
+        "1"
+    );
+    assert_eq!(
+        one(
+            &e,
+            "WITH c AS (SELECT x, * FROM (SELECT 1 AS x)) SELECT x_1 FROM c"
+        ),
+        "1"
+    );
+    assert_eq!(
+        one(
+            &e,
+            "WITH c(x, y) AS (SELECT 42 a, 84 b) SELECT y FROM c t(z)"
+        ),
+        "84"
+    );
+    assert_eq!(
+        one(
+            &e,
+            "WITH c AS (SELECT 42 AS j) SELECT j FROM c WHERE j = (WITH c AS (SELECT max(j) AS j FROM c) SELECT j FROM c)"
+        ),
+        "42"
+    );
+    for (sql, said) in [
+        (
+            "WITH c AS (SELECT 1), c AS (SELECT 2) SELECT * FROM c",
+            "Duplicate CTE name",
+        ),
+        (
+            "WITH c AS (SELECT * FROM c) SELECT * FROM c",
+            "Circular reference to CTE",
+        ),
+    ] {
+        match e.sql(sql) {
+            Err(BurrmillError::Parse(m)) => assert!(m.contains(said), "{m}"),
+            other => panic!("{sql}: {other:?}"),
+        }
+    }
+}
+
 /// A fold that carries a table's `_dec` companions along, as `SELECT *` does, sums its own clean
 /// column: the companions taint only themselves, round after round.
 #[test]
