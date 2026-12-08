@@ -32,6 +32,10 @@
 //! one comparison of two of its columns, a half of 2.5 GB, still over the limit, and stays a
 //! sort-merge join.
 //!
+//! TPC-H Q21's two joins are a `<>` against other rows of one key, which [`super::otherkeys`]
+//! joins to the key's smallest and largest value instead, where the files are in key order; the
+//! sort-merge join here is for every other build side, and for those that are not in order.
+//!
 //! The rule is placed only for a budget with a spill directory; without one a sort-merge join could
 //! only refuse later, and plans stay as they were. It runs straight after the choice of build
 //! sides, so the sorts and repartitions the sort-merge join needs are placed by the passes after

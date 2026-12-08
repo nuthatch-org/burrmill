@@ -505,6 +505,23 @@ fn cache_key(file: &datafusion_datasource::PartitionedFile, column: &str) -> Cac
     }
 }
 
+/// Whether every file of `files` is ordered on `column` as a group key needs, by the proof a
+/// group-by is given ([`prove`]); one that cannot be read is not.
+pub(super) fn all_sorted<'a>(
+    files: impl Iterator<Item = &'a datafusion_datasource::PartitionedFile>,
+    column: &str,
+) -> bool {
+    let mut any = false;
+    for f in files {
+        match prove(f, column) {
+            Some(Proof::Empty) => {}
+            Some(Proof::Sorted(_)) => any = true,
+            _ => return false,
+        }
+    }
+    any
+}
+
 fn prove(file: &datafusion_datasource::PartitionedFile, column: &str) -> Option<Proof> {
     let key = cache_key(file, column);
     let cache = PROOFS.lock().unwrap_or_else(|e| e.into_inner());
