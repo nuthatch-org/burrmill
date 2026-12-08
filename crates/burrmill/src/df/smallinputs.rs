@@ -36,6 +36,15 @@ pub struct SmallInputs;
 
 /// Bytes the scans under `p` read, or `None` if one cannot be measured.
 pub(super) fn bytes_read(p: &Arc<dyn ExecutionPlan>) -> Option<u64> {
+    measure(p, &|_| 1.0)
+}
+
+/// As [`bytes_read`], with what a filter keeps of its input's bytes scaled by `kept`, the fraction
+/// of rows it answers: a rough size of the rows `p` answers, not of what it reads.
+pub(super) fn measure(
+    p: &Arc<dyn ExecutionPlan>,
+    kept: &dyn Fn(&dyn ExecutionPlan) -> f64,
+) -> Option<u64> {
     if let Some(d) = p.downcast_ref::<DataSourceExec>() {
         if let Some(f) = d.data_source().downcast_ref::<FileScanConfig>() {
             return Some(
@@ -52,13 +61,14 @@ pub(super) fn bytes_read(p: &Arc<dyn ExecutionPlan>) -> Option<u64> {
         return Some(0);
     }
     if let Some(definition) = super::sharing::definition(p) {
-        return bytes_read(&definition);
+        return measure(&definition, kept);
     }
     let children = p.children();
     if children.is_empty() {
         return None;
     }
-    children.into_iter().map(bytes_read).sum()
+    let bytes: Option<u64> = children.into_iter().map(|c| measure(c, kept)).sum();
+    bytes.map(|b| (b as f64 * kept(p.as_ref())) as u64)
 }
 
 impl PhysicalOptimizerRule for SmallInputs {
