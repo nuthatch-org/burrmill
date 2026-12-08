@@ -94,6 +94,7 @@ mod printf;
 mod progressive;
 mod rangebounds;
 mod rangejoin;
+mod recursivetypes;
 mod regr;
 mod requirements;
 mod rowcounts;
