@@ -38,14 +38,51 @@ lists. The page is `demo/` in this repo.
 [nuthatch quickstart](https://github.com/nuthatch-org/nuthatch#readme) is the way to run it over sealed
 segments. As a library it is `burrmill::Engine`.
 
-**Over Parquet, CSV and JSON files:** `cargo install --path crates/burrmill-cli` gives `burrmill`, which is worth
+**Install the `burrmill` binary:**
+
+    curl -fsSL https://raw.githubusercontent.com/nuthatch-org/burrmill/main/install.sh | sh
+
+This fetches the prebuilt archive for your platform from
+[GitHub Releases](https://github.com/nuthatch-org/burrmill/releases), checks it against the release's
+`SHA256SUMS`, and puts `burrmill` in `~/.local/bin` (`BURRMILL_INSTALL_DIR` changes that,
+`BURRMILL_VERSION=vX.Y.Z` picks a release). The archives and `SHA256SUMS` can also be downloaded by hand
+from the Releases page; on Windows that is the way. To build from source instead:
+
+    git clone https://github.com/nuthatch-org/burrmill && cd burrmill
+    cargo install --path crates/burrmill-cli
+
+**Over Parquet, CSV and JSON files:** `burrmill` is worth
 having for three things datafusion-cli and DuckDB do not do: `--strict` decimals, `--deterministic`
 answers, and `--receipt` for an answer anyone holding the same files can re-check with
 `burrmill verify`. For anything else either of them is the better tool.
 
+A first query, over a file you make:
+
+    printf 'who,amount\nann,10\nbob,5\nann,7\ncy,3\n' > trades.csv
+    burrmill q "SELECT who, SUM(amount) AS total FROM trades GROUP BY who ORDER BY who" trades.csv
+
+which prints
+
+    who,total
+    ann,17
+    bob,5
+    cy,3
+
+A file named directly becomes a table named after its stem: `trades.csv` is `trades`, and `my.parquet`
+is `my`. `NAME=PATH` picks the name yourself. The same answer, from Parquet, with a receipt:
+
+    burrmill q "SELECT * FROM trades" trades.csv --format parquet --out ./my.parquet
+    burrmill q "SELECT who, SUM(amount) AS total FROM my GROUP BY who ORDER BY who" ./my.parquet --receipt r.json
+    burrmill verify r.json ./my.parquet
+    burrmill q "SELECT COUNT(*) FROM t" t=./my.parquet
+
+`verify` prints `verified: ` and the statement. Write a Parquet file's path with a directory part
+(`./my.parquet`, not `my.parquet`).
+
+More forms:
+
     burrmill q "SELECT who, SUM(amount) FROM trades GROUP BY who" data/ --receipt r.json
-    burrmill verify r.json data/
-    burrmill q "SELECT COUNT(*) FROM data JOIN events USING (id)" data.csv events.ndjson
+    burrmill q "SELECT COUNT(*) FROM a JOIN b USING (id)" a.csv b.ndjson
 
 Each `.parquet` file in a directory is a table named after it, each subdirectory one table of
 everything beneath, `NAME=PATH` names one outright; `--format csv|json|parquet|arrow`. A file
@@ -56,7 +93,8 @@ typed as the tab types it. Such a file is held in memory, out of `--memory`, a J
 threads at the default `--memory`, where DuckDB 2.0.1's `read_csv` takes 0.8 to 1.1 s, on a busy
 machine ([docs/bench/csv-ingest.md](docs/bench/csv-ingest.md)). A short row, a quote never closed, a cell
 its column's type does not read, or JSON that does not parse is refused at its row (from 1, after the header) or line, and column. A receipt names the file
-by its bytes, as it does a Parquet file. Directories are still read for Parquet only.
+by its bytes, as it does a Parquet file. Directories are still read for Parquet only. The browser tab's reader refuses a Parquet file with a
+list or map column; `burrmill` over a Parquet file reads such columns.
 
 **As a shell:** `burrmill` with no command, or `burrmill data/ events.ndjson`, opens a prompt over
 the tables those paths name, with history (`~/.burrmill_history`, or `$BURRMILL_HISTORY`). A
@@ -71,12 +109,21 @@ prompt, prints each answer, carries on past an error and exits 1 if there was on
 **As a library:** `cargo add burrmill --features datafusion`, then
 
 ```rust
-let engine = burrmill::Engine::builder().parquet(Path::new("data/"), "t").open()?;
-engine.set_strict_decimals(true);
-let batches = engine.sql("SELECT sum(amount) FROM t")?;
+use std::path::Path;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let engine = burrmill::Engine::builder()
+        .csv(Path::new("trades.csv"), "trades")
+        .open()?;
+    engine.set_strict_decimals(true);
+    let batches = engine.sql("SELECT who, SUM(amount) AS total FROM trades GROUP BY who ORDER BY who")?;
+    let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+    println!("{rows} rows");
+    Ok(())
+}
 ```
 
-`.csv(path, table)` and `.json(path, table)` open those files the same way.
+`.parquet(path, table)` and `.json(path, table)` open those files the same way.
 `crates/burrmill/examples/parquet_dir.rs` is that as a program. Without `datafusion` the crate is the
 owned fold path alone, which is not a SQL engine on its own.
 
