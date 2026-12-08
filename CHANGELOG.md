@@ -10,6 +10,8 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 ## Unreleased
 
+- The sqllogictest runner prints `list_zip`'s result as DuckDB does: a tuple, not a struct with fields named `1`, `2`, and a TIME or TIMESTAMP inside a list, struct or map in quotes. This is a change to the runner only; the engine's answers are the same. In DuckDB's sqllogictest, `function/` goes from 2,330 pass, 2,181 refused, 90 wrong, 279 error to 2,361 pass, 2,182 refused, 58 wrong, 279 error, `sql_export/` from 4 wrong to 3, and the suite from 13,012 to 13,044 passing and 208 to 175 wrong (#420).
+
 ## 0.5.7 - 2026-12-08
 
 What changed since 0.5.6 (#420, #422, #425, #428, #433, #472, #517, #522, #523, #524, #525, #538):
