@@ -779,7 +779,7 @@ fn bump_i64(v: &[i64], prev: &mut Option<ScalarValue>, first: &mut Option<Scalar
     true
 }
 
-struct RunningGroupsExec {
+pub(super) struct RunningGroupsExec {
     input: Arc<dyn ExecutionPlan>,
     group_expr: Vec<Arc<dyn PhysicalExpr>>,
     aggr_expr: Vec<Arc<AggregateFunctionExpr>>,

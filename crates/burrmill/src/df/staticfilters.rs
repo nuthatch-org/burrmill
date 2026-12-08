@@ -297,7 +297,11 @@ fn having_groups(p: &Arc<dyn ExecutionPlan>) -> bool {
 }
 
 fn under_aggregate(p: &Arc<dyn ExecutionPlan>) -> bool {
+    // A streamed group-by is still an aggregate's groups. A `HAVING` over it keeps as few of
+    // them as one over the hash aggregate, and its filter belongs first in the scan for the
+    // same reason.
     p.is::<AggregateExec>()
+        || p.is::<super::runninggroups::RunningGroupsExec>()
         || match p.children().as_slice() {
             [c] if passes(p) => under_aggregate(c),
             _ => false,

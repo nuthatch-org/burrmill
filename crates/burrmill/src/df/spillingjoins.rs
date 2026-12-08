@@ -67,7 +67,9 @@ impl SpillingJoins {
 
 /// Whether an aggregate's groups are what `p` answers rows from.
 fn grouped(p: &Arc<dyn ExecutionPlan>) -> bool {
-    p.is::<AggregateExec>() || p.children().into_iter().any(grouped)
+    p.is::<AggregateExec>()
+        || p.is::<super::runninggroups::RunningGroupsExec>()
+        || p.children().into_iter().any(grouped)
 }
 
 impl PhysicalOptimizerRule for SpillingJoins {

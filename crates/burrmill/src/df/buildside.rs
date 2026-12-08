@@ -264,7 +264,11 @@ const NARROW: u64 = 2;
 fn one_scan(p: &Arc<dyn ExecutionPlan>) -> bool {
     match p.children().as_slice() {
         [] => p.is::<DataSourceExec>(),
-        [c] => !p.is::<AggregateExec>() && one_scan(c),
+        [c] => {
+            !p.is::<AggregateExec>()
+                && !p.is::<super::runninggroups::RunningGroupsExec>()
+                && one_scan(c)
+        }
         _ => false,
     }
 }
