@@ -467,7 +467,7 @@ impl ParquetSource {
     }
 
     /// Return the value described in [`Self::with_pushdown_filters`]
-    pub(crate) fn pushdown_filters(&self) -> bool {
+    pub fn pushdown_filters(&self) -> bool {
         self.table_parquet_options.global.pushdown_filters
     }
 

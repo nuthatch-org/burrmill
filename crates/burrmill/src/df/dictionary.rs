@@ -248,6 +248,7 @@ fn dictionary_columns(
     schema: &Schema,
     conjuncts: &[&Arc<dyn PhysicalExpr>],
     held: &[&Arc<dyn PhysicalExpr>],
+    row_filter: bool,
 ) -> Vec<usize> {
     (0..schema.fields().len())
         .filter(|&i| {
@@ -258,6 +259,9 @@ fn dictionary_columns(
             let mine: Vec<_> = conjuncts.iter().filter(|c| reads(c).contains(&i)).collect();
             !mine.is_empty()
                 && mine.iter().all(|c| reads(c) == [i] && per_entry(c))
+                // A reader's row filter compares the column as the reader returns it, which is no
+                // longer a string, so what the scan holds on the column is not for it to hold.
+                && (!row_filter || !held.iter().any(|h| names(h).contains(name)))
                 // What the scan holds on the column, the filter holds too.
                 && held
                     .iter()
@@ -320,7 +324,7 @@ fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPla
         .as_ref()
         .map(split_conjunction)
         .unwrap_or_default();
-    let columns = dictionary_columns(&schema, &conjuncts, &held);
+    let columns = dictionary_columns(&schema, &conjuncts, &held, source.pushdown_filters());
     if columns.is_empty() {
         return no(p);
     }
@@ -330,19 +334,8 @@ fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPla
         .collect();
     let on_dictionary = |e: &&Arc<dyn PhysicalExpr>| reads(e).iter().any(|i| columns.contains(i));
 
-    let kept: Vec<Arc<dyn PhysicalExpr>> = held
-        .iter()
-        .filter(|h| {
-            !names(h)
-                .iter()
-                .any(|n| dictionary_names.contains(&n.as_str()))
-        })
-        .map(|h| Arc::clone(h))
-        .collect();
-    let source = source.with_dictionary_strings(
-        &dictionary_names,
-        (!kept.is_empty()).then(|| conjunction(kept)),
-    );
+    // The scan keeps its predicate, for the statistics and bloom filters of the row groups.
+    let source = source.with_dictionary_strings(&dictionary_names, held_predicate.clone());
     let new_scan: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(
         FileScanConfigBuilder::from(config.clone())
             .with_source(Arc::new(source))
