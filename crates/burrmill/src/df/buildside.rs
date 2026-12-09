@@ -311,6 +311,18 @@ fn larger_by_rows(
     }
 }
 
+/// Whether the footers' row counts, and not the bytes read or the guess, put `j`'s build side where
+/// it is: an inner join that [`BuildOnSmaller`] could swap, whose build side the counts say reads at
+/// least [`MARGIN`] times fewer rows than its probe side while the bytes or the guess call it the
+/// larger. The rule decides that way for such a join, swapping it or keeping its side, so it is
+/// derived again here and no marker is kept on the plan.
+pub(super) fn built_by_rows(j: &HashJoinExec) -> bool {
+    *j.join_type() == JoinType::Inner
+        && !j.null_aware
+        && matches!(larger_by_rows(j.left(), j.right()), Some((false, _)))
+        && builds_larger(j.left(), j.right()).0
+}
+
 /// How many times fewer rows than its build side a probe side must be estimated to give, from
 /// statistics, for the join to build on the probe side instead.
 const MARGIN: f64 = 4.0;

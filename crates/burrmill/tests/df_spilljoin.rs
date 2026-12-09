@@ -279,3 +279,28 @@ fn a_filtered_build_side_keeps_its_hash_join() {
         "{p}"
     );
 }
+
+/// An inner join of a table with itself has equal row counts on both sides, so the footers do not
+/// place its build side, and its build side is over the budget by the bytes its files hold: it is
+/// a sort-merge join, as it was before the footers' row counts were used.
+#[test]
+fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_join() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("t.parquet");
+    write(&file);
+    let spill = tmp.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let budget = 32 << 20;
+    assert!(
+        std::fs::metadata(&file).unwrap().len() > budget as u64,
+        "the build side must not fit"
+    );
+    let sql = "SELECT count(*) AS n FROM t a JOIN t b ON a.k = b.k AND a.s < b.s";
+    let spilling = engine(&file, budget, Some(&spill));
+    let p = plan(&spilling, sql);
+    assert!(
+        p.contains("SortMergeJoinExec") && !p.contains("HashJoinExec"),
+        "{p}"
+    );
+    count(&spilling, sql).unwrap();
+}

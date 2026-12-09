@@ -8,8 +8,13 @@
 //! statements may hold, every byte of it in `HashJoinInput`, with a spill directory set or not
 //! (#383).
 //!
-//! Statistics are off, so the rows a build side holds are unknown; the bytes its scans read from
-//! disk, every column, are known ([`super::smallinputs::bytes_read`]), and are a rough measure.
+//! A build side's rows are known only where the segments' footers count them; the bytes its scans
+//! read from disk, every column, are known ([`super::smallinputs::bytes_read`]), and are a rough
+//! measure. That is what this rule goes by, with one addition: an inner join whose build side
+//! [`super::buildside`] placed by the footers' row counts, which say it holds a fraction of the
+//! probe side's rows though its files are the larger, also fits when its counted rows at a guessed
+//! width are under the same limit ([`super::cardinality`]). Any other join is decided by the bytes
+//! alone, as before the counts existed.
 //! At SF10 Q21's `orders` side, 647 MB of files filtered to one column, is built in 192 MB
 //! (`build_mem_used`), and Q18's, the same files at four columns unfiltered, in 193 MB in each of
 //! eight partitions. So a build side whose files hold more than half the statement pool, or that
@@ -45,9 +50,9 @@
 
 use std::sync::Arc;
 
+use datafusion_common::Result;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
-use datafusion_common::{JoinType, Result};
 use datafusion_expr::Operator;
 use datafusion_physical_expr::PhysicalExpr;
 use datafusion_physical_expr::expressions::{BinaryExpr, Column, Literal};
@@ -75,8 +80,9 @@ impl SpillingJoins {
         }
     }
 
-    /// Whether the build side of an inner join, `counted`, also fits by the rows the footers give it
-    /// ([`super::cardinality`]) at a guessed width.
+    /// Whether the build side of a join also fits by the rows the footers give it
+    /// ([`super::cardinality`]) at a guessed width, `counted` where [`super::buildside`] placed it
+    /// by those rows.
     fn fits(&self, build: &Arc<dyn ExecutionPlan>, counted: bool) -> bool {
         few_rows(build)
             || grouped(build)
@@ -136,7 +142,7 @@ impl PhysicalOptimizerRule for SpillingJoins {
             };
             if j.null_aware
                 || j.on().is_empty()
-                || self.fits(j.left(), *j.join_type() == JoinType::Inner)
+                || self.fits(j.left(), super::buildside::built_by_rows(j))
             {
                 return Ok(Transformed::no(p));
             }
