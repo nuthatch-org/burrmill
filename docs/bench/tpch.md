@@ -1499,3 +1499,26 @@ DuckDB is that CLI: each answer comes back through a Parquet file it writes (a `
 
 The queries are DataFusion's own (`crates/burrmill-bench/tpch/`), with Q15's view written as a `WITH`
 for all three engines, because Burrmill serves queries only.
+
+## Q21 without the sort-merge join: the other supplier's min and max (#Q21-spill)
+
+Under a budget with a spill directory Q21's `EXISTS` and `NOT EXISTS` were sort-merge joins that
+sorted 60.0M and 37.9M `lineitem` rows and spilled 896 MiB in all. `OtherKeys`
+(`crates/burrmill/src/df/otherkeys.rs`) puts the `l2.l_suppkey <> l1.l_suppkey` to each order's
+smallest and largest `l_suppkey` instead, where `lineitem`'s files are proven in `l_orderkey`
+order, so the build sides are 15.0M and 13.75M rows streamed by `RunningGroupsExec`, and nothing
+spills (`most spilled` 0 MiB at SF10, 2 GiB budget, 8 threads, spill directory set).
+
+Measured 2026-12-08 on the shared ThinkPad host at a 1-minute load of 12 to 20, so the absolute
+times are inflated and the pairs, run alternately, are what compare. Best of 7, Burrmill before
+(main, 3d3fef2) then after, DuckDB 2.0.1 CLI in each row's process:
+
+| Round | before ms | after ms | DuckDB ms (before / after run) |
+|---|---:|---:|---:|
+| 1 | 3,435 | 1,421 | 872 / 965 |
+| 2 | 2,418 | 1,446 | 721 / 747 |
+| 3 | 2,395 | 2,130 | 745 / 998 |
+
+At a load of 7 to 9, two runs before the final rebuild: 1,252 and 1,398 ms after, against 2,043
+before and 640 to 690 for DuckDB. The answers are the same as DuckDB's at SF1 and SF10, and at SF1
+under a 256 MiB budget, which makes the rule apply there (before it, that statement was refused).

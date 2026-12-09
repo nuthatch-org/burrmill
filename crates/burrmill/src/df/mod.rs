@@ -92,6 +92,7 @@ mod namedwindow;
 mod names;
 mod nestedorder;
 mod ordered_agg;
+mod otherkeys;
 mod printf;
 mod progressive;
 mod rangebounds;

@@ -650,6 +650,11 @@ impl MiniSession {
                 b.memory_bytes - b.memory_bytes / 8,
             )) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
         });
+        let other_keys = budget.filter(|b| b.spill.is_some()).map(|b| {
+            Arc::new(super::otherkeys::OtherKeys {
+                build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
+            }) as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
+        });
         Ok(Self {
             session_id: "s".into(),
             config,
@@ -783,6 +788,8 @@ impl MiniSession {
                         Arc::new(super::datebounds::DateBounds),
                         Arc::new(super::sharing::PruneShared),
                     ])
+                    // Once the subqueries are joins; before the next pass prunes the columns.
+                    .chain(other_keys)
                     .map(|r| {
                         Arc::new(super::cancel::Stoppable(r))
                             as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
