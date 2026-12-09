@@ -1029,6 +1029,13 @@ impl TableProvider for SegmentTable {
             .with_file_groups(groups.into_iter().map(FileGroup::new).collect())
             .with_projection_indices(projection.cloned())?
             .with_limit(limit)
+            .with_batch_size(Some(super::batchrows::scan_rows(
+                &self.file_schema,
+                projection,
+                state.runtime_env().memory_pool.memory_limit(),
+                state.config().target_partitions(),
+                state.config().batch_size(),
+            )))
             .build();
         Ok(super::cancel::CancelExec::wrap_scan(
             DataSourceExec::from_data_source(cfg),
