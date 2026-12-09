@@ -1719,7 +1719,7 @@ impl ScalarUDFImpl for SplitPart {
         let found = found.as_string::<i32>();
         let mut b = StringBuilder::new();
         for i in 0..text.len() {
-            if delim.is_null(i) || text.is_null(i) || n.is_null(i) || delim.value(i) != "" {
+            if delim.is_null(i) || text.is_null(i) || n.is_null(i) || !delim.value(i).is_empty() {
                 b.append_option(found.is_valid(i).then(|| found.value(i)));
                 continue;
             }
