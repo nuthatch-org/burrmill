@@ -243,15 +243,14 @@ fn conjunct(e: &Arc<dyn PhysicalExpr>, cols: &HashMap<String, Col>, rows: f64) -
             _ => {}
         }
     }
-    if let Some(i) = e.as_ref().downcast_ref::<InListExpr>() {
-        if let Some(ndv) = column(i.expr())
+    if let Some(i) = e.as_ref().downcast_ref::<InListExpr>()
+        && let Some(ndv) = column(i.expr())
             .and_then(|c| cols.get(c.name()))
             .and_then(|c| c.ndv)
             .filter(|n| *n >= 1.0 && i.list().iter().all(|l| literal(l).is_some()))
-        {
-            let any = (i.list().len() as f64 / ndv).min(1.0);
-            return (if i.negated() { 1.0 - any } else { any }, true);
-        }
+    {
+        let any = (i.list().len() as f64 / ndv).min(1.0);
+        return (if i.negated() { 1.0 - any } else { any }, true);
     }
     (super::buildside::kept_conjunct(e), false)
 }
