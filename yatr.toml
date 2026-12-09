@@ -197,7 +197,18 @@ sources = ["yatr.toml", "AGENTS.md"]
 # The section's wording belongs to the yatr that wrote it.
 tool_inputs = ["yatr --version"]
 
+# Depends on git history and the PR event, not on files, so it never caches. In CI the base is
+# the PR's target and the head its tip; locally they default to origin/main and HEAD.
+[tasks.attribution]
+desc = "Fail if a commit since the merge base, or the PR title or body, carries AI-tool attribution"
+run = [
+    "scripts/check-attribution-test.sh",
+    "scripts/check-attribution.sh --base ${ATTRIBUTION_BASE:-origin/main} --head ${ATTRIBUTION_HEAD:-HEAD}",
+]
+shell = true
+no_cache = true
+
 [tasks.ci]
 desc = "Every CI job but demo"
-depends = ["fmt-check", "fuzz-lock", "agents-check", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
+depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
 run = []

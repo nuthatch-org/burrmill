@@ -15,8 +15,9 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 |---|---|---|---|
 | `agents-check` | Fail if the task table in AGENTS.md has drifted from this file |  | cached on its inputs |
 | `asof` | Generated ASOF joins against a nearest-row reference, BURRMILL_CASES cases, 3,000 unless set |  | cached on its inputs |
+| `attribution` | Fail if a commit since the merge base, or the PR title or body, carries AI-tool attribution |  | always runs |
 | `bench-lint` | Clippy on the bench, which builds a bundled DuckDB |  | cached on its inputs |
-| `ci` | Every CI job but demo | `fmt-check`, `fuzz-lock`, `agents-check`, `lint`, `test`, `cli`, `bench-lint`, `deny`, `ingest`, `ingest-size`, `tab`, `tab-build`, `engine-size`, `sqllogictest` | runs its dependencies only |
+| `ci` | Every CI job but demo | `fmt-check`, `fuzz-lock`, `agents-check`, `attribution`, `lint`, `test`, `cli`, `bench-lint`, `deny`, `ingest`, `ingest-size`, `tab`, `tab-build`, `engine-size`, `sqllogictest` | runs its dependencies only |
 | `cli` | Clippy and tests on burrmill-cli, the burrmill binary |  | cached on its inputs |
 | `cli-musl` | The burrmill binary static on x86_64 musl, and run (Linux, needs musl-gcc) |  | cached on its inputs |
 | `demo-build` | demo/pkg: burrmill-wasm and its JS glue (needs the pinned wasm-bindgen) |  | cached on its inputs |
