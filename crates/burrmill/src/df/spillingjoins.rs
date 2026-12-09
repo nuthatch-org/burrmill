@@ -45,9 +45,9 @@
 
 use std::sync::Arc;
 
-use datafusion_common::Result;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
+use datafusion_common::{JoinType, Result};
 use datafusion_expr::Operator;
 use datafusion_physical_expr::PhysicalExpr;
 use datafusion_physical_expr::expressions::{BinaryExpr, Column, Literal};
@@ -75,10 +75,15 @@ impl SpillingJoins {
         }
     }
 
-    fn fits(&self, build: &Arc<dyn ExecutionPlan>) -> bool {
+    /// Whether the build side of an inner join, `counted`, also fits by the rows the footers give it
+    /// ([`super::cardinality`]) at a guessed width.
+    fn fits(&self, build: &Arc<dyn ExecutionPlan>, counted: bool) -> bool {
         few_rows(build)
             || grouped(build)
             || measure(build, &kept).is_some_and(|b| b <= self.build_bytes)
+            || counted
+                && super::cardinality::estimate(build)
+                    .is_some_and(|e| e.stats && e.bytes(build) <= self.build_bytes)
     }
 }
 
@@ -129,7 +134,10 @@ impl PhysicalOptimizerRule for SpillingJoins {
             let Some(j) = p.downcast_ref::<HashJoinExec>() else {
                 return Ok(Transformed::no(p));
             };
-            if j.null_aware || j.on().is_empty() || self.fits(j.left()) {
+            if j.null_aware
+                || j.on().is_empty()
+                || self.fits(j.left(), *j.join_type() == JoinType::Inner)
+            {
                 return Ok(Transformed::no(p));
             }
             let smj: Arc<dyn ExecutionPlan> = Arc::new(SortMergeJoinExec::try_new(
