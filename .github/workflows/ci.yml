@@ -46,6 +46,7 @@ jobs:
       - name: AGENTS.md task table is current
         run: yatr agents-check
 
+  # Also changelog-check, which needs the same full history.
   # AI-tool attribution in a commit message or the PR text fails the PR. The title and body come
   # from the event payload (GITHUB_EVENT_PATH), never interpolated into the script.
   attribution:
@@ -73,6 +74,12 @@ jobs:
         env:
           ATTRIBUTION_BASE: origin/${{ github.base_ref }}
           ATTRIBUTION_HEAD: ${{ github.event.pull_request.head.sha }}
+      # A change under crates/ needs a fragment in changelog.d/; CHANGELOG.md's Unreleased section is
+      # not edited by hand (changelog.d/README.md).
+      - run: yatr changelog-check
+        env:
+          CHANGELOG_BASE: origin/${{ github.base_ref }}
+          CHANGELOG_HEAD: ${{ github.event.pull_request.head.sha }}
 
   # The library both ways: the default graph is pure Rust and must build on its own, and
   # `datafusion` is what nuthatch embeds.
