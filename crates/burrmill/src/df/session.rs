@@ -439,10 +439,10 @@ impl MiniSession {
                 datafusion_common::config::ConfigNonZeroUsize::try_new(1).expect("one");
             // A projection is not a pool consumer, so a batch exists whole before the caller
             // caps the answer (#1650). 8,192 is DataFusion's own batch; 2,048 was DuckDB's
-            // vector and is no longer the aim. The pool charges a batch for the bytes it
-            // holds, so the larger batch is a larger reservation and a statement still
-            // stops at the budget.
-            config = config.with_batch_size(8192);
+            // vector and is no longer the aim. A scan cuts its own batch below this to fit the
+            // columns it reads (`batchrows`). The pool charges a batch for the bytes it holds, so
+            // a statement still stops at the budget.
+            config = config.with_batch_size(super::batchrows::session_rows());
         }
         // The footer caches sit outside the pool, so under a budget they take an eighth of the bound
         // rather than adding to it. Only `SegmentTable`'s reader factory consults them: this one

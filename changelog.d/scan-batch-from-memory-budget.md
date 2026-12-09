@@ -1,0 +1,1 @@
+- A scan cuts its batch below 8,192 rows when the columns it reads are wide and the memory budget is small (a share of a thread's part of the pool, never under 256 rows), so a wide table no longer overruns the pool one batch at a time. Narrow scans, and any scan with no budget, keep 8,192; TPC-H's plans are unchanged.
