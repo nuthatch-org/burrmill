@@ -61,6 +61,7 @@ mod deterministic;
 mod receipt;
 pub use receipt::Receipt;
 mod datebounds;
+mod dictionary;
 mod distinct;
 mod distinctrows;
 mod doubles;

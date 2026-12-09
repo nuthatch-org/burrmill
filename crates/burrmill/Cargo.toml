@@ -284,6 +284,11 @@ path = "tests/df_staticfilters.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_dictionaryfilters"
+path = "tests/df_dictionaryfilters.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_progressive"
 path = "tests/df_progressive.rs"
 required-features = ["datafusion"]

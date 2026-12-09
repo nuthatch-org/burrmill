@@ -460,6 +460,9 @@ struct PreparedParquetOpen {
     batch_size: usize,
     logical_file_schema: SchemaRef,
     physical_file_schema: SchemaRef,
+    /// `physical_file_schema` with a string column read as a dictionary typed as the string
+    /// it is: a predicate's literal is one, and so are the statistics it is pruned against.
+    pruning_file_schema: SchemaRef,
     output_schema: SchemaRef,
     projection: ProjectionExprs,
     predicate: Option<Arc<dyn PhysicalExpr>>,
@@ -858,6 +861,7 @@ impl ParquetMorselizer {
             async_file_reader,
             batch_size: self.batch_size,
             logical_file_schema: Arc::clone(&logical_file_schema),
+            pruning_file_schema: Arc::clone(&logical_file_schema),
             physical_file_schema: logical_file_schema,
             output_schema,
             projection,
@@ -957,6 +961,22 @@ impl PreparedParquetOpen {
             options,
         })
     }
+}
+
+/// `schema`, with each `Dictionary(_, Utf8)` field as `Utf8View`, which is what a predicate over
+/// it is written for (`ParquetSource::with_dictionary_strings`).
+fn strings_not_dictionaries(schema: &Schema) -> Schema {
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .map(|f| match f.data_type() {
+            DataType::Dictionary(_, v) if **v == DataType::Utf8 => {
+                Arc::new(f.as_ref().clone().with_data_type(DataType::Utf8View))
+            }
+            _ => Arc::clone(f),
+        })
+        .collect();
+    Schema::new_with_metadata(fields, schema.metadata().clone())
 }
 
 impl MetadataLoadedParquetOpen {
@@ -1072,11 +1092,13 @@ impl MetadataLoadedParquetOpen {
                 .try_map_exprs(|p| simplifier.simplify(rewriter.rewrite(p)?))?;
         }
         prepared.physical_file_schema = Arc::clone(&physical_file_schema);
+        let pruning_file_schema = Arc::new(strings_not_dictionaries(&physical_file_schema));
+        prepared.pruning_file_schema = Arc::clone(&pruning_file_schema);
 
         // Build predicates for this specific file
         let pruning_predicate = build_pruning_predicates(
             prepared.predicate.as_ref(),
-            &physical_file_schema,
+            &pruning_file_schema,
             &prepared.predicate_creation_errors,
             prepared.max_in_list_size,
         );
@@ -1084,7 +1106,7 @@ impl MetadataLoadedParquetOpen {
         // Only build page pruning predicate if page index is enabled
         let page_pruning_predicate = if prepared.enable_page_index {
             prepared.predicate.as_ref().and_then(|predicate| {
-                let p = build_page_pruning_predicate(predicate, &physical_file_schema);
+                let p = build_page_pruning_predicate(predicate, &pruning_file_schema);
                 (p.filter_number() > 0).then_some(p)
             })
         } else {
@@ -1128,7 +1150,7 @@ impl FiltersPreparedParquetOpen {
         if let Some(predicate) = self.pruning_predicate.as_ref().map(|p| p.as_ref()) {
             if prepared.enable_row_group_stats_pruning {
                 row_groups.prune_by_statistics(
-                    &prepared.physical_file_schema,
+                    &prepared.pruning_file_schema,
                     loaded.reader_metadata.parquet_schema(),
                     rg_metadata,
                     predicate,
@@ -1394,7 +1416,7 @@ impl RowGroupsPrunedParquetOpen {
             let page_pruning_result = page_pruning_predicate
                 .prune_plan_with_page_index_and_metrics(
                     access_plan,
-                    &prepared.physical_file_schema,
+                    &prepared.pruning_file_schema,
                     reader_metadata.parquet_schema(),
                     file_metadata.as_ref(),
                     &prepared.file_metrics,
@@ -1553,7 +1575,7 @@ impl RowGroupsPrunedParquetOpen {
                 {
                     Some(RowGroupPruner::new(
                         Arc::clone(predicate),
-                        Arc::clone(&prepared.physical_file_schema),
+                        Arc::clone(&prepared.pruning_file_schema),
                         Arc::clone(reader_metadata.metadata()),
                         prepared.predicate_creation_errors.clone(),
                         prepared.file_metrics.predicate_evaluation_errors.clone(),

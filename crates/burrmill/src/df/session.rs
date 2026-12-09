@@ -823,6 +823,8 @@ impl MiniSession {
                 Arc::new(super::joinfilters::ComputedKeyFilters),
                 // Once every filter a scan will hold has reached it.
                 Arc::new(super::staticfilters::StaticRowFilters),
+                // Before the filters are made progressive, which then order its conjuncts too.
+                Arc::new(super::dictionary::DictionaryFilters),
                 Arc::new(super::smallinputs::SmallInputs),
                 Arc::new(super::heldinput::HeldInput),
                 // After the filters a scan will hold have been chosen, so this replaces the
