@@ -32,11 +32,13 @@ use datafusion_physical_expr::expressions::{CastExpr, Column};
 use datafusion_physical_expr::{
     EquivalenceProperties, LexOrdering, PhysicalExpr, PhysicalSortExpr,
 };
+use datafusion_physical_plan::aggregates::AggregateExec;
 use datafusion_physical_plan::async_func::AsyncFuncExec;
 use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::{
     CrossJoinExec, HashJoinExec, NestedLoopJoinExec, PiecewiseMergeJoinExec, SortMergeJoinExec,
 };
+use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_physical_plan::repartition::RepartitionExec;
 use datafusion_physical_plan::sorts::sort::SortExec;
 use datafusion_physical_plan::stream::RecordBatchStreamAdapter;
@@ -302,7 +304,7 @@ impl PhysicalOptimizerRule for CompactViews {
         plan: Arc<dyn ExecutionPlan>,
         _config: &ConfigOptions,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        plan.transform_up(|p| {
+        let compacted = plan.transform_up(|p| {
             if let Some(j) = p.downcast_ref::<CrossJoinExec>() {
                 let left = Arc::new(CompactViewsExec {
                     inner: Arc::clone(j.left()),
@@ -321,8 +323,13 @@ impl PhysicalOptimizerRule for CompactViews {
                 inner: p,
                 held: false,
             }) as Arc<dyn ExecutionPlan>))
-        })
-        .map(|t| t.data)
+        })?;
+        // Over what is compacted, drop the compaction an operator that keeps nothing of its input
+        // would only have copied.
+        compacted
+            .data
+            .transform_up(|p| strip_children(p).map(Transformed::yes))
+            .map(|t| t.data)
     }
 
     fn name(&self) -> &str {
@@ -332,6 +339,65 @@ impl PhysicalOptimizerRule for CompactViews {
     fn schema_check(&self) -> bool {
         true
     }
+}
+
+/// Whether `p` finishes with each input batch before it asks for the next, so that the buffers the
+/// batch points into are not held, or charged, beyond it. A filter's output is compacted above it
+/// when it holds views, and an aggregate copies its group keys and the values its accumulators keep;
+/// an array aggregate, an ordered one and any function not listed keep the input arrays or the rows'
+/// order, so they stay as they were.
+fn streams_input(p: &Arc<dyn ExecutionPlan>) -> bool {
+    if p.downcast_ref::<FilterExec>().is_some()
+        || p.downcast_ref::<super::progressive::ProgressiveFilterExec>()
+            .is_some()
+    {
+        return true;
+    }
+    let Some(a) = p.downcast_ref::<AggregateExec>() else {
+        return false;
+    };
+    a.aggr_expr().iter().all(|f| {
+        f.order_bys().is_empty()
+            && matches!(
+                f.fun().name(),
+                "count" | "sum" | "avg" | "min" | "max" | "checked_sum" | "checked_avg"
+            )
+    })
+}
+
+/// `child` without the [`CompactViewsExec`] over it, looking through projections and a scan's cancel
+/// check, which hand their input's buffers on unchanged.
+fn strip(child: &Arc<dyn ExecutionPlan>) -> Result<Option<Arc<dyn ExecutionPlan>>> {
+    if let Some(c) = child.downcast_ref::<CompactViewsExec>() {
+        return Ok((!c.held).then(|| Arc::clone(&c.inner)));
+    }
+    // A segment scan is `CancelExec` over the scan, and the compaction went between them.
+    if child.downcast_ref::<ProjectionExec>().is_some()
+        || child.downcast_ref::<super::cancel::CancelExec>().is_some()
+    {
+        let Some(inner) = strip(child.children()[0])? else {
+            return Ok(None);
+        };
+        return replace_children_if_necessary(Arc::clone(child), vec![inner]).map(Some);
+    }
+    Ok(None)
+}
+
+fn strip_children(p: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
+    if !streams_input(&p) {
+        return Ok(p);
+    }
+    let children: Vec<_> = p.children().into_iter().map(strip).collect::<Result<_>>()?;
+    if children.iter().all(Option::is_none) {
+        return Ok(p);
+    }
+    let new = p
+        .children()
+        .into_iter()
+        .zip(children)
+        .map(|(old, new)| new.unwrap_or_else(|| Arc::clone(old)))
+        .collect();
+    replace_children_if_necessary(p, new)
 }
 
 /// `e` over its input cast to offsets, with each view column it reads inside a function cast back to
