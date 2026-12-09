@@ -43,6 +43,8 @@ case_ tests-only;  echo b > crates/x/tests/t.rs; git add -A; git commit -qm c;  
 case_ with-frag;   echo b > crates/x/src/lib.rs; echo '- n' > changelog.d/n.md; git add -A; git commit -qm c; expect 0 "crates change with fragment"
 case_ edit-unrel;  echo b > crates/x/src/lib.rs; echo '- n' > changelog.d/n.md
   sed -i 's/^Pointer\./Pointer.\n- sneaky/' CHANGELOG.md; git add -A; git commit -qm c;  expect 1 "Unreleased edit"
+case_ rm-unrel;    sed -i 's/^Pointer\./Pointer.\n- b/' CHANGELOG.md; git commit -qam seed; git checkout -q -b rm2; sed -i '/^- b$/d' CHANGELOG.md; echo '- n' > changelog.d/n.md; git add -A; git commit -qm c
+  "$here/changelog-check.sh" --base rm-unrel --head rm2 >/dev/null 2>&1 || fail "removing an Unreleased bullet failed"
 case_ edit-ver;    sed -i 's/^- old/- older/' CHANGELOG.md; git add -A; git commit -qm c;  expect 1 "version edit without fold"
 case_ fold;        "$here/changelog-fold.sh" 1.1.0 >/dev/null; git add -A; git commit -qm c; expect 0 "fold"
 echo "changelog tests ok"

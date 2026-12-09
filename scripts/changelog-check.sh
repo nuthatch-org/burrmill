@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # On a PR: a change under crates/ must add, change or delete a file in changelog.d/, and
-# CHANGELOG.md's Unreleased section must not be edited. A version section may change only when
+# CHANGELOG.md's Unreleased section must not gain a bullet. A version section may change only when
 # the same diff deletes fragments (that is what changelog-fold does).
 #
 #   changelog-check.sh [--base REF] [--head REF]     (default origin/main, HEAD)
@@ -30,8 +30,11 @@ section() { # rev: unreleased|rest
 status=0
 fail() { echo "changelog-check: $*" >&2; status=1; }
 
-if [ "$(section "$mb" unreleased)" != "$(section "$head" unreleased)" ]; then
-  fail "CHANGELOG.md's Unreleased section changed; add a fragment under changelog.d/ instead (changelog.d/README.md)"
+# Taking bullets out of Unreleased (the move into fragments, a fold) is fine; a new bullet is not.
+added=$(comm -13 <(section "$mb" unreleased | grep '^- ' | sort -u) \
+                 <(section "$head" unreleased | grep '^- ' | sort -u) || true)
+if [ -n "$added" ]; then
+  fail "a bullet was added to CHANGELOG.md's Unreleased section; add a fragment under changelog.d/ instead (changelog.d/README.md)"
 fi
 
 changes=$(git diff --name-status --no-renames "$mb" "$head")

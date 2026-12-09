@@ -210,7 +210,7 @@ no_cache = true
 
 
 [tasks.changelog-check]
-desc = "Fail if a PR changing crates/ adds no changelog.d/ fragment, or edits CHANGELOG.md's Unreleased section"
+desc = "Fail if a PR changing crates/ adds no changelog.d/ fragment, or adds a bullet to CHANGELOG.md's Unreleased section"
 shell = true
 run = [
     "scripts/changelog-test.sh",
