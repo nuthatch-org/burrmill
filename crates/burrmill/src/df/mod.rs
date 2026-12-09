@@ -111,6 +111,7 @@ mod tables;
 mod temporal;
 mod textfiles;
 mod textlist;
+mod windowedge;
 #[cfg(not(target_arch = "wasm32"))]
 mod workers;
 pub use tables::duckdb_type;
