@@ -1,0 +1,1 @@
+- `test/sql/types`: wrong answers fall from 31 to 28 (the suite's from 175 to 171, and `function/`'s from 58 to 57). `concat` of several lists, written as text (`[42][43]`), is refused, `concat` of one list is that list, and a STRUCT cast to field names that differ only in case, which filled the field with NULL, is refused (#419).

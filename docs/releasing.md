@@ -3,8 +3,11 @@
 A release is a git tag `vX.Y.Z` on main plus a GitHub Release with prebuilt `burrmill` binaries.
 Nothing is published to crates.io from the workflow.
 
-1. Add the entry to `CHANGELOG.md`, newest first, heading `## X.Y.Z - YYYY-MM-DD`. Its text is the
-   release's notes. The workflow fails without it.
+1. Fold the PRs' fragments in `changelog.d/` into a new section of `CHANGELOG.md`, newest first,
+   heading `## X.Y.Z - YYYY-MM-DD`: `yatr run changelog-fold -- X.Y.Z` (today's date; add
+   `--date YYYY-MM-DD` to change it). It writes the bullets in file name order and deletes the
+   fragments. Add the section's intro (what changed since the last tag, the receipt note) by hand.
+   Its text is the release's notes. The workflow fails without it.
 2. Merge it, then tag that commit on main and push the tag:
 
    ```sh
