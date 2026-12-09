@@ -94,6 +94,16 @@ pub(crate) fn parse_statements_until(
             ));
         }
     }
+    for s in &parsed {
+        if let DfStatement::Statement(s) = s
+            && crate::walk::walk(s.as_ref(), &mut Chained).is_break()
+        {
+            return Err(BurrmillError::Parse(
+                "Parser Error: Chained comparisons are not supported, use AND to combine comparisons"
+                    .into(),
+            ));
+        }
+    }
     let mut parsed: Vec<DfStatement> = parsed.into_iter().collect();
     for s in &mut parsed {
         if let DfStatement::Statement(s) = s {
@@ -478,6 +488,40 @@ impl sq::Visitor for OrderedRecursion {
             {
                 return ControlFlow::Break(());
             }
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// An unparenthesised comparison read as an operand of another: `1 < 2 < 3`. DuckDB's grammar
+/// does not chain them and refuses at the parse.
+struct Chained;
+
+impl Chained {
+    fn comparison(op: &BinaryOperator) -> bool {
+        matches!(
+            op,
+            BinaryOperator::Eq
+                | BinaryOperator::NotEq
+                | BinaryOperator::Lt
+                | BinaryOperator::LtEq
+                | BinaryOperator::Gt
+                | BinaryOperator::GtEq
+        )
+    }
+}
+
+impl sq::Visitor for Chained {
+    type Break = ();
+
+    fn pre_visit_expr(&mut self, e: &SqlExpr) -> ControlFlow<()> {
+        if let SqlExpr::BinaryOp { left, op, right } = e
+            && Self::comparison(op)
+            && [left, right]
+                .iter()
+                .any(|x| matches!(x.as_ref(), SqlExpr::BinaryOp { op, .. } if Self::comparison(op)))
+        {
+            return ControlFlow::Break(());
         }
         ControlFlow::Continue(())
     }
@@ -3660,6 +3704,45 @@ impl VisitorMut for Rewriter {
                 };
                 *e = call("power", vec![double(left), double(right)]);
             }
+            // DuckDB's SIMILAR TO is a match of the whole text, and DataFusion's is a search.
+            SqlExpr::SimilarTo {
+                negated,
+                expr,
+                pattern,
+                escape_char: None,
+                ..
+            } => {
+                let text = |t: &str| SqlExpr::Value(sq::Value::SingleQuotedString(t.into()).into());
+                let whole = match pattern.as_ref() {
+                    SqlExpr::Value(v) => match &v.value {
+                        sq::Value::SingleQuotedString(p) => text(&format!("^(?:{p})$")),
+                        _ => return ControlFlow::Continue(()),
+                    },
+                    p => binop(
+                        binop(text("^(?:"), BinaryOperator::StringConcat, p.clone()),
+                        BinaryOperator::StringConcat,
+                        text(")$"),
+                    ),
+                };
+                let kind = if *negated {
+                    BinaryOperator::PGRegexNotMatch
+                } else {
+                    BinaryOperator::PGRegexMatch
+                };
+                *e = binop(*expr.clone(), kind, whole);
+            }
+            // As a call, the planner reaches the session's `overlay`, which reads a negative FOR as
+            // DuckDB does, and not the planner's own.
+            SqlExpr::Overlay {
+                expr,
+                overlay_what,
+                overlay_from,
+                overlay_for,
+            } => {
+                let mut args = vec![*expr.clone(), *overlay_what.clone(), *overlay_from.clone()];
+                args.extend(overlay_for.as_deref().cloned());
+                *e = call("overlay", args);
+            }
             SqlExpr::BinaryOp {
                 left,
                 op: BinaryOperator::DuckIntegerDivide,
@@ -3941,6 +4024,11 @@ impl ScalarUDFImpl for IntDiv {
         let wide = matches!(a, DataType::Decimal128(..))
             || matches!(b, DataType::Decimal128(..))
             || (mixed && matches!(duck_union(a, b), Some(DataType::Decimal128(..))));
+        // Two of one narrow signed type give that type, whose range the quotient can leave:
+        // -128 // -1 is past a TINYINT.
+        if a == b && matches!(a, DataType::Int8 | DataType::Int16 | DataType::Int32) {
+            return Ok(vec![a.clone(), b.clone()]);
+        }
         let t = if wide {
             DataType::Decimal128(38, 0)
         } else if unsigned(a) && unsigned(b) && !(a.is_null() && b.is_null()) {
@@ -3961,6 +4049,33 @@ impl ScalarUDFImpl for IntDiv {
         let arrays = ColumnarValue::values_to_arrays(&args.args)?;
         let (a, b) = (&arrays[0], &arrays[1]);
         let n = a.len();
+        if let narrow @ (DataType::Int8 | DataType::Int16 | DataType::Int32) = a.data_type() {
+            // Divide in BIGINT and fit the quotient back to the type.
+            let mut wide = args.clone();
+            wide.args = vec![
+                ColumnarValue::Array(arrow::compute::cast(a, &DataType::Int64)?),
+                ColumnarValue::Array(arrow::compute::cast(b, &DataType::Int64)?),
+            ];
+            let ColumnarValue::Array(q) = self.invoke_with_args(wide)? else {
+                return exec_err!("burrmill_intdiv: expected an array");
+            };
+            let q = arrow::compute::cast_with_options(
+                &q,
+                narrow,
+                &arrow::compute::CastOptions {
+                    safe: false,
+                    ..Default::default()
+                },
+            )
+            .map_err(|_| {
+                super::errors::overflow("Overflow in division of the type's smallest value by -1")
+            })?;
+            return Ok(if scalar {
+                ColumnarValue::Scalar(datafusion_common::ScalarValue::try_from_array(&q, 0)?)
+            } else {
+                ColumnarValue::Array(q)
+            });
+        }
         let out: ArrayRef = match a.data_type() {
             DataType::Float64 => {
                 let (a, b) = (
