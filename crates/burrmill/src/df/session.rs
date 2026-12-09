@@ -505,6 +505,15 @@ impl MiniSession {
             }
             scalar.insert("to_timestamp".into(), t);
         }
+        if let Some(inner) = scalar.get("round").cloned() {
+            scalar.insert("round".into(), super::duckfns::RoundDouble::udf(inner));
+        }
+        if let Some(inner) = scalar.get("overlay").cloned() {
+            scalar.insert("overlay".into(), super::duckfns::Overlay::udf(inner));
+        }
+        if let Some(inner) = scalar.get("split_part").cloned() {
+            scalar.insert("split_part".into(), super::duckfns::SplitPart::udf(inner));
+        }
         scalar.insert("div".into(), super::strict::Div::udf());
         scalar.insert(super::asof::MARKER.into(), super::asof::Marker::udf());
         for f in super::duckfns::all() {
@@ -535,10 +544,15 @@ impl MiniSession {
             let f = match f.name() {
                 "array_prepend" => super::lists::ElementAndList::udf(f, true),
                 "array_append" => super::lists::ElementAndList::udf(f, false),
+                "array_length" => super::duckfns::ArrayLength::udf(f),
                 "array_sum" => super::lists::ListSum::udf(f),
                 "array_min" | "array_max" => super::lists::ListExtreme::udf(f),
                 "array_distinct" => {
                     super::lists::Amended::udf(f, super::lists::Amend::DistinctWithoutNull)
+                }
+                "flatten" => super::lists::Amended::udf(f, super::lists::Amend::NestedOnly),
+                "array_distance" => {
+                    super::lists::Amended::udf(f, super::lists::Amend::NoNullElements)
                 }
                 "array_to_string" => {
                     super::lists::Amended::udf(f, super::lists::Amend::NullSeparatorIsComma)

@@ -791,6 +791,18 @@ pub fn intervals_as_duckdb(e: Expr, schema: &DFSchema) -> Result<Transformed<Exp
         Expr::ScalarFunction(ScalarFunction { ref func, ref args })
             if func.name() == "date_part"
                 && args.len() == 2
+                && matches!(&args[0], Expr::Literal(ScalarValue::Utf8(Some(p)), _)
+                    if matches!(p.to_ascii_lowercase().as_str(), "week" | "weeks" | "w" | "weekofyear"))
+                && is_interval(&args[1].get_type(schema)?) =>
+        {
+            // DuckDB's INTERVAL has no week part.
+            Err(datafusion_common::DataFusionError::Plan(
+                "Not implemented Error: \"interval units \"week\" not recognized\"".into(),
+            ))
+        }
+        Expr::ScalarFunction(ScalarFunction { ref func, ref args })
+            if func.name() == "date_part"
+                && args.len() == 2
                 && part_kind(&args[0]).is_some()
                 && is_interval(&args[1].get_type(schema)?) =>
         {

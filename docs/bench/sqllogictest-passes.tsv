@@ -2858,6 +2858,9 @@ test/sql/function/array/array_distance.test	6
 test/sql/function/array/array_distance.test	11
 test/sql/function/array/array_distance.test	14
 test/sql/function/array/array_distance.test	17
+test/sql/function/array/array_distance.test	27
+test/sql/function/array/array_distance.test	32
+test/sql/function/array/array_flatten.test	5
 test/sql/function/array/array_flatten.test	10
 test/sql/function/array/array_inner_product.test	28
 test/sql/function/array/array_inner_product.test	31
@@ -2866,6 +2869,7 @@ test/sql/function/array/array_length.test	14
 test/sql/function/array/array_length.test	29
 test/sql/function/array/array_length.test	62
 test/sql/function/array/array_length.test	80
+test/sql/function/array/array_length.test	87
 test/sql/function/array/array_size_mismatch_argument.test	20
 test/sql/function/array/array_value_size_mismatch.test	10
 test/sql/function/array/array_value_size_mismatch.test	13
@@ -3159,6 +3163,7 @@ test/sql/function/interval/test_date_part.test	53
 test/sql/function/interval/test_date_part.test	72
 test/sql/function/interval/test_date_part.test	76
 test/sql/function/interval/test_date_part.test	80
+test/sql/function/interval/test_date_part.test	84
 test/sql/function/interval/test_date_part.test	88
 test/sql/function/interval/test_date_part.test	92
 test/sql/function/interval/test_date_part.test	96
@@ -3175,6 +3180,7 @@ test/sql/function/interval/test_extract.test	30
 test/sql/function/interval/test_extract.test	75
 test/sql/function/interval/test_extract.test	79
 test/sql/function/interval/test_extract.test	83
+test/sql/function/interval/test_extract.test	87
 test/sql/function/interval/test_extract.test	91
 test/sql/function/interval/test_extract.test	95
 test/sql/function/interval/test_extract.test	104
@@ -3404,6 +3410,8 @@ test/sql/function/list/array_length.test	5
 test/sql/function/list/array_length.test	10
 test/sql/function/list/array_length.test	15
 test/sql/function/list/array_length.test	20
+test/sql/function/list/array_length.test	25
+test/sql/function/list/array_length.test	29
 test/sql/function/list/array_length.test	33
 test/sql/function/list/array_length.test	40
 test/sql/function/list/array_length.test	43
@@ -3591,6 +3599,8 @@ test/sql/function/list/list_distance.test	6
 test/sql/function/list/list_distance.test	11
 test/sql/function/list/list_distance.test	14
 test/sql/function/list/list_distance.test	17
+test/sql/function/list/list_distance.test	27
+test/sql/function/list/list_distance.test	32
 test/sql/function/list/list_distance.test	42
 test/sql/function/list/list_distinct.test	10
 test/sql/function/list/list_distinct.test	15
@@ -3961,17 +3971,21 @@ test/sql/function/numeric/test_round.test	8
 test/sql/function/numeric/test_round.test	11
 test/sql/function/numeric/test_round.test	16
 test/sql/function/numeric/test_round.test	21
+test/sql/function/numeric/test_round.test	26
 test/sql/function/numeric/test_round.test	31
+test/sql/function/numeric/test_round.test	36
 test/sql/function/numeric/test_round.test	41
 test/sql/function/numeric/test_round.test	46
 test/sql/function/numeric/test_round.test	51
 test/sql/function/numeric/test_round.test	56
+test/sql/function/numeric/test_round.test	61
 test/sql/function/numeric/test_round.test	67
 test/sql/function/numeric/test_round.test	72
 test/sql/function/numeric/test_round.test	77
 test/sql/function/numeric/test_round.test	83
 test/sql/function/numeric/test_round_double_exact_midpoint.test	26
 test/sql/function/numeric/test_round_double_exact_midpoint.test	32
+test/sql/function/numeric/test_round_double_exact_midpoint.test	44
 test/sql/function/numeric/test_round_double_exact_midpoint.test	50
 test/sql/function/numeric/test_round_integers.test	5
 test/sql/function/numeric/test_round_integers.test	12
@@ -4076,6 +4090,8 @@ test/sql/function/operator/test_bitwise_ops.test	57
 test/sql/function/operator/test_bitwise_ops.test	61
 test/sql/function/operator/test_comparison.test	6
 test/sql/function/operator/test_comparison.test	12
+test/sql/function/operator/test_comparison.test	18
+test/sql/function/operator/test_comparison.test	23
 test/sql/function/operator/test_comparison.test	33
 test/sql/function/operator/test_comparison.test	40
 test/sql/function/operator/test_comparison.test	44
@@ -4118,8 +4134,11 @@ test/sql/function/operator/test_conjunction.test	188
 test/sql/function/operator/test_conjunction_nulls.test	5
 test/sql/function/operator/test_division_by_zero.test	5
 test/sql/function/operator/test_division_by_zero.test	8
+test/sql/function/operator/test_division_overflow.test	5
 test/sql/function/operator/test_division_overflow.test	9
+test/sql/function/operator/test_division_overflow.test	14
 test/sql/function/operator/test_division_overflow.test	18
+test/sql/function/operator/test_division_overflow.test	23
 test/sql/function/operator/test_division_overflow.test	27
 test/sql/function/operator/test_division_overflow.test	32
 test/sql/function/operator/test_division_overflow.test	36
@@ -4175,6 +4194,8 @@ test/sql/function/string/overlay.test	39
 test/sql/function/string/overlay.test	45
 test/sql/function/string/overlay.test	50
 test/sql/function/string/overlay.test	56
+test/sql/function/string/overlay.test	77
+test/sql/function/string/overlay.test	82
 test/sql/function/string/overlay.test	88
 test/sql/function/string/overlay.test	93
 test/sql/function/string/overlay.test	98
@@ -4366,6 +4387,7 @@ test/sql/function/string/test_concat_ws.test	195
 test/sql/function/string/test_concat_ws.test	202
 test/sql/function/string/test_concat_ws.test	209
 test/sql/function/string/test_concat_ws.test	216
+test/sql/function/string/test_concat_ws.test	223
 test/sql/function/string/test_concat_ws.test	227
 test/sql/function/string/test_concat_ws.test	232
 test/sql/function/string/test_concat_ws.test	237
@@ -4820,6 +4842,7 @@ test/sql/function/string/test_similar_to.test	60
 test/sql/function/string/test_similar_to.test	65
 test/sql/function/string/test_similar_to.test	70
 test/sql/function/string/test_similar_to.test	75
+test/sql/function/string/test_similar_to.test	81
 test/sql/function/string/test_similar_to.test	87
 test/sql/function/string/test_similar_to.test	92
 test/sql/function/string/test_similar_to.test	97
@@ -4843,6 +4866,7 @@ test/sql/function/string/test_split_part.test	39
 test/sql/function/string/test_split_part.test	44
 test/sql/function/string/test_split_part.test	49
 test/sql/function/string/test_split_part.test	55
+test/sql/function/string/test_split_part.test	60
 test/sql/function/string/test_split_part.test	65
 test/sql/function/string/test_split_part.test	70
 test/sql/function/string/test_split_part.test	75
@@ -8068,6 +8092,7 @@ test/sql/peg_parser/transformer/is_predicate_operators.test	60
 test/sql/peg_parser/transformer/is_predicate_operators.test	65
 test/sql/peg_parser/transformer/is_predicate_operators.test	70
 test/sql/peg_parser/transformer/is_predicate_operators.test	75
+test/sql/peg_parser/transformer/is_predicate_operators.test	85
 test/sql/pg_catalog/pg_attribute.test	11
 test/sql/pg_catalog/pg_constraint.test	8
 test/sql/pg_catalog/pg_index.test	5
