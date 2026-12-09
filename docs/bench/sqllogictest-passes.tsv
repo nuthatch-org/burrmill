@@ -7288,6 +7288,10 @@ test/sql/optimizer/regex_range_filter.test	14
 test/sql/optimizer/regex_range_filter.test	29
 test/sql/optimizer/rewrite_nan_null.test	21
 test/sql/optimizer/rewrite_nan_null.test	24
+test/sql/optimizer/rewrite_nan_null.test	36
+test/sql/optimizer/rewrite_nan_null.test	56
+test/sql/optimizer/rewrite_nan_null.test	65
+test/sql/optimizer/rewrite_nan_null.test	72
 test/sql/optimizer/rewrite_nan_null.test	84
 test/sql/optimizer/rewrite_nan_null.test	87
 test/sql/optimizer/rewrite_nan_null.test	97

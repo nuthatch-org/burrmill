@@ -653,6 +653,19 @@ fn a_recursive_term_is_cast_to_the_types_of_its_seed() {
 /// unaliased scalar subqueries, a `*` beside a column it repeats from an unaliased derived table,
 /// fewer column aliases than columns, a name reused by a `WITH` in a subquery, and the two errors
 /// a `WITH` raises by name.
+/// A negated NaN is still the one NaN, above every number, whatever its sign bit.
+#[test]
+fn a_negated_nan_is_still_above_every_number() {
+    let (_t, e) = transfers(&[&[("a", "5")]]);
+    assert_eq!(
+        one(
+            &e,
+            "SELECT count(*) FROM (SELECT -x AS y FROM (VALUES ('nan'::DOUBLE), (1.0::DOUBLE)) t(x)) WHERE y > 0"
+        ),
+        "1"
+    );
+}
+
 #[test]
 fn a_with_clause_plans_as_duckdbs_does() {
     let (_t, e) = transfers(&[&[("a", "5")]]);
