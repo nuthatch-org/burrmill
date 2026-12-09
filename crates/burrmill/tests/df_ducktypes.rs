@@ -442,3 +442,54 @@ fn interval_sub_second_parts_keep_their_fraction() {
         ]
     );
 }
+
+/// `concat` of a list is refused (test/sql/types/list/list_concat_null.test:26, :31). DataFusion's
+/// `concat` wrote each list as text and joined them: `[42][43][][44][][45]`, and `42434445` for
+/// lists of one. DuckDB's joins the lists, so the answer was wrong; `list_concat` and `||` answer,
+/// and `concat` of text is as it was.
+#[test]
+fn concat_of_lists_is_refused_not_written_as_text() {
+    let e = Engine::open_empty().unwrap();
+    for sql in [
+        "SELECT concat([42], [43], [], [44], [], [45])",
+        "SELECT concat([42]::INT[1], [43]::INT[1], NULL::INT[1])",
+        "SELECT concat('a', [1])",
+    ] {
+        let msg = error(&e, sql);
+        assert!(
+            msg.contains("concat of a list is not supported here"),
+            "{sql}: {msg}"
+        );
+    }
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT concat('a', 1, 'b') AS c, list_concat([1], [2])::VARCHAR AS l, concat([42])::VARCHAR AS one"
+        ),
+        vec![json!({"c": "a1b", "l": "[1, 2]", "one": "[42]"})]
+    );
+}
+
+/// A STRUCT cast to field names that differ from the source's only in case is refused
+/// (test/sql/types/struct/struct_named_cast.test:17). Arrow matched names exactly and filled the
+/// field it did not find with NULL, `{'b': 84, 'A': NULL}` for `{'b': 84, 'A': [1, 2, 3]}`. A cast
+/// by exact names answers as before.
+#[test]
+fn struct_cast_to_names_in_another_case_is_refused() {
+    let e = Engine::open_empty().unwrap();
+    let msg = error(
+        &e,
+        "SELECT {'a': ['1', '2', '3'], 'b': 84}::STRUCT(b INT, A INT[])",
+    );
+    assert!(
+        msg.contains("differ from its own in case is not supported here"),
+        "{msg}"
+    );
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT ({'a': 42, 'b': 84}::STRUCT(b INT, a INT)).b AS s"
+        ),
+        vec![json!({"s": 84})]
+    );
+}
