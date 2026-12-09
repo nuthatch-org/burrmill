@@ -1104,20 +1104,19 @@ impl ScalarUDFImpl for CheckedBinary {
 /// DuckDB has one NaN, the greatest. Gives each such NaN the sign bit back.
 fn positive_nan(a: ArrayRef) -> ArrayRef {
     use arrow::array::{Float32Array, Float64Array};
+    use arrow::datatypes::{Float32Type, Float64Type};
     if let Some(f) = a.as_any().downcast_ref::<Float64Array>() {
         if f.values().iter().any(|v| v.is_nan()) {
-            return Arc::new(f.unary::<_, arrow::datatypes::Float64Type>(|v| {
-                if v.is_nan() { f64::NAN.abs() } else { v }
-            }));
+            return Arc::new(f.unary::<_, Float64Type>(|v| if v.is_nan() { f64::NAN } else { v }));
         }
-    } else if let Some(f) = a.as_any().downcast_ref::<Float32Array>() {
-        if f.values().iter().any(|v| v.is_nan()) {
-            return Arc::new(f.unary::<_, arrow::datatypes::Float32Type>(|v| {
-                if v.is_nan() { f32::NAN.abs() } else { v }
-            }));
-        }
+        return a;
     }
-    a
+    match a.as_any().downcast_ref::<Float32Array>() {
+        Some(f) if f.values().iter().any(|v| v.is_nan()) => {
+            Arc::new(f.unary::<_, Float32Type>(|v| if v.is_nan() { f32::NAN } else { v }))
+        }
+        _ => a,
+    }
 }
 
 /// Arrow wraps the least signed integer `% -1` to 0; DuckDB refuses it, as it does that `//`.
