@@ -15,7 +15,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use arrow::array::{Array, ArrayRef, AsArray};
+use arrow::array::{Array, AsArray};
 use arrow::compute::{BatchCoalescer, concat_batches};
 use arrow::datatypes::DataType;
 use arrow::record_batch::RecordBatch;
@@ -34,6 +34,9 @@ use datafusion_physical_plan::{
 };
 use datafusion_session::PhysicalOptimizerRule;
 use futures::{StreamExt, TryStreamExt};
+
+use super::opmetrics::{Meter, Probe};
+use datafusion_physical_plan::metrics::MetricsSet;
 
 /// A `WindowAggExec` whose input is charged to a reservation that lives as long as its output.
 #[derive(Debug)]
@@ -257,6 +260,7 @@ const GATHER_BYTES: usize = 8 << 20;
 pub(super) struct GatherExec {
     inner: Arc<dyn ExecutionPlan>,
     compact: bool,
+    meter: Meter,
 }
 
 impl DisplayAs for GatherExec {
@@ -291,7 +295,11 @@ impl ExecutionPlan for GatherExec {
         Ok(Arc::new(Self {
             inner: children.pop().expect("one child"),
             compact: self.compact,
+            meter: Meter::default(),
         }))
+    }
+    fn metrics(&self) -> Option<MetricsSet> {
+        self.meter.snapshot()
     }
     fn execute(
         &self,
@@ -312,6 +320,7 @@ impl ExecutionPlan for GatherExec {
         };
         let held = Gathered {
             compact: self.compact,
+            probe: Some(self.meter.probe(partition)),
             ..Gathered::default()
         };
         let out = futures::stream::unfold(
@@ -347,11 +356,15 @@ struct Gathered {
     rows: usize,
     bytes: usize,
     compact: bool,
+    probe: Option<Probe>,
 }
 
 impl Gathered {
     /// The batches held with `batch`, once they reach the bound.
     fn push(&mut self, batch: RecordBatch) -> Result<Option<RecordBatch>> {
+        if let Some(p) = &self.probe {
+            p.read(&batch);
+        }
         self.rows += batch.num_rows();
         self.bytes += held_bytes(&batch, self.compact)?;
         self.batches.push(batch);
@@ -362,12 +375,28 @@ impl Gathered {
     }
 
     fn take(&mut self) -> Result<Option<RecordBatch>> {
+        let probe = self.probe.clone();
+        let _t = probe.as_ref().map(|p| p.elapsed.timer());
+        let out = self.gather()?;
+        if let (Some(p), Some(b)) = (&probe, &out) {
+            p.put(b);
+        }
+        Ok(out)
+    }
+
+    fn gather(&mut self) -> Result<Option<RecordBatch>> {
         let batches = std::mem::take(&mut self.batches);
         (self.rows, self.bytes) = (0, 0);
         let gathered = match batches.as_slice() {
             [] => return Ok(None),
             [one] => one.clone(),
-            [first, ..] => concat_batches(&first.schema(), &batches)?,
+            [first, ..] => {
+                let all = concat_batches(&first.schema(), &batches)?;
+                if let Some(p) = &self.probe {
+                    p.copied(all.columns().iter().map(|c| c.as_ref()));
+                }
+                all
+            }
         };
         if !self.compact {
             return Ok(Some(gathered));
@@ -375,10 +404,16 @@ impl Gathered {
         let columns = gathered
             .columns()
             .iter()
-            .map(|c| match c.data_type() {
-                DataType::Utf8View => Arc::new(c.as_string_view().gc()) as ArrayRef,
-                DataType::BinaryView => Arc::new(c.as_binary_view().gc()),
-                _ => Arc::clone(c),
+            .map(|c| {
+                let Some(out) = super::compactviews::gc_view(c) else {
+                    return Arc::clone(c);
+                };
+                if let Some(p) = &self.probe
+                    && !Arc::ptr_eq(&out, c)
+                {
+                    p.copied([out.as_ref()]);
+                }
+                out
             })
             .collect();
         Ok(Some(RecordBatch::try_new(gathered.schema(), columns)?))
@@ -425,6 +460,7 @@ impl PhysicalOptimizerRule for HeldInput {
                 let left = Arc::new(GatherExec {
                     inner: Arc::clone(j.left()),
                     compact: true,
+                    meter: Meter::default(),
                 }) as Arc<dyn ExecutionPlan>;
                 let right = Arc::clone(j.right());
                 return replace_children_if_necessary(p, vec![left, right]).map(Transformed::yes);
@@ -440,6 +476,7 @@ impl PhysicalOptimizerRule for HeldInput {
                 let input = Arc::new(GatherExec {
                     inner: Arc::clone(s.input()),
                     compact: false,
+                    meter: Meter::default(),
                 }) as Arc<dyn ExecutionPlan>;
                 return replace_children_if_necessary(p, vec![input]).map(Transformed::yes);
             }
@@ -478,6 +515,7 @@ mod tests {
         let out = GatherExec {
             inner: source,
             compact,
+            meter: Meter::default(),
         }
         .execute(0, Arc::new(ctx))
         .unwrap();
@@ -646,6 +684,7 @@ mod tests {
                     started: Arc::clone(&started),
                 }),
                 compact,
+                meter: Meter::default(),
             }
             .execute(0, Arc::new(TaskContext::default()))
             .unwrap();
