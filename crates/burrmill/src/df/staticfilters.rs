@@ -63,7 +63,7 @@ use datafusion_physical_plan::repartition::RepartitionExec;
 use datafusion_session::PhysicalOptimizerRule;
 
 use super::buildside::bytes_kept;
-use super::sharing::few_rows;
+use super::sharing::{few_rows, passes_rows};
 use super::smallinputs::bytes_read;
 
 #[derive(Debug, Default)]
@@ -225,7 +225,7 @@ fn prunes_strongly(
                 joins
                     .builds
                     .get(id)
-                    .is_some_and(|build| small_build(build, scan_bytes, times))
+                    .is_some_and(|build| small_build(build, scan_bytes, joins, times))
             });
         // A direct join drops the same rows immediately above, and a scan of only the
         // predicate's columns has no other column whose decode the filter could spare.
@@ -274,12 +274,49 @@ fn small_builds_first(
 
 /// Whether `build` should drop most of a scan that reads `scan_bytes`: a few rows, a `HAVING`'s
 /// groups, or at most `1/times` of those bytes.
-fn small_build(build: &Arc<dyn ExecutionPlan>, scan_bytes: Option<u64>, times: u64) -> bool {
-    if few_rows(build) || having_groups(build) {
+fn small_build(
+    build: &Arc<dyn ExecutionPlan>,
+    scan_bytes: Option<u64>,
+    joins: &JoinFilters,
+    times: u64,
+) -> bool {
+    if few_rows(build) || having_groups(build) || cut_by_small_join(build, joins, times) {
         return true;
     }
     match (bytes_kept(build), scan_bytes) {
         (Some(b), Some(s)) => b.saturating_mul(times) <= s,
+        _ => false,
+    }
+}
+
+/// Whether `build` reads one scan, under filters and projections alone, that a join's dynamic
+/// filter cuts, and that join's own build side is small next to what the scan reads
+/// ([`small_build`]). The rows `build` holds are then few though the bytes it reads are not, and
+/// `bytes_kept` counts the scan's whole file. TPC-H Q7's customers read 200.0 MB at SF10, over an
+/// eighth of the 974.3 MB its `orders` scan reads, but the join of the two nations above cuts
+/// them to 120.5K of 1.5M rows.
+fn cut_by_small_join(build: &Arc<dyn ExecutionPlan>, joins: &JoinFilters, times: u64) -> bool {
+    if let Some(scan) = build.downcast_ref::<DataSourceExec>() {
+        let Some(predicate) = scan
+            .data_source()
+            .downcast_ref::<FileScanConfig>()
+            .and_then(|c| c.file_source().downcast_ref::<ParquetSource>())
+            .and_then(|s| s.filter())
+        else {
+            return false;
+        };
+        let ids = dynamic_ids(&predicate);
+        let bytes = bytes_read(build);
+        return !ids.is_empty()
+            && ids.iter().all(|id| {
+                joins
+                    .builds
+                    .get(id)
+                    .is_some_and(|b| small_build(b, bytes, joins, times))
+            });
+    }
+    match build.children().as_slice() {
+        [c] if passes_rows(build) => cut_by_small_join(c, joins, times),
         _ => false,
     }
 }
