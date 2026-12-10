@@ -225,6 +225,9 @@ struct Groups<const N: usize> {
     counts: Vec<u64>,
     /// Batches `fold_narrow` summed in per-batch `i128` slots (see [`LOCAL_GROUPS`]).
     local_batches: u64,
+    /// State rows `merge_batch` added with their slots prefetched (what the tests count).
+    #[cfg_attr(not(test), allow(dead_code))]
+    prefetched_rows: u64,
 }
 
 /// `fold_narrow`'s per-batch slot path: at most this many groups, at most this many rows, and every
@@ -246,6 +249,7 @@ impl<const N: usize> Groups<N> {
             sums: vec![],
             counts: vec![],
             local_batches: 0,
+            prefetched_rows: 0,
         }
     }
 
@@ -649,20 +653,18 @@ impl<const N: usize> GroupsAccumulator for Groups<N> {
         let rows = group_indices
             .iter()
             .zip(sums.value_data().chunks_exact(Wide::<N>::BYTES))
-            .zip(counts.values().iter());
-        match sums.nulls() {
-            None => {
-                for ((&g, s), &c) in rows {
-                    self.fold(g, Wide::from_le(s), c)?;
-                }
+            .zip(counts.values().iter())
+            .enumerate();
+        let (sum_slots, count_slots) = (self.sums.as_ptr(), self.counts.as_ptr());
+        for (i, ((&g, s), &c)) in rows {
+            if let Some(&ahead) = group_indices.get(i + super::prefetch::AHEAD) {
+                super::prefetch::slot(sum_slots, ahead);
+                super::prefetch::slot(count_slots, ahead);
             }
-            Some(valid) => {
-                for (i, ((&g, s), &c)) in rows.enumerate() {
-                    if valid.is_valid(i) {
-                        self.fold(g, Wide::from_le(s), c)?;
-                    }
-                }
+            if sums.nulls().is_none_or(|valid| valid.is_valid(i)) {
+                self.fold(g, Wide::from_le(s), c)?;
             }
+            self.prefetched_rows += 1;
         }
         Ok(())
     }
@@ -1612,6 +1614,56 @@ mod tests {
         assert_eq!(g.counts[0], 2);
         let text: ArrayRef = Arc::new(arrow::array::StringArray::from(vec!["1"]));
         assert!(g.update_narrow(&text, &[0], None).is_none());
+    }
+
+    // Merging state rows into many groups prefetches each group's slots; the answers are the sums.
+    #[test]
+    fn merged_states_prefetch_their_slots_and_add_up() {
+        let (rows, n_groups) = (1000usize, 200usize);
+        let mut x = 12345u64;
+        let mut next = || {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            x >> 33
+        };
+        let sums: Vec<i128> = (0..rows).map(|_| i128::from(next()) - (1 << 30)).collect();
+        let counts: Vec<u64> = (0..rows).map(|_| next() % 5).collect();
+        let gi: Vec<usize> = (0..rows).map(|_| next() as usize % n_groups).collect();
+        let wide: Vec<Wide<2>> = sums.iter().map(|&v| Wide::from_i128(v)).collect();
+        let state = Groups::<2>::encode(&wide, counts.clone()).unwrap();
+        // Rows 7 and 8 are NULL sums and must add nothing.
+        let nulls = arrow::buffer::NullBuffer::from_iter((0..rows).map(|i| i != 7 && i != 8));
+        let fixed = state[0].as_fixed_size_binary();
+        let with_nulls: ArrayRef = Arc::new(
+            FixedSizeBinaryArray::try_new(
+                fixed.value_length(),
+                fixed.value_data().to_vec().into(),
+                Some(nulls),
+            )
+            .unwrap(),
+        );
+        let mut g = Groups::<2>::new(Spec {
+            mode: Mode::Sum,
+            name: "checked_sum",
+            in_ty: DataType::Int64,
+            out_ty: DataType::Decimal128(38, 0),
+            lenient: false,
+            hex: false,
+        });
+        g.merge_batch(&[with_nulls, state[1].clone()], &gi, n_groups)
+            .unwrap();
+        // Every row went through the prefetching loop.
+        assert_eq!(g.prefetched_rows, rows as u64);
+        let (mut want_sum, mut want_count) = (vec![0i128; n_groups], vec![0u64; n_groups]);
+        for i in (0..rows).filter(|&i| i != 7 && i != 8) {
+            want_sum[gi[i]] += sums[i];
+            want_count[gi[i]] += counts[i];
+        }
+        for k in 0..n_groups {
+            assert_eq!(g.sums[k], Wide::from_i128(want_sum[k]), "sum {k}");
+            assert_eq!(g.counts[k], want_count[k], "count {k}");
+        }
     }
 
     // #50: the least value at 128 bits was `i64::MIN >> (64 - 128)`.
