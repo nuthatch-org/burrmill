@@ -83,6 +83,10 @@ More forms:
 
     burrmill q "SELECT who, SUM(amount) FROM trades GROUP BY who" data/ --receipt r.json
     burrmill q "SELECT COUNT(*) FROM a JOIN b USING (id)" a.csv b.ndjson
+    burrmill q "SELECT COUNT(*) FROM people" 'people*.parquet'
+
+A path with `*`, `?` or `[` is a glob (quote it): the files it matches, all of one format, are one
+table named after the pattern without its glob characters (`people`), or by `NAME=PATTERN`.
 
 Each `.parquet` file in a directory is a table named after it, each subdirectory one table of
 everything beneath, `NAME=PATH` names one outright; `--format csv|json|parquet|arrow`. A file
