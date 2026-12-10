@@ -68,17 +68,23 @@
 use std::sync::Arc;
 
 use arrow::array::BooleanArray;
-use arrow::datatypes::{Schema, SchemaRef};
+use arrow::datatypes::{DataType, Schema, SchemaRef};
 use arrow::error::{ArrowError, Result as ArrowResult};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ProjectionMask;
+use arrow::array::{Array, ArrayRef, AsArray, DictionaryArray, Int32Array};
+use arrow::compute::take;
+use arrow::datatypes::Int32Type;
 use parquet::arrow::arrow_reader::{ArrowPredicate, RowFilter};
+use parquet::arrow::parquet_column;
+use parquet::basic::Encoding;
 use parquet::file::metadata::ParquetMetaData;
 
 use datafusion_common::Result;
 use datafusion_common::cast::as_boolean_array;
-use datafusion_common::tree_node::TreeNode;
-use datafusion_physical_expr::utils::reassign_expr_columns;
+use datafusion_common::tree_node::{Transformed, TreeNode};
+use datafusion_physical_expr::expressions::{CastExpr, Column};
+use datafusion_physical_expr::utils::{collect_columns, reassign_expr_columns};
 use datafusion_physical_expr::{PhysicalExpr, split_conjunction};
 
 use datafusion_physical_plan::metrics;
@@ -117,6 +123,10 @@ pub(crate) struct DatafusionArrowPredicate {
     rows_matched: metrics::Count,
     /// how long was spent evaluating this predicate
     time: metrics::Time,
+    /// Set when the predicate reads one column that the reader returns as a dictionary: the
+    /// expression is then evaluated once per dictionary entry, and this counts the batches
+    /// that were.
+    dictionary_batches: Option<metrics::Count>,
 }
 
 impl DatafusionArrowPredicate {
@@ -136,8 +146,148 @@ impl DatafusionArrowPredicate {
             rows_pruned,
             rows_matched,
             time,
+            dictionary_batches: None,
         })
     }
+
+    /// Evaluate the expression once per entry of the dictionary that the reader returns its one
+    /// column as, counting each batch that was in `batches`.
+    fn per_dictionary_entry(mut self, batches: metrics::Count) -> Self {
+        self.dictionary_batches = Some(batches);
+        self
+    }
+}
+
+/// A string column that the reader is to return as `Dictionary(Int32, Utf8)` for the row filter
+/// and for the scan's output, which casts it back to `value_type`.
+#[derive(Debug, Clone)]
+pub(crate) struct DictionaryColumn {
+    pub(crate) name: String,
+    /// The type the column was in the file schema, which the scan's expressions are written for.
+    pub(crate) value_type: DataType,
+}
+
+impl DictionaryColumn {
+    /// `e` with its read of this column cast from the dictionary to `value_type`.
+    pub(crate) fn cast_reads(
+        columns: &[DictionaryColumn],
+        e: Arc<dyn PhysicalExpr>,
+    ) -> Result<Arc<dyn PhysicalExpr>> {
+        Ok(e.transform_up(|n| {
+            Ok(match n.downcast_ref::<Column>() {
+                Some(c) => match columns.iter().find(|d| d.name == c.name()) {
+                    Some(d) => Transformed::yes(Arc::new(CastExpr::new(
+                        Arc::clone(&n),
+                        d.value_type.clone(),
+                        None,
+                    )) as _),
+                    None => Transformed::no(n),
+                },
+                None => Transformed::no(n),
+            })
+        })?
+        .data)
+    }
+}
+
+/// The string columns of the file that `predicate`'s row filter is better off reading as a
+/// dictionary: each has every column chunk dictionary-encoded in the file, and every conjunct
+/// that reads it reads nothing else and is the same for equal values, so it can be answered once
+/// per distinct value. A conjunct that is not a row filter is evaluated on the scan's output,
+/// where the column is a string again.
+pub(crate) fn dictionary_columns(
+    predicate: &Arc<dyn PhysicalExpr>,
+    file_schema: &Schema,
+    metadata: &ParquetMetaData,
+) -> Vec<DictionaryColumn> {
+    let conjuncts = split_conjunction(predicate);
+    file_schema
+        .fields()
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.data_type(),
+                DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8
+            )
+        })
+        .filter(|f| {
+            let mine: Vec<_> = conjuncts
+                .iter()
+                .filter(|c| collect_columns(c).iter().any(|k| k.name() == f.name()))
+                .collect();
+            !mine.is_empty()
+                && mine.iter().all(|c| {
+                    collect_columns(c).len() == 1
+                        && !c.exists(|n| Ok(n.is_volatile_node())).unwrap_or(true)
+                })
+                && all_dictionary_encoded(metadata, file_schema, f.name())
+        })
+        .map(|f| DictionaryColumn {
+            name: f.name().clone(),
+            value_type: f.data_type().clone(),
+        })
+        .collect()
+}
+
+/// Whether every data page of `name`'s column chunk is dictionary-encoded in every row group. A
+/// chunk that the writer fell back from dictionary encoding on is read by hashing each value,
+/// which costs more than a view; a footer without page encoding statistics is not known to be.
+fn all_dictionary_encoded(metadata: &ParquetMetaData, file_schema: &Schema, name: &str) -> bool {
+    let Some((leaf, _)) = parquet_column(
+        metadata.file_metadata().schema_descr(),
+        file_schema,
+        name,
+    ) else {
+        return false;
+    };
+    let rows = metadata.row_groups();
+    !rows.is_empty()
+        && rows.iter().all(|rg| {
+            let c = rg.column(leaf);
+            c.dictionary_page_offset().is_some()
+                && c.page_encoding_stats_mask().is_some_and(|m| {
+                    m.is_only(Encoding::PLAIN_DICTIONARY) || m.is_only(Encoding::RLE_DICTIONARY)
+                })
+        })
+}
+
+/// `expr` over `batch`, a batch of the one column it reads, answered once per entry of the
+/// column's dictionary and taken by key. `None` when the column is not a dictionary with fewer
+/// entries than rows, in which case the caller evaluates it over the rows.
+fn evaluate_per_entry(
+    expr: &Arc<dyn PhysicalExpr>,
+    batch: &RecordBatch,
+) -> Result<Option<ArrayRef>> {
+    if batch.num_columns() != 1 {
+        return Ok(None);
+    }
+    let column = batch.column(0);
+    let Some(d) = column.as_any_dictionary_opt() else {
+        return Ok(None);
+    };
+    let Some(d) = d.as_any().downcast_ref::<DictionaryArray<Int32Type>>() else {
+        return Ok(None);
+    };
+    let entries = d.values().len();
+    if entries > d.len() {
+        return Ok(None);
+    }
+    // One entry more than the dictionary has, for a null: `IS NULL` is true of it.
+    let keys = Int32Array::from_iter((0..entries as i32).map(Some).chain([None]));
+    let all = DictionaryArray::<Int32Type>::try_new(keys, Arc::clone(d.values()))?;
+    let field = batch.schema().field(0).as_ref().clone().with_nullable(true);
+    let schema = Arc::new(Schema::new(vec![field]));
+    let answers = expr
+        .evaluate(&RecordBatch::try_new(schema, vec![Arc::new(all) as ArrayRef])?)?
+        .into_array(entries + 1)?;
+    let by_key = if d.keys().null_count() == 0 {
+        take(&answers, d.keys(), None)?
+    } else {
+        let null = entries as i32;
+        let keys = Int32Array::from_iter_values(d.keys().iter().map(|k| k.unwrap_or(null)));
+        take(&answers, &keys, None)?
+    };
+    Ok(Some(by_key))
 }
 
 impl ArrowPredicate for DatafusionArrowPredicate {
@@ -149,9 +299,23 @@ impl ArrowPredicate for DatafusionArrowPredicate {
         // scoped timer updates on drop
         let mut timer = self.time.timer();
 
-        self.physical_expr
-            .evaluate(&batch)
-            .and_then(|v| v.into_array(batch.num_rows()))
+        let answered = match &self.dictionary_batches {
+            Some(batches) => evaluate_per_entry(&self.physical_expr, &batch).map(|a| {
+                if a.is_some() {
+                    batches.add(1);
+                }
+                a
+            }),
+            None => Ok(None),
+        };
+        answered
+            .and_then(|array| match array {
+                Some(array) => Ok(array),
+                None => self
+                    .physical_expr
+                    .evaluate(&batch)
+                    .and_then(|v| v.into_array(batch.num_rows())),
+            })
             .and_then(|array| {
                 let bool_arr = as_boolean_array(&array)?.clone();
                 let num_matched = bool_arr.true_count();
@@ -401,6 +565,27 @@ pub fn build_row_filter(
     reorder_predicates: bool,
     file_metrics: &ParquetFileMetrics,
 ) -> Result<Option<RowFilter>> {
+    build_row_filter_with_dictionaries(
+        expr,
+        file_schema,
+        metadata,
+        reorder_predicates,
+        file_metrics,
+        &[],
+    )
+}
+
+/// [`build_row_filter`], where the reader returns each of `dictionaries` as a dictionary, which
+/// the conjunct that reads it is evaluated per entry of. `file_schema` has those columns as the
+/// strings the expression is written for.
+pub(crate) fn build_row_filter_with_dictionaries(
+    expr: &Arc<dyn PhysicalExpr>,
+    file_schema: &SchemaRef,
+    metadata: &ParquetMetaData,
+    reorder_predicates: bool,
+    file_metrics: &ParquetFileMetrics,
+    dictionaries: &[DictionaryColumn],
+) -> Result<Option<RowFilter>> {
     let rows_pruned = &file_metrics.pushdown_rows_pruned;
     let rows_matched = &file_metrics.pushdown_rows_matched;
     let time = &file_metrics.row_pushdown_eval_time;
@@ -452,12 +637,29 @@ pub fn build_row_filter(
                 metrics::Count::new()
             };
 
+            let dictionary = collect_columns(&candidate.expr)
+                .iter()
+                .next()
+                .filter(|_| collect_columns(&candidate.expr).len() == 1)
+                .and_then(|c| dictionaries.iter().find(|d| d.name == c.name()))
+                .is_some();
+            let mut candidate = candidate;
+            if dictionary {
+                candidate.expr = DictionaryColumn::cast_reads(dictionaries, candidate.expr)?;
+            }
             DatafusionArrowPredicate::try_new(
                 candidate,
                 predicate_rows_pruned,
                 predicate_rows_matched,
                 time.clone(),
             )
+            .map(|pred| {
+                if dictionary {
+                    pred.per_dictionary_entry(file_metrics.pushdown_dictionary_batches.clone())
+                } else {
+                    pred
+                }
+            })
             .map(|pred| Box::new(pred) as _)
         })
         .collect::<Result<Vec<_>, _>>()
@@ -475,6 +677,7 @@ pub(crate) struct RowFilterGenerator<'a> {
     file_metadata: &'a ParquetMetaData,
     reorder_predicates: bool,
     file_metrics: &'a ParquetFileMetrics,
+    dictionaries: &'a [DictionaryColumn],
     first_row_filter: Option<RowFilter>,
 }
 
@@ -485,6 +688,7 @@ impl<'a> RowFilterGenerator<'a> {
         file_metadata: &'a ParquetMetaData,
         reorder_predicates: bool,
         file_metrics: &'a ParquetFileMetrics,
+        dictionaries: &'a [DictionaryColumn],
     ) -> Self {
         let mut generator = Self {
             predicate,
@@ -492,6 +696,7 @@ impl<'a> RowFilterGenerator<'a> {
             file_metadata,
             reorder_predicates,
             file_metrics,
+            dictionaries,
             first_row_filter: None,
         };
         generator.first_row_filter = generator.build();
@@ -504,12 +709,13 @@ impl<'a> RowFilterGenerator<'a> {
 
     fn build(&self) -> Option<RowFilter> {
         let predicate = self.predicate?;
-        match build_row_filter(
+        match build_row_filter_with_dictionaries(
             predicate,
             self.physical_file_schema,
             self.file_metadata,
             self.reorder_predicates,
             self.file_metrics,
+            self.dictionaries,
         ) {
             Ok(Some(filter)) => Some(filter),
             Ok(None) => None,
