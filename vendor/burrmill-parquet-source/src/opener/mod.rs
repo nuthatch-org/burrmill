@@ -29,7 +29,7 @@ use crate::page_filter::PagePruningAccessPlanFilter;
 use crate::push_decoder::{
     DecoderBuilderConfig, PushDecoderStreamState, RgPlanEntry, RowGroupPruner,
 };
-use crate::row_filter::RowFilterGenerator;
+use crate::row_filter::{DictionaryColumn, RowFilterGenerator, dictionary_columns};
 use crate::row_group_filter::RowGroupAccessPlanFilter;
 use crate::{
     BloomFilterStatistics, Int96Coercer, ParquetAccessPlan, ParquetFileMetrics,
@@ -48,7 +48,7 @@ use std::future::Future;
 use std::mem;
 use std::sync::Arc;
 
-use arrow::datatypes::{FieldRef, Schema, SchemaRef, TimeUnit};
+use arrow::datatypes::{Field, FieldRef, Schema, SchemaRef, TimeUnit};
 #[cfg(feature = "parquet_encryption")]
 use datafusion_common::encryption::FileDecryptionProperties;
 use datafusion_common::stats::Precision;
@@ -460,6 +460,12 @@ struct PreparedParquetOpen {
     batch_size: usize,
     logical_file_schema: SchemaRef,
     physical_file_schema: SchemaRef,
+    /// `physical_file_schema` with a string column read as a dictionary typed as the string
+    /// it is: a predicate's literal is one, and so are the statistics it is pruned against.
+    pruning_file_schema: SchemaRef,
+    /// String columns that this file's reader returns as `Dictionary(Int32, Utf8)`, which the
+    /// row filter answers once per entry of and the projection casts back to strings.
+    dictionary_columns: Vec<DictionaryColumn>,
     output_schema: SchemaRef,
     projection: ProjectionExprs,
     predicate: Option<Arc<dyn PhysicalExpr>>,
@@ -858,6 +864,8 @@ impl ParquetMorselizer {
             async_file_reader,
             batch_size: self.batch_size,
             logical_file_schema: Arc::clone(&logical_file_schema),
+            pruning_file_schema: Arc::clone(&logical_file_schema),
+            dictionary_columns: Vec::new(),
             physical_file_schema: logical_file_schema,
             output_schema,
             projection,
@@ -957,6 +965,22 @@ impl PreparedParquetOpen {
             options,
         })
     }
+}
+
+/// `schema`, with each `Dictionary(_, Utf8)` field as `Utf8View`, which is what a predicate over
+/// it is written for (`ParquetSource::with_dictionary_strings`).
+fn strings_not_dictionaries(schema: &Schema) -> Schema {
+    let fields: Vec<_> = schema
+        .fields()
+        .iter()
+        .map(|f| match f.data_type() {
+            DataType::Dictionary(_, v) if **v == DataType::Utf8 => {
+                Arc::new(f.as_ref().clone().with_data_type(DataType::Utf8View))
+            }
+            _ => Arc::clone(f),
+        })
+        .collect();
+    Schema::new_with_metadata(fields, schema.metadata().clone())
 }
 
 impl MetadataLoadedParquetOpen {
@@ -1072,11 +1096,13 @@ impl MetadataLoadedParquetOpen {
                 .try_map_exprs(|p| simplifier.simplify(rewriter.rewrite(p)?))?;
         }
         prepared.physical_file_schema = Arc::clone(&physical_file_schema);
+        let pruning_file_schema = Arc::new(strings_not_dictionaries(&physical_file_schema));
+        prepared.pruning_file_schema = Arc::clone(&pruning_file_schema);
 
         // Build predicates for this specific file
         let pruning_predicate = build_pruning_predicates(
             prepared.predicate.as_ref(),
-            &physical_file_schema,
+            &pruning_file_schema,
             &prepared.predicate_creation_errors,
             prepared.max_in_list_size,
         );
@@ -1084,12 +1110,64 @@ impl MetadataLoadedParquetOpen {
         // Only build page pruning predicate if page index is enabled
         let page_pruning_predicate = if prepared.enable_page_index {
             prepared.predicate.as_ref().and_then(|predicate| {
-                let p = build_page_pruning_predicate(predicate, &physical_file_schema);
+                let p = build_page_pruning_predicate(predicate, &pruning_file_schema);
                 (p.filter_number() > 0).then_some(p)
             })
         } else {
             None
         };
+
+        // A string column that only row-filter conjuncts read, and the file has dictionary-encoded
+        // throughout, is read as a dictionary: the reader copies keys and shares the chunk's
+        // dictionary, the conjuncts are answered once per entry, and the projection casts the
+        // column back to strings for the rows that are left.
+        if prepared.pushdown_filters
+            && prepared.virtual_state.is_none()
+            && let Some(predicate) = prepared.predicate.as_ref()
+        {
+            let columns = dictionary_columns(
+                predicate,
+                &physical_file_schema,
+                reader_metadata.metadata(),
+            );
+            if !columns.is_empty() {
+                let fields: Vec<FieldRef> = physical_file_schema
+                    .fields()
+                    .iter()
+                    .map(|f| {
+                        if columns.iter().any(|c| c.name == *f.name()) {
+                            Arc::new(
+                                Field::new(
+                                    f.name(),
+                                    DataType::Dictionary(
+                                        Box::new(DataType::Int32),
+                                        Box::new(DataType::Utf8),
+                                    ),
+                                    f.is_nullable(),
+                                )
+                                .with_metadata(f.metadata().clone()),
+                            )
+                        } else {
+                            Arc::clone(f)
+                        }
+                    })
+                    .collect();
+                let dictionary_schema = Arc::new(Schema::new_with_metadata(
+                    fields,
+                    physical_file_schema.metadata().clone(),
+                ));
+                options = options.with_schema(Arc::clone(&dictionary_schema));
+                reader_metadata = ArrowReaderMetadata::try_new(
+                    Arc::clone(reader_metadata.metadata()),
+                    options.clone(),
+                )?;
+                prepared.projection = prepared
+                    .projection
+                    .try_map_exprs(|e| DictionaryColumn::cast_reads(&columns, e))?;
+                prepared.physical_file_schema = dictionary_schema;
+                prepared.dictionary_columns = columns;
+            }
+        }
 
         Ok(FiltersPreparedParquetOpen {
             loaded: MetadataLoadedParquetOpen {
@@ -1128,7 +1206,7 @@ impl FiltersPreparedParquetOpen {
         if let Some(predicate) = self.pruning_predicate.as_ref().map(|p| p.as_ref()) {
             if prepared.enable_row_group_stats_pruning {
                 row_groups.prune_by_statistics(
-                    &prepared.physical_file_schema,
+                    &prepared.pruning_file_schema,
                     loaded.reader_metadata.parquet_schema(),
                     rg_metadata,
                     predicate,
@@ -1394,7 +1472,7 @@ impl RowGroupsPrunedParquetOpen {
             let page_pruning_result = page_pruning_predicate
                 .prune_plan_with_page_index_and_metrics(
                     access_plan,
-                    &prepared.physical_file_schema,
+                    &prepared.pruning_file_schema,
                     reader_metadata.parquet_schema(),
                     file_metadata.as_ref(),
                     &prepared.file_metrics,
@@ -1462,12 +1540,20 @@ impl RowGroupsPrunedParquetOpen {
                 .pushdown_filters
                 .then_some(prepared.predicate.as_ref())
                 .flatten();
+            // The row filter's expressions are written for strings, also where the reader returns
+            // a dictionary.
+            let row_filter_schema = if prepared.dictionary_columns.is_empty() {
+                &prepared.physical_file_schema
+            } else {
+                &prepared.pruning_file_schema
+            };
             let mut row_filter_generator = RowFilterGenerator::new(
                 pushdown_predicate,
-                &prepared.physical_file_schema,
+                row_filter_schema,
                 file_metadata.as_ref(),
                 prepared.reorder_predicates,
                 &prepared.file_metrics,
+                &prepared.dictionary_columns,
             );
 
             // Build the prepared access plan first — `prepare_access_plan` may
@@ -1553,7 +1639,7 @@ impl RowGroupsPrunedParquetOpen {
                 {
                     Some(RowGroupPruner::new(
                         Arc::clone(predicate),
-                        Arc::clone(&prepared.physical_file_schema),
+                        Arc::clone(&prepared.pruning_file_schema),
                         Arc::clone(reader_metadata.metadata()),
                         prepared.predicate_creation_errors.clone(),
                         prepared.file_metrics.predicate_evaluation_errors.clone(),

@@ -1,6 +1,6 @@
 [package]
 name = "burrmill"
-version = "0.5.6"
+version = "0.5.7"
 description = "SQL over sealed Parquet segments with exact integer arithmetic and refuse-on-overflow."
 keywords = ["sql", "parquet", "arrow", "query-engine", "blockchain"]
 categories = ["database"]
@@ -284,6 +284,16 @@ path = "tests/df_staticfilters.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_dictionaryfilters"
+path = "tests/df_dictionaryfilters.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "df_dictionaryrowfilter"
+path = "tests/df_dictionaryrowfilter.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_progressive"
 path = "tests/df_progressive.rs"
 required-features = ["datafusion"]
@@ -470,6 +480,11 @@ path = "tests/df_running.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_runninggroups"
+path = "tests/df_runninggroups.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_footers"
 path = "tests/df_footers.rs"
 required-features = ["datafusion"]
@@ -562,4 +577,9 @@ required-features = ["datafusion"]
 [[test]]
 name = "generated_determinism"
 path = "tests/generated_determinism.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "df_rowsubqueries"
+path = "tests/df_rowsubqueries.rs"
 required-features = ["datafusion"]

@@ -1,0 +1,1 @@
+- README: lead with correctness, overflow errors and receipts; speed claims against DuckDB removed until measured.

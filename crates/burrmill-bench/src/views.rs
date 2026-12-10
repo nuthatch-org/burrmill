@@ -1,9 +1,8 @@
-//! The headline claim, against the queries an indexer actually runs (roadmap 4.2).
+//! Burrmill against DuckDB on the queries an indexer actually runs (roadmap 4.2).
 //!
-//! The README says Burrmill is "faster than DuckDB on the queries an indexer actually runs". Every
-//! measurement behind that has been a **synthetic** `net_balances` over a generated fixture. The real
-//! authored views were not runnable until roadmap 4.1a-d generalised the fold, and nobody had gone
-//! back to check the claim against them.
+//! The earlier measurements here were of a **synthetic** `net_balances` over a generated fixture. The
+//! real authored views were not runnable until roadmap 4.1a-d generalised the fold, and nobody had
+//! gone back to compare them.
 //!
 //! This does. It extracts every fold-shaped sub-query from a nest's `views/*.sql`, runs each against
 //! that nest's own sealed segments, and puts DuckDB on exactly the same files with exactly the same

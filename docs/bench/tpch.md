@@ -1453,6 +1453,40 @@ With a spill directory and memory to spare (16 GiB) no query is slower than with
 of the three on all but Q3 and Q13, by up to 1,290 ms (Q5, against 1,001 at 16 GiB); it ran first
 and at the highest load, so that is not put down to the spill directory here.
 
+## Dictionary strings through a filter, part 1 (Q12 and Q16)
+
+A string column that a filter only compares stays a dictionary through it (`df/dictionary.rs`).
+The Parquet reader gives `Dictionary(Int32, Utf8)` for a dictionary-encoded column chunk, which is a
+key per row over the chunk's one dictionary, rather than a `Utf8View` per row. The filter evaluates
+each such conjunct once per dictionary entry and takes the answer by key, and a cast above the
+filter decodes the column for the rows that stay. It qualifies a column when every conjunct that
+reads it reads nothing else and is a comparison, `IN`, `IS NULL`, `NOT`, `AND`, `OR` or a `LIKE`
+without a leading wildcard. A column that a join's dynamic filter, another column's conjunct or an operator above reads gets values, as before.
+
+**Measured (SF10, 8 threads, `ENGINE=burrmill`, best of 7 per run, load 8.2 to 9.4, four runs
+each in alternating order, the same binary with the rule on and off):**
+
+| Q | rule off, ms | rule on, ms |
+|---|---|---|
+| 12 | 286, 285, 284, 282 | 305, 284, 282, 279 |
+| 16 | 104, 104, 110, 103 | 106, 98, 97, 99 |
+
+Q12 does not change, and Q16 is about 5% faster (104 to 98.5 ms in the medians), which is the size of
+the noise on this host. The first four runs, at load 16 to 20 and best of 5, had Q12 at 379, 399, 411
+with the rule on and 553, 367, 382 off (a first run at each, 629 and 769, left out as warm-up), and are put down to the load. What does move is the
+`lineitem` scan of Q12, in one `EXPLAIN ANALYZE` each: 1.10 s of `time_elapsed_processing` down to
+0.83 s (and `time_elapsed_scanning_total` 1.71 s to 1.26 s), summed over the partitions. The filter
+above it is 0.49 s against 0.52 s of `elapsed_compute`, because the three date comparisons and not
+`l_shipmode` are what it spends it on. A quarter of 1.1 s CPU over 8 threads is about 35 ms of the
+roughly 285 ms, and the time seen is inside that.
+
+Answers: Q12 and Q16 are the same as DuckDB's (the bench's bundled v1.5.4) in the run of both
+engines, rule on, on the binary of this change (load 19, best of 5).
+
+**Not done.** The rule does not look at a file's encoding: a column chunk that the writer fell
+back from dictionary encoding on is read by hashing each value, which costs more than a view. The
+SF10 files `tpchgen-cli` writes do not fall back on the columns here.
+
 ## Running it
 
     tpchgen-cli parquet -s 10 --parts 16 --output-dir sf10
@@ -1465,3 +1499,26 @@ DuckDB is that CLI: each answer comes back through a Parquet file it writes (a `
 
 The queries are DataFusion's own (`crates/burrmill-bench/tpch/`), with Q15's view written as a `WITH`
 for all three engines, because Burrmill serves queries only.
+
+## Q21 without the sort-merge join: the other supplier's min and max (#Q21-spill)
+
+Under a budget with a spill directory Q21's `EXISTS` and `NOT EXISTS` were sort-merge joins that
+sorted 60.0M and 37.9M `lineitem` rows and spilled 896 MiB in all. `OtherKeys`
+(`crates/burrmill/src/df/otherkeys.rs`) puts the `l2.l_suppkey <> l1.l_suppkey` to each order's
+smallest and largest `l_suppkey` instead, where `lineitem`'s files are proven in `l_orderkey`
+order, so the build sides are 15.0M and 13.75M rows streamed by `RunningGroupsExec`, and nothing
+spills (`most spilled` 0 MiB at SF10, 2 GiB budget, 8 threads, spill directory set).
+
+Measured 2026-12-08 on the shared ThinkPad host at a 1-minute load of 12 to 20, so the absolute
+times are inflated and the pairs, run alternately, are what compare. Best of 7, Burrmill before
+(main, 3d3fef2) then after, DuckDB 2.0.1 CLI in each row's process:
+
+| Round | before ms | after ms | DuckDB ms (before / after run) |
+|---|---:|---:|---:|
+| 1 | 3,435 | 1,421 | 872 / 965 |
+| 2 | 2,418 | 1,446 | 721 / 747 |
+| 3 | 2,395 | 2,130 | 745 / 998 |
+
+At a load of 7 to 9, two runs before the final rebuild: 1,252 and 1,398 ms after, against 2,043
+before and 640 to 690 for DuckDB. The answers are the same as DuckDB's at SF1 and SF10, and at SF1
+under a 256 MiB budget, which makes the rule apply there (before it, that statement was refused).

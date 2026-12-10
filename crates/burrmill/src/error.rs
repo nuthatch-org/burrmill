@@ -62,6 +62,8 @@ impl fmt::Display for BurrmillError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotAllowed(m) => write!(f, "not in the admitted subset: {m}"),
+            // A message that already opens with DuckDB's own first line keeps it first.
+            Self::Overflow(m) if m.starts_with("Out of Range Error: ") => f.write_str(m),
             Self::Overflow(m) => write!(f, "exact arithmetic overflow, refused: {m}"),
             Self::Timeout => write!(f, "query exceeded its timeout"),
             Self::Cancelled => write!(f, "query cancelled"),

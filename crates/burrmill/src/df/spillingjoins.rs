@@ -8,8 +8,13 @@
 //! statements may hold, every byte of it in `HashJoinInput`, with a spill directory set or not
 //! (#383).
 //!
-//! Statistics are off, so the rows a build side holds are unknown; the bytes its scans read from
-//! disk, every column, are known ([`super::smallinputs::bytes_read`]), and are a rough measure.
+//! A build side's rows are known only where the segments' footers count them; the bytes its scans
+//! read from disk, every column, are known ([`super::smallinputs::bytes_read`]), and are a rough
+//! measure. That is what this rule goes by, with one addition: an inner join whose build side
+//! [`super::buildside`] placed by the footers' row counts, which say it holds a fraction of the
+//! probe side's rows though its files are the larger, also fits when its counted rows at a guessed
+//! width are under the same limit ([`super::cardinality`]). Any other join is decided by the bytes
+//! alone, as before the counts existed.
 //! At SF10 Q21's `orders` side, 647 MB of files filtered to one column, is built in 192 MB
 //! (`build_mem_used`), and Q18's, the same files at four columns unfiltered, in 193 MB in each of
 //! eight partitions. So a build side whose files hold more than half the statement pool, or that
@@ -21,6 +26,20 @@
 //! 2.4 GB into, those whose quantity passes its `HAVING`. And the aggregate spills by itself. As a
 //! sort-merge join, Q18 under 2 GiB was refused: its sorts could get no batch beside what its other
 //! join had built.
+//!
+//! A filter under the build side counts for what it keeps, roughly. TPC-H Q12 builds on `lineitem`,
+//! 2.5 GB of files at SF10, under a ship mode, two dates compared with each other and a year of
+//! receipt dates. Sized by its files it became a sort-merge join, which sorts `orders` whole as
+//! well and held 656 MiB in the pool against 25 MiB as a hash join, and ran about twice as long.
+//! A column compared with a literal for equality is taken to keep a tenth of the rows, and one
+//! compared for order, with a literal or with another column, a half; any other predicate keeps
+//! them all, so a guess can only come from those. Q21's `NOT EXISTS` builds on `lineitem` kept by
+//! one comparison of two of its columns, a half of 2.5 GB, still over the limit, and stays a
+//! sort-merge join.
+//!
+//! TPC-H Q21's two joins are a `<>` against other rows of one key, which [`super::otherkeys`]
+//! joins to the key's smallest and largest value instead, where the files are in key order; the
+//! sort-merge join here is for every other build side, and for those that are not in order.
 //!
 //! The rule is placed only for a budget with a spill directory; without one a sort-merge join could
 //! only refuse later, and plans stay as they were. It runs straight after the choice of build
@@ -34,15 +53,18 @@ use std::sync::Arc;
 use datafusion_common::Result;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
-use datafusion_physical_expr::expressions::Column;
+use datafusion_expr::Operator;
+use datafusion_physical_expr::PhysicalExpr;
+use datafusion_physical_expr::expressions::{BinaryExpr, Column, Literal};
 use datafusion_physical_plan::ExecutionPlan;
 use datafusion_physical_plan::aggregates::AggregateExec;
+use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::{HashJoinExec, SortMergeJoinExec};
 use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_session::PhysicalOptimizerRule;
 
 use super::sharing::few_rows;
-use super::smallinputs::bytes_read;
+use super::smallinputs::measure;
 
 #[derive(Debug)]
 pub(super) struct SpillingJoins {
@@ -58,16 +80,54 @@ impl SpillingJoins {
         }
     }
 
-    fn fits(&self, build: &Arc<dyn ExecutionPlan>) -> bool {
+    /// Whether the build side of a join also fits by the rows the footers give it
+    /// ([`super::cardinality`]) at a guessed width, `counted` where [`super::buildside`] placed it
+    /// by those rows.
+    fn fits(&self, build: &Arc<dyn ExecutionPlan>, counted: bool) -> bool {
         few_rows(build)
             || grouped(build)
-            || bytes_read(build).is_some_and(|b| b <= self.build_bytes)
+            || measure(build, &kept).is_some_and(|b| b <= self.build_bytes)
+            || counted
+                && super::cardinality::estimate(build)
+                    .is_some_and(|e| e.stats && e.bytes(build) <= self.build_bytes)
+    }
+}
+
+/// The fraction of its input's rows `p` is taken to answer: a filter's, and all of them for any
+/// other operator.
+fn kept(p: &dyn ExecutionPlan) -> f64 {
+    p.downcast_ref::<FilterExec>()
+        .map_or(1.0, |f| selectivity(f.predicate()))
+}
+
+/// The fraction of rows a predicate is taken to keep. The guesses of a run of conjuncts multiply,
+/// down to a thousandth, since a guess is not a count.
+fn selectivity(e: &Arc<dyn PhysicalExpr>) -> f64 {
+    let Some(b) = e.downcast_ref::<BinaryExpr>() else {
+        return 1.0;
+    };
+    let (l, r) = (b.left(), b.right());
+    let against_literal =
+        (l.is::<Column>() && r.is::<Literal>()) || (l.is::<Literal>() && r.is::<Column>());
+    let between_columns = l.is::<Column>() && r.is::<Column>();
+    match b.op() {
+        Operator::And => (selectivity(l) * selectivity(r)).max(0.001),
+        Operator::Or => (selectivity(l) + selectivity(r)).min(1.0),
+        Operator::Eq if against_literal => 0.1,
+        Operator::Lt | Operator::LtEq | Operator::Gt | Operator::GtEq
+            if against_literal || between_columns =>
+        {
+            0.5
+        }
+        _ => 1.0,
     }
 }
 
 /// Whether an aggregate's groups are what `p` answers rows from.
 fn grouped(p: &Arc<dyn ExecutionPlan>) -> bool {
-    p.is::<AggregateExec>() || p.children().into_iter().any(grouped)
+    p.is::<AggregateExec>()
+        || p.is::<super::runninggroups::RunningGroupsExec>()
+        || p.children().into_iter().any(grouped)
 }
 
 impl PhysicalOptimizerRule for SpillingJoins {
@@ -80,7 +140,10 @@ impl PhysicalOptimizerRule for SpillingJoins {
             let Some(j) = p.downcast_ref::<HashJoinExec>() else {
                 return Ok(Transformed::no(p));
             };
-            if j.null_aware || j.on().is_empty() || self.fits(j.left()) {
+            if j.null_aware
+                || j.on().is_empty()
+                || self.fits(j.left(), super::buildside::built_by_rows(j))
+            {
                 return Ok(Transformed::no(p));
             }
             let smj: Arc<dyn ExecutionPlan> = Arc::new(SortMergeJoinExec::try_new(

@@ -241,11 +241,17 @@ fn child(col: &ArrayRef, i: usize) -> String {
     if null_at(col, i) {
         return "NULL".into();
     }
-    // A BLOB inside a LIST, STRUCT or MAP is cast to text and then quoted as a string is.
+    // A BLOB inside a LIST, STRUCT or MAP is cast to text and then quoted as a string is, and so
+    // is a TIME or a TIMESTAMP (a DATE is not).
     if is_string(col.data_type())
         || matches!(
             col.data_type(),
-            DataType::Binary | DataType::LargeBinary | DataType::BinaryView
+            DataType::Binary
+                | DataType::LargeBinary
+                | DataType::BinaryView
+                | DataType::Time32(_)
+                | DataType::Time64(_)
+                | DataType::Timestamp(..)
         )
     {
         return nested_string(&value(col, i, true), false);
@@ -391,13 +397,18 @@ pub fn value(col: &ArrayRef, i: usize, nested: bool) -> String {
         // `row(1, 'a')` is an unnamed struct, which DuckDB prints as a tuple, `(1, a)`, and one
         // field as `(42,)`. The engine names such a struct's fields `c0`, `c1`, ... as DataFusion's
         // `struct` does, so a struct named exactly so is read as unnamed; a `struct_pack(c0 := 1)`
-        // would be printed as a tuple too, which this cannot tell apart.
+        // would be printed as a tuple too, which this cannot tell apart. `list_zip` is the same
+        // unnamed struct, and DataFusion's `arrays_zip` names its fields `1`, `2`, ... instead.
         D::Struct(fields)
             if !fields.is_empty()
-                && fields
+                && (fields
                     .iter()
                     .enumerate()
-                    .all(|(k, f)| f.name() == &format!("c{k}")) =>
+                    .all(|(k, f)| f.name() == &format!("c{k}"))
+                    || fields
+                        .iter()
+                        .enumerate()
+                        .all(|(k, f)| f.name() == &format!("{}", k + 1))) =>
         {
             let s = col.as_struct();
             let parts: Vec<String> = s.columns().iter().map(|c| child(c, i)).collect();
@@ -640,6 +651,7 @@ mod tests {
             ))
         };
         assert_eq!(value(&make(["c0", "c1"]), 0, false), "(42, a)");
+        assert_eq!(value(&make(["1", "2"]), 0, false), "(42, a)");
         assert_eq!(value(&make(["x", "c1"]), 0, false), "{'x': 42, 'c1': a}");
         let single: ArrayRef = Arc::new(StructArray::new(
             Fields::from(vec![Field::new("c0", DataType::Int32, true)]),

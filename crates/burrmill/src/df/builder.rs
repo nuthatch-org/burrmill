@@ -13,6 +13,7 @@ use crate::limits::Limits;
 
 enum Parquet {
     Local(PathBuf, String),
+    Files(Vec<PathBuf>, String),
     Store(Arc<dyn object_store::ObjectStore>, String, String),
 }
 
@@ -28,7 +29,7 @@ enum Source {
 pub struct EngineBuilder {
     source: Source,
     parquet: Vec<Parquet>,
-    text: Vec<(PathBuf, String, TextFormat)>,
+    text: Vec<(Vec<PathBuf>, String, TextFormat)>,
     threads: usize,
     budget: Option<Budget>,
     pool: Option<SharedPool>,
@@ -134,7 +135,7 @@ impl EngineBuilder {
     /// `csv:<sha256>:<bytes>`. Beside any other source.
     pub fn csv(mut self, path: &Path, table: &str) -> Self {
         self.text
-            .push((path.to_path_buf(), table.to_string(), TextFormat::Csv));
+            .push((vec![path.to_path_buf()], table.to_string(), TextFormat::Csv));
         self
     }
 
@@ -144,8 +145,35 @@ impl EngineBuilder {
     /// a value its key's type does not read at its row and key. A receipt names the file
     /// `json:<sha256>:<bytes>`.
     pub fn json(mut self, path: &Path, table: &str) -> Self {
+        self.text.push((
+            vec![path.to_path_buf()],
+            table.to_string(),
+            TextFormat::Json,
+        ));
+        self
+    }
+
+    /// As [`EngineBuilder::parquet`], over exactly the Parquet files in `paths`, which may sit in
+    /// different directories: one table of all their rows, columns from the first in path order.
+    /// No `key=value` partitions are read from their paths.
+    pub fn parquet_files(mut self, paths: &[PathBuf], table: &str) -> Self {
+        self.parquet
+            .push(Parquet::Files(paths.to_vec(), table.to_string()));
+        self
+    }
+
+    /// As [`EngineBuilder::csv`], over every file in `paths` as one table, in the order given. Each
+    /// file must read to the same column names and types as the first. A receipt names each file.
+    pub fn csv_files(mut self, paths: &[PathBuf], table: &str) -> Self {
         self.text
-            .push((path.to_path_buf(), table.to_string(), TextFormat::Json));
+            .push((paths.to_vec(), table.to_string(), TextFormat::Csv));
+        self
+    }
+
+    /// As [`EngineBuilder::csv_files`], over JSON files.
+    pub fn json_files(mut self, paths: &[PathBuf], table: &str) -> Self {
+        self.text
+            .push((paths.to_vec(), table.to_string(), TextFormat::Json));
         self
     }
 
@@ -195,8 +223,10 @@ impl EngineBuilder {
             }
         };
         for p in &self.parquet {
-            if let Parquet::Local(path, name) = p {
-                tables.push(super::files::local_table(path, name)?);
+            match p {
+                Parquet::Local(path, name) => tables.push(super::files::local_table(path, name)?),
+                Parquet::Files(paths, name) => tables.push(super::files::files_table(paths, name)?),
+                Parquet::Store(..) => {}
             }
         }
         let text = self.read_text()?;
@@ -217,6 +247,9 @@ impl EngineBuilder {
         for p in std::mem::take(&mut self.parquet) {
             match p {
                 Parquet::Local(path, name) => tables.push(super::files::local_table(&path, &name)?),
+                Parquet::Files(paths, name) => {
+                    tables.push(super::files::files_table(&paths, &name)?)
+                }
                 Parquet::Store(store, prefix, name) => {
                     // A store of its own for each, so two buckets' keys cannot meet.
                     let url = format!("parquet{}://store", stores.len());
@@ -252,8 +285,8 @@ impl EngineBuilder {
         let mut left = self.budget.as_ref().map(|b| b.memory_bytes as u64);
         let threads = self.budget.as_ref().map_or(self.threads, |b| b.threads);
         let mut out = Vec::with_capacity(self.text.len());
-        for (path, name, format) in &self.text {
-            let t = textfiles::read(path, name, *format, left, threads)?;
+        for (paths, name, format) in &self.text {
+            let t = textfiles::read_many(paths, name, *format, left, threads)?;
             left = left.map(|m| m.saturating_sub(t.held));
             out.push(t);
         }

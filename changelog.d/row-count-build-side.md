@@ -1,0 +1,1 @@
+- A hash join builds on the side the footers' row counts say gives far fewer rows, where both sides' estimates are from statistics alone (row counts, min/max, a dictionary's value count for a column a filter names): TPC-H Q8 at SF10 builds on the 122.4K-row `lineitem` side, collected, not on 4.56M orders, and its pool peak falls from 241 to 51 MiB. Answers are unchanged (#517).

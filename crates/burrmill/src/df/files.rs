@@ -46,6 +46,31 @@ pub(super) fn local_table(path: &Path, name: &str) -> Result<NestTable> {
     table(name, schema, files, &relative, false)
 }
 
+/// The table `name` over exactly the Parquet files `paths`, whatever directories they sit in. Their
+/// columns are the first's in path order; no partitions are read from their paths.
+pub(super) fn files_table(paths: &[PathBuf], name: &str) -> Result<NestTable> {
+    let mut files = Vec::with_capacity(paths.len());
+    for p in paths {
+        files.push((p.clone(), std::fs::metadata(p)?.len()));
+    }
+    if files.is_empty() {
+        return Err(BurrmillError::NoSegments(format!("{name}: no files")));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files.dedup_by(|a, b| a.0 == b.0);
+    let relative: Vec<String> = files
+        .iter()
+        .map(|(p, _)| {
+            p.file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        })
+        .collect();
+    let f = std::fs::File::open(&files[0].0)?;
+    let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
+    let schema = Arc::new(view_schema(meta.schema()));
+    table(name, schema, files, &relative, false)
+}
+
 /// As [`local_table`], over every `.parquet` key under `prefix` in the store registered at `url`.
 pub(super) async fn store_table(
     store: &Arc<dyn object_store::ObjectStore>,

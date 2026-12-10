@@ -111,8 +111,16 @@ fn parse(argv: &[String]) -> Result<Args, String> {
 fn tables(mut b: EngineBuilder, paths: &[String]) -> Result<EngineBuilder, String> {
     let mut nest = false;
     for p in paths {
-        if let Some((name, path)) = p.split_once('=').filter(|(n, _)| !n.contains('/')) {
-            b = file(b, Path::new(path), name);
+        let (given, pattern) = match p.split_once('=').filter(|(n, _)| !n.contains('/')) {
+            Some((name, path)) => (Some(name), path),
+            None => (None, p.as_str()),
+        };
+        if pattern.contains(['*', '?', '[']) {
+            b = glob_table(b, pattern, given)?;
+            continue;
+        }
+        if let Some(name) = given {
+            b = file(b, Path::new(pattern), name);
             continue;
         }
         let path = Path::new(p);
@@ -160,6 +168,55 @@ fn tables(mut b: EngineBuilder, paths: &[String]) -> Result<EngineBuilder, Strin
         }
     }
     Ok(b)
+}
+
+/// One table over every file `pattern` matches, sorted and each once, named `name` or else the
+/// pattern's file stem with its glob characters removed (`people*.parquet` is `people`).
+fn glob_table(
+    b: EngineBuilder,
+    pattern: &str,
+    name: Option<&str>,
+) -> Result<EngineBuilder, String> {
+    let walk = glob::glob(pattern).map_err(|e| format!("{pattern}: {e}"))?;
+    let mut files = Vec::new();
+    for m in walk {
+        let m = m.map_err(|e| format!("{pattern}: {e}"))?;
+        if m.is_file() {
+            files.push(m);
+        }
+    }
+    files.sort();
+    files.dedup();
+    let Some(first) = files.first() else {
+        return Err(format!("{pattern} matches no files"));
+    };
+    let k = kind(first);
+    if files.iter().any(|f| kind(f) != k) {
+        return Err(format!("{pattern} matches files of more than one format"));
+    }
+    let name = match name {
+        Some(n) => n.to_string(),
+        None => {
+            let last = pattern
+                .rsplit(['/', std::path::MAIN_SEPARATOR])
+                .next()
+                .unwrap_or(pattern);
+            let stem = stem(Path::new(last))?;
+            let stem: String = stem.chars().filter(|c| !"*?[]".contains(*c)).collect();
+            let stem = stem.trim_matches(['_', '-', '.']).to_string();
+            if stem.is_empty() {
+                return Err(format!(
+                    "{pattern}: no name left for a table; give NAME={pattern}"
+                ));
+            }
+            stem
+        }
+    };
+    Ok(match k {
+        Kind::Csv => b.csv_files(&files, &name),
+        Kind::Json => b.json_files(&files, &name),
+        Kind::Parquet => b.parquet_files(&files, &name),
+    })
 }
 
 /// How a file is read, by its extension, ignoring case.
