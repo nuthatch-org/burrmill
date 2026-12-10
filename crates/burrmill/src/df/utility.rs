@@ -4,7 +4,8 @@
 //! schema, which reads no data, and what that schema holds becomes a query planned in its place:
 //! `DESCRIBE` a `VALUES` list of the columns, `SUMMARIZE` one aggregate branch per column.
 //!
-//! `SUMMARIZE`'s approximate columns are computed, not estimated. `approx_unique` is an exact
+//! `SUMMARIZE`'s approximate columns are computed exactly up to [`EXACT_ROWS`] rows and estimated
+//! past them, so no column is ever held whole. Up to the threshold `approx_unique` is an exact
 //! `count(DISTINCT)`. The quartiles are exact over the non-null values, read where DuckDB's
 //! t-digest reads while it holds every value: value `i` of `n` sits at quantile `(i + 0.5) / n`,
 //! between two the answer is their interpolation, and past the first or last it is that one.
@@ -12,6 +13,13 @@
 //! one by a little; ours does not. A quartile that falls exactly halfway between two whole
 //! numbers, days or cents rounds away from zero here; DuckDB's lands either side of it, by the
 //! floating-point noise of its digest.
+//!
+//! The exact figures are taken over `LIMIT EXACT_ROWS + 1` rows of the input, so what they buffer
+//! is bounded, and the full pass computes `approx_distinct` (HyperLogLog, as DuckDB) and
+//! `approx_percentile_cont` (a t-digest, as DuckDB), which stream in constant memory. The row
+//! count `n` of that full pass chooses: `n <= EXACT_ROWS` means the limited input was the whole
+//! input and the exact figures stand, else the sketches do. The choice is made while the
+//! statement runs, from a count it computes anyway.
 
 use std::sync::Arc;
 
@@ -130,6 +138,10 @@ fn shape(t: &DataType) -> Option<Shape> {
     })
 }
 
+/// Up to this many rows `SUMMARIZE` computes `approx_unique` and the quartiles exactly; past it,
+/// by sketch.
+pub(super) const EXACT_ROWS: u64 = 100_000;
+
 const NULL_TEXT: &str = "CAST(NULL AS VARCHAR)";
 
 fn summarize(schema: &SchemaRef, inner: &str) -> Result<String> {
@@ -214,9 +226,31 @@ fn branch(i: usize, name: &str, t: &DataType, shape: Shape) -> String {
         Shape::Number => format!("stddev_samp(CAST({c} AS DOUBLE))"),
         _ => "CAST(NULL AS DOUBLE)".into(),
     };
+    let sketch = match &quartiles {
+        None => String::new(),
+        Some(x) => format!(
+            ", approx_percentile_cont({x}, 0.25) AS sa, approx_percentile_cont({x}, 0.5) AS sb, \
+             approx_percentile_cont({x}, 0.75) AS sc"
+        ),
+    };
+    // `approx_distinct` hashes integers and text; any other type goes in as its text.
+    let hashed = match t {
+        DataType::Int8
+        | DataType::Int16
+        | DataType::Int32
+        | DataType::Int64
+        | DataType::UInt8
+        | DataType::UInt16
+        | DataType::UInt32
+        | DataType::UInt64
+        | DataType::Utf8
+        | DataType::Utf8View
+        | DataType::LargeUtf8 => c.clone(),
+        _ => format!("CAST({c} AS VARCHAR)"),
+    };
     let aggregates = format!(
-        "SELECT min({c}) AS mn, max({c}) AS mx, count(DISTINCT {c}) AS au, avg({x}) AS av, \
-         {sd} AS sd, count(*) AS n, count({c}) AS nn FROM b"
+        "SELECT min({c}) AS mn, max({c}) AS mx, approx_distinct({hashed}) AS au, avg({x}) AS av, \
+         {sd} AS sd, count(*) AS n, count({c}) AS nn{sketch} FROM b"
     );
     let (q, join) = match quartiles {
         None => (
@@ -236,33 +270,43 @@ fn branch(i: usize, name: &str, t: &DataType, shape: Shape) -> String {
                     "sum(x * greatest(0.0, 1.0 - abs(r - 1.0 - greatest(0.0, least(n - 1.0, {q} * n - 0.5)))))"
                 )
             };
+            let x = x.replace(&c, "y");
             let sub = format!(
                 "(SELECT {} AS qa, {} AS qb, {} AS qc FROM (SELECT x, row_number() OVER (ORDER BY x) AS r, \
-                 count(*) OVER () AS n FROM (SELECT {x} AS x FROM b) AS v WHERE x IS NOT NULL) AS w) AS q",
+                 count(*) OVER () AS n FROM (SELECT {x} AS x FROM (SELECT {c} AS y FROM b LIMIT {}) AS l) AS v \
+                 WHERE x IS NOT NULL) AS w) AS q",
                 at(0.25),
                 at(0.5),
-                at(0.75)
+                at(0.75),
+                EXACT_ROWS + 1
             );
             let conv = |v: &str| match shape {
                 Shape::Time => from_seconds(v, t, false),
                 _ => from_double(v, t),
             };
+            let pick = |e: &str, s: &str| {
+                conv(&format!(
+                    "(CASE WHEN n <= {EXACT_ROWS} THEN {e} ELSE {s} END)"
+                ))
+            };
             (
-                [conv("qa"), conv("qb"), conv("qc")],
+                [pick("qa", "sa"), pick("qb", "sb"), pick("qc", "sc")],
                 format!(" CROSS JOIN {sub}"),
             )
         }
     };
     format!(
         "SELECT {i} AS o, {} AS column_name, {} AS column_type, CAST(mn AS VARCHAR) AS min, \
-         CAST(mx AS VARCHAR) AS max, au AS approx_unique, {avg} AS avg, {std} AS std, \
+         CAST(mx AS VARCHAR) AS max, CAST(CASE WHEN n <= {EXACT_ROWS} THEN eu ELSE au END AS BIGINT) AS approx_unique, {avg} AS avg, {std} AS std, \
          {} AS q25, {} AS q50, {} AS q75, n AS count, \
          CASE WHEN n = 0 THEN NULL ELSE CAST(round((n - nn) * 100.0 / n, 2) AS DECIMAL(9,2)) END \
-         AS null_percentage FROM ({aggregates}) AS a{join}",
+         AS null_percentage FROM ({aggregates}) AS a \
+         CROSS JOIN (SELECT count(DISTINCT y) AS eu FROM (SELECT {c} AS y FROM b LIMIT {}) AS u) AS e{join}",
         lit(name),
         lit(&duckdb_type(t)),
         q[0],
         q[1],
-        q[2]
+        q[2],
+        EXACT_ROWS + 1
     )
 }

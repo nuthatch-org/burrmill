@@ -305,3 +305,84 @@ fn deterministic_mode_answers_describe_and_refuses_the_float_statistics_it_refus
     let err = e.sql("SUMMARIZE m").unwrap_err().to_string();
     assert!(err.contains("deterministic"), "{err}");
 }
+
+/// `rows` rows of a key, a value with a few repeats and a time, in row groups of 50,000.
+fn big(dir: &std::path::Path, rows: i64) {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, false),
+        Field::new("v", DataType::Float64, true),
+        Field::new("t", DataType::Timestamp(TimeUnit::Microsecond, None), false),
+    ]));
+    let f = std::fs::File::create(dir.join("big.parquet")).unwrap();
+    let props = parquet::file::properties::WriterProperties::builder()
+        .set_max_row_group_row_count(Some(50_000))
+        .build();
+    let mut w = parquet::arrow::ArrowWriter::try_new(f, schema.clone(), Some(props)).unwrap();
+    for lo in (0..rows).step_by(50_000) {
+        let hi = (lo + 50_000).min(rows);
+        // A permutation of 0..rows, so the quartiles are known and no order helps.
+        let key = |i: i64| (i * 7919) % rows;
+        let k = Int64Array::from_iter_values((lo..hi).map(key));
+        let v =
+            Float64Array::from_iter((lo..hi).map(|i| (i % 5 != 0).then(|| key(i) as f64 / 4.0)));
+        let t = TimestampMicrosecondArray::from_iter_values(
+            (lo..hi).map(|i| key(i) * 1_000_000 + 1_700_000_000_000_000),
+        );
+        let b = RecordBatch::try_new(schema.clone(), vec![Arc::new(k), Arc::new(v), Arc::new(t)])
+            .unwrap();
+        w.write(&b).unwrap();
+    }
+    w.close().unwrap();
+}
+
+fn cell(b: &RecordBatch, col: &str, row: usize) -> String {
+    let i = b.schema().index_of(col).unwrap();
+    array_value_to_string(b.column(i), row).unwrap()
+}
+
+/// Past the row threshold SUMMARIZE reads no column whole: under a 40 MiB budget, no spill, a
+/// table of 1.5 million rows (the old window path fails that budget on it) is
+/// summarised, within 3% of the exact distinct counts and quartiles.
+#[test]
+fn summarize_a_table_past_the_threshold_under_a_small_budget() {
+    let rows = 1_500_000i64;
+    let tmp = tempfile::tempdir().unwrap();
+    big(tmp.path(), rows);
+    let e = Engine::builder()
+        .parquet(&tmp.path().join("big.parquet"), "big")
+        .budget(burrmill::Budget {
+            memory_bytes: 40 << 20,
+            threads: 2,
+            spill: None,
+        })
+        .open()
+        .unwrap();
+    let b = &e.sql("SUMMARIZE big").unwrap()[0];
+    assert_eq!(b.num_rows(), 3);
+    let within = |got: &str, want: f64, what: &str| {
+        let got: f64 = got.parse().unwrap_or_else(|_| panic!("{what}: {got}"));
+        assert!(
+            (got - want).abs() <= 0.03 * want.abs().max(1.0),
+            "{what}: {got} against {want}"
+        );
+    };
+    let n = rows as f64;
+    // k, a permutation of 0..n: distinct n, quartiles at n/4, n/2, 3n/4.
+    assert_eq!(cell(b, "count", 0), rows.to_string());
+    within(&cell(b, "approx_unique", 0), n, "k approx_unique");
+    within(&cell(b, "q25", 0), n * 0.25, "k q25");
+    within(&cell(b, "q50", 0), n * 0.5, "k q50");
+    within(&cell(b, "q75", 0), n * 0.75, "k q75");
+    // v, the same over four fifths of the rows, divided by four.
+    within(&cell(b, "approx_unique", 1), n * 0.8, "v approx_unique");
+    within(&cell(b, "q50", 1), n * 0.5 / 4.0, "v q50");
+    assert_eq!(cell(b, "min", 0), "0");
+    assert_eq!(cell(b, "max", 0), (rows - 1).to_string());
+    // t, in seconds from the epoch plus a fixed offset.
+    within(&cell(b, "approx_unique", 2), n, "t approx_unique");
+    assert!(
+        cell(b, "q50", 2).starts_with("2023-11-"),
+        "{}",
+        cell(b, "q50", 2)
+    );
+}

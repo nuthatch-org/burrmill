@@ -34,14 +34,21 @@ they stand for (`crates/burrmill/src/df/utility.rs`), so the engine's limits and
 mode apply to them: `SUMMARIZE` is refused in deterministic mode, where `avg` and `stddev` over
 floats are. The nest's served read-only surface does not admit either.
 
-The approximate columns are computed, not estimated. `approx_unique` is an exact `count(DISTINCT)`.
-`q25`, `q50` and `q75` are exact over the non-null values, read where DuckDB's t-digest reads while
-it holds every value (value `i` of `n` at quantile `(i + 0.5) / n`, interpolating between two), and
-typed as the column is. Known differences from DuckDB, not parity failures:
+`SUMMARIZE` never holds a column whole. Up to 100,000 rows (`EXACT_ROWS` in `utility.rs`) the
+approximate columns are computed exactly: `approx_unique` is a `count(DISTINCT)`, and `q25`, `q50`
+and `q75` are exact over the non-null values, read where DuckDB's t-digest reads while it holds every
+value (value `i` of `n` at quantile `(i + 0.5) / n`, interpolating between two), typed as the column
+is. Past 100,000 rows they are sketches that stream in constant memory: `approx_unique` is
+`approx_distinct` (HyperLogLog, as DuckDB's) and the quartiles are `approx_percentile_cont` (a
+t-digest, as DuckDB's). The exact figures are taken over the first 100,001 rows only, so their sort and
+distinct set are bounded; the row count of the full pass decides which are shown, while the statement
+runs. `tests/df_describe.rs` summarises 1.5 million rows under a 40 MiB budget without spill, within 3%
+of the exact answers; the previous whole-column window ran out of that budget. Known differences from
+DuckDB, not parity failures:
 
-- Past a few hundred rows DuckDB's digest has merged values and `approx_unique` is a HyperLogLog
-  estimate; theirs drift a little from the exact answer, ours does not. Ours costs a sort per
-  numeric or time column and a distinct set per column.
+- Up to the threshold DuckDB's digest has merged values past a few hundred rows and its
+  `approx_unique` is a HyperLogLog estimate; theirs drift a little from the exact answer, ours does
+  not. Past it both are estimates and the two engines' figures differ by their sketches' error.
 - A quartile exactly halfway between two whole numbers, days or cents rounds away from zero here;
   DuckDB's lands on either side of it by the floating-point noise of its digest.
 - `null` is always `YES`, and `key`, `default` and `extra` are NULL, as DuckDB gives for a query or
