@@ -1,0 +1,59 @@
+╭─ Summary ──────────╮
+│ Total Time: 0.416s │
+│ Data Read:  1.2 GB │
+╰────────────────────╯
+╭─ Order By ─────────────────────────────────────────────────────────────�
+│ Order By: supp_nation ASC, cust_nation ASC, l_year ASC                                            │
+│ 4 rows                                                                                        0µs │
+╰─────────────────────────────────────────────────┬───────────────�
+╭─ Hash Group By ─────────────────────────────────┴─────────────────────────�
+│ Groups: #0, #1, #2                                                                                │
+│ Aggregates: sum(#3)                                                                               │
+│ 4 rows                                                                                        0µs │
+╰─────────────────────────────────────────────────┬───────────────�
+╭─ Projection ────────────────────────────────────┴───────────────────────�
+│ Projections: supp_nation, cust_nation, l_year, volume                                             │
+│ 58,365 rows                                                                                   0µs │
+╰─────────────────────────────────────────────────┬───────────────�
+╭─ Hash Join ─────────────────────────────────────┴───────────────────────
+│ Join Type: INNER                                                                                  │
+│ Conditions:                                                                                       │
+│ o_custkey = c_custkey,                                                                            │
+│ ((n_name = 'FRANCE') AND (n_name = 'GERMANY')) OR ((n_name = 'GERMANY') AND (n_name = 'FRANCE'))  │
+│ 58,365 rows                                                                                40.0ms │
+╰─────────────────────────────────────────────────┬───────────────�
+                                                  ├─────────────────────────────────────────────────
+╭─ Hash Join ─────────────────────────────────────┴───────────────────────
+│ Join Type: INNER                                                                                  │                                                                                               
+│ Conditions: o_orderkey = l_orderkey                                                               │                                                                                               
+│ 117,014 rows                                                                              220.0ms │                                                                                               
+╰─────────────────────────────────────────────────┬───────────────�
+                                                  ├─────────────────────────────────────────────────
+╭─ Table Scan ────────────────────────────────────┴───────────────────────�
+│ Function: READ_PARQUET                                                                            │  │ Join Type: INNER                                                           │           
+│ Projections: o_orderkey, o_custkey                                                                │  │ Conditions: l_suppkey = s_suppkey                                          │           
+│ Dynamic Filters:                                                                                  │  │ 1,460,257 rows                                                     100.0ms │           
+│ optional: o_orderkey IN PRF(l_orderkey), optional: o_custkey IN PRF(c_custkey)                    │  ╰──────────────────────────────
+│ Total Files Read: 16                                                                              │                                         ┃┠────────────────
+│ Filename(s):                                                                                      │  ╭─ Table Scan ─────────────────────────
+│ /home/grokbot/burrmill-orchestra/data/tpch/sf10/orders/**/*.parquet, ...                          │  │ Function: READ_PARQUET                                                     │  │ Join 
+│ Row Groups Scanned: 160 / 160                                                                     │  │ Projections: l_orderkey, l_suppkey, l_extendedprice, l_discount,           │  │ Condi
+│ 100,975 rows                                                                              470.0ms │  │              l_shipdate                                                    │  │ 8,010
+╰─────────────────────────────────────────────────────────────────�
+                                                                                                       │ (l_shipdate >= '1995-01-01'::DATE) AND (l_shipdate <= '1996-12-31'::DATE)  │               
+                                                                                                       │ Dynamic Filters:                                                           │  ╭─ Table 
+                                                                                                       │ optional: l_suppkey IN PRF(s_suppkey)                                      │  │ Function:
+                                                                                                       │ Total Files Read: 16                                                       │  │ Projectio
+                                                                                                       │ Filename(s):                                                               │  │ Dynamic F
+                                                                                                       │ /home/grokbot/burrmill-orchestra/data/tpch/sf10/lineitem/**/*.parquet, ... │  │ optional:
+                                                                                                       │ Row Groups Scanned: 528 / 528                                              │  │ Total Fil
+                                                                                                       │ 1,460,257 rows                                                       1.90s │  │ Filename(
+                                                                                                       ╰───────────────────────────────�
+                                                                                                                                                                                       │ Row Groups Sc
+                                                                                                                                                                                       │ 8,010 rows   
+                                                                                                                                                                                       ╰────�
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
+                                                                                                                                                                                                        
