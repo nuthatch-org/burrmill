@@ -252,6 +252,107 @@ fn a_join_filter_through_another_join_still_filters_in_the_reader() {
     assert_ne!(pruned_in_reader(&e, sql), "0", "{sql}");
 }
 
+/// A column's name and its value at row `n`.
+type Column = (&'static str, fn(i64) -> i64);
+
+/// Registers `name` with the Int64 columns `cols`, each `(name, value at row n)`, over `rows` rows.
+fn register(e: &mut Engine, dir: &std::path::Path, name: &str, rows: i64, cols: &[Column]) {
+    let schema = Arc::new(Schema::new(
+        cols.iter()
+            .map(|(c, _)| Field::new(*c, DataType::Int64, false))
+            .collect::<Vec<_>>(),
+    ));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        cols.iter()
+            .map(|(_, f)| Arc::new(Int64Array::from_iter_values((0..rows).map(f))) as _)
+            .collect(),
+    )
+    .unwrap();
+    let path = dir.join(format!("{name}-{:064x}.parquet", 0));
+    let mut w =
+        parquet::arrow::ArrowWriter::try_new(std::fs::File::create(&path).unwrap(), schema, None)
+            .unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+    let len = std::fs::metadata(&path).unwrap().len();
+    e.register_facts(name, &[], vec![(path, len)], &[], (None, None))
+        .unwrap();
+}
+
+/// A scattered, incompressible value of `n`, so a table's file size follows its row count.
+fn scatter(n: i64) -> i64 {
+    n.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 3
+}
+
+/// TPC-H Q7's `orders` scan: the customers it joins read more than an eighth of what the scan
+/// reads, but a join of one nation above them cuts that scan to the customers of the nation, so
+/// the build holds a few rows, not the file's. Counting the bytes of the file kept the filter
+/// out of the reader, and the join between them built on every order: at SF10, 15.00M orders
+/// and 772.9 MB, against 1.21M and 52.4 MB with it.
+#[test]
+fn a_build_under_a_small_joins_filter_still_filters_in_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut e = Engine::open_empty_budgeted(burrmill::Budget {
+        memory_bytes: 256 << 20,
+        threads: 4,
+        spill: None,
+    })
+    .unwrap();
+    // `fact` is lineitem, `orders` its orders, `cust` the customers of one of 50 nations in `nat`.
+    register(
+        &mut e,
+        tmp.path(),
+        "fact",
+        ROWS,
+        &[
+            ("ok", |n| n % (ROWS / 4)),
+            ("v", |n| n),
+            ("pad", scatter),
+            ("pad2", |n| scatter(n + 1)),
+        ],
+    );
+    register(
+        &mut e,
+        tmp.path(),
+        "orders",
+        ROWS,
+        &[("ok", |n| n), ("ck", |n| scatter(n).rem_euclid(ROWS))],
+    );
+    register(
+        &mut e,
+        tmp.path(),
+        "cust",
+        ROWS,
+        &[("ck", |n| n), ("nk", |n| n % 50), ("pad", scatter)],
+    );
+    register(&mut e, tmp.path(), "nat", 1, &[("nk", |_| 7)]);
+    let sql = "SELECT count(*) AS c FROM fact f JOIN orders o ON o.ok = f.ok \
+               JOIN cust c ON c.ck = o.ck JOIN nat t ON t.nk = c.nk";
+    let want = (0..ROWS)
+        .filter(|n| scatter(n % (ROWS / 4)).rem_euclid(ROWS) % 50 == 7)
+        .count();
+    assert!(want > 0, "{want}");
+    assert_eq!(answer(&e, sql), [format!(r#"{{"c":{want}}}"#)]);
+    let plan = e.sql(&format!("EXPLAIN ANALYZE {sql}")).unwrap();
+    let mut text = String::new();
+    for b in plan {
+        for row in burrmill::df::encode::rows(&b).unwrap() {
+            text.push_str(&row.to_string());
+        }
+    }
+    let orders = text
+        .split("\\n")
+        .find(|l| l.contains("DataSourceExec") && l.contains("orders-"))
+        .unwrap_or_else(|| panic!("no orders scan in {text}"))
+        .to_string();
+    assert!(
+        orders.contains("DynamicFilter"),
+        "no join filter in {orders}"
+    );
+    assert_ne!(pruned_on(orders), "0", "{text}");
+}
+
 /// TPC-H Q4's shape: a semi join's filter and a comparison of two columns, over a scan that reads
 /// only the columns they read. In the reader, Q4's `lineitem` scan took 2.54 s of CPU at SF10 and
 /// the statement 408–514 ms; with the join's filter left to the join, 0.87 s and 242–329 ms (#433).

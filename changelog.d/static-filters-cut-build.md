@@ -1,0 +1,1 @@
+- Keep a join's filter in the reader when the join's build side is a scan that a small build elsewhere in the plan already cuts: TPC-H Q7 at SF10 gets 1.21M rows out of its `orders` scan, not 15.00M, and its join builds 52 MB, not 773 MB (#523)
