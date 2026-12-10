@@ -375,6 +375,53 @@ impl ParquetSource {
         conf
     }
 
+    /// Reads the named `Utf8View` or `Utf8` file columns as `Dictionary(Int32, Utf8)`, so a
+    /// dictionary-encoded column chunk comes out as its keys over the chunk's one dictionary
+    /// rather than as one string per row, and sets the predicate to `predicate` (`None` clears
+    /// it). The predicate must not read those columns: it is built over their string type.
+    /// Columns that are not file columns of those types are left as they are.
+    pub fn with_dictionary_strings(
+        &self,
+        columns: &[&str],
+        predicate: Option<Arc<dyn PhysicalExpr>>,
+    ) -> Self {
+        let mut conf = self.clone();
+        let file = self.table_schema.file_schema();
+        let fields: Vec<_> = file
+            .fields()
+            .iter()
+            .map(|f| {
+                if columns.contains(&f.name().as_str())
+                    && matches!(
+                        f.data_type(),
+                        DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8
+                    )
+                {
+                    Arc::new(Field::new(
+                        f.name(),
+                        DataType::Dictionary(
+                            Box::new(DataType::Int32),
+                            Box::new(DataType::Utf8),
+                        ),
+                        f.is_nullable(),
+                    ))
+                } else {
+                    Arc::clone(f)
+                }
+            })
+            .collect();
+        let schema = Arc::new(arrow_schema::Schema::new_with_metadata(
+            fields,
+            file.metadata().clone(),
+        ));
+        conf.table_schema = TableSchema::builder(schema)
+            .with_table_partition_cols(self.table_schema.table_partition_cols().clone())
+            .with_virtual_columns(self.table_schema.virtual_columns().clone())
+            .build();
+        conf.predicate = predicate;
+        conf
+    }
+
     /// Set the encryption factory to use to generate file decryption properties
     #[cfg(feature = "parquet_encryption")]
     pub fn with_encryption_factory(
@@ -420,7 +467,7 @@ impl ParquetSource {
     }
 
     /// Return the value described in [`Self::with_pushdown_filters`]
-    pub(crate) fn pushdown_filters(&self) -> bool {
+    pub fn pushdown_filters(&self) -> bool {
         self.table_parquet_options.global.pushdown_filters
     }
 

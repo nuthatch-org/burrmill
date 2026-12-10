@@ -196,14 +196,15 @@ pub(super) fn budget_pool(memory_bytes: usize, spills: bool) -> Arc<dyn MemoryPo
 /// back (#383). Spillers leave a sixteenth of the pool ([`SPILL_RESERVE`]) free between them: a
 /// consumer that cannot spill fails at the first batch it cannot reserve, and TPC-H Q21 at SF30
 /// under 2 GiB had its spillers hold all but 31 KB, and a sort's merge, which reads its spilled
-/// runs back and cannot spill again, refused 32 KB for its next batch. And a repartition does not
+/// runs back and cannot spill again, refused 32 KB for its next batch. A repartition does not
 /// borrow: what it holds is batches for a partition whose reader has not started, as a sort-merge
 /// join's second input waits for its first to be sorted, and Q21's repartitions had borrowed 1.1 GB
 /// that way while a sort holding nothing could get no batch to sort. Past its share it spills.
 ///
 /// A spiller holding nothing, which has nothing to spill, may also take the reserve, within its
-/// share (#434): a sort starting or just spilled was refused its batch while the others' loans held
-/// all but one share, and refused its statement.
+/// share or for one request up to an eighth of the pool (#434): a sort starting or just spilled
+/// was refused its batch while the others' loans held all but one share, and refused its statement.
+/// At 8,192 rows that first batch is larger than the share of eight partitions.
 #[derive(Debug)]
 pub(super) struct LendingSpillPool {
     pool_size: usize,
@@ -235,6 +236,12 @@ impl LendingSpillPool {
 /// Spillers leave one part in this of a spilling pool free for consumers that cannot spill.
 const SPILL_RESERVE: usize = 16;
 
+/// A sort's merge reservation is at least this. A spill replay asks for its next batch on a
+/// reservation still under this, and that batch is at least this wide at 8,192 rows.
+/// [`Loans::spill_room`] subtracts a full sixteenth from the request; the free bytes are the
+/// remainder of that sixteenth.
+const REPLAY_BATCH: usize = 256 << 10;
+
 impl Loans {
     /// What the spilling consumer `id` may take of `additional`. A loan leaves a share free because
     /// nothing makes a borrower give it back; the split counts small holders at what they hold, as a
@@ -245,15 +252,16 @@ impl Loans {
         let spill_available = pool_size.saturating_sub(self.unspillable);
         let fair = spill_available / self.spillers.max(1);
         let held = self.held.get(&id).copied().unwrap_or(0);
+        // One holding nothing has nothing to spill, so refused it refuses its statement: a sort
+        // starting, or asking for its next batch after it spilled. Within its share it may take
+        // the reserve (#434). An 8,192-row batch can be larger than the share once every
+        // partition is registered (eight sorts, each asking for about 9 MB of an 84 MB pool),
+        // so a single request up to an eighth of the pool may too. A repartition spills the
+        // batch instead. Past that it is a loan, and a loan leaves one share free.
+        if held == 0 && borrows && additional <= fair.max(pool_size / 8) {
+            return pool_size.saturating_sub(self.spillable + self.unspillable);
+        }
         if held + additional <= fair {
-            // One holding nothing has nothing to spill, so refused it refuses its statement: a sort
-            // starting, or asking for its next batch after it spilled. A loan leaves one share free
-            // for every consumer under its share, not one each, and Q21's 96 spillers made that
-            // 18 MB; so within its share it may take the reserve too (#434). A repartition spills
-            // the batch instead.
-            if held == 0 && borrows {
-                return pool_size.saturating_sub(self.spillable + self.unspillable);
-            }
             return free;
         }
         if !borrows {
@@ -342,12 +350,28 @@ impl MemoryPool for LendingSpillPool {
     fn try_grow(&self, r: &MemoryReservation, additional: usize) -> DFResult<()> {
         let mut s = self.state();
         let c = r.consumer();
-        let available = if c.can_spill() {
-            let borrows = !c.name().starts_with("RepartitionExec");
+        let borrows = c.can_spill() && !c.name().starts_with("RepartitionExec");
+        let mut available = if c.can_spill() {
             s.spill_room(c.id(), additional, self.pool_size, borrows)
         } else {
             self.pool_size.saturating_sub(s.spillable + s.unspillable)
         };
+        // Reading a spill back asks for one batch on a reservation that is still a few
+        // dozen KiB. The table was released, so this reservation has nothing to spill,
+        // and `spill_room` still subtracts a full sixteenth. At 8,192 rows that batch is
+        // about 1.5 MB and the free remainder is sometimes only a little more. A request
+        // at least as large as a starting sort's merge reservation, on a reservation
+        // still under that, may use what is actually free. A narrow sort's next 32 KiB
+        // batch stays on the ordinary path and cannot nibble the reserve.
+        if borrows
+            && additional > available
+            && r.size() < REPLAY_BATCH
+            && additional >= REPLAY_BATCH
+        {
+            available = self
+                .pool_size
+                .saturating_sub(s.spillable.saturating_add(s.unspillable));
+        }
         if additional > available {
             return Err(resources_datafusion_err!(
                 "Failed to allocate additional {} for {} with {} already allocated for this reservation - {} remain available for the total memory pool: {}",
@@ -413,10 +437,12 @@ impl MiniSession {
             // Set under every budget; only a repartition that spills reads it.
             config.options_mut().execution.max_spill_file_size_bytes =
                 datafusion_common::config::ConfigNonZeroUsize::try_new(1).expect("one");
-            // A projection is not a pool consumer, so a batch of wide cells exists whole before
-            // the caller caps the answer (#1650). 2,048 is DuckDB's vector, which that issue
-            // costs as fine; 128 was 1.7-2.1x on every heavy view (where-the-time-goes.md).
-            config = config.with_batch_size(2048);
+            // A projection is not a pool consumer, so a batch exists whole before the caller
+            // caps the answer (#1650). 8,192 is DataFusion's own batch; 2,048 was DuckDB's
+            // vector and is no longer the aim. A scan cuts its own batch below this to fit the
+            // columns it reads (`batchrows`). The pool charges a batch for the bytes it holds, so
+            // a statement still stops at the budget.
+            config = config.with_batch_size(super::batchrows::session_rows());
         }
         // The footer caches sit outside the pool, so under a budget they take an eighth of the bound
         // rather than adding to it. Only `SegmentTable`'s reader factory consults them: this one
@@ -479,6 +505,15 @@ impl MiniSession {
             }
             scalar.insert("to_timestamp".into(), t);
         }
+        if let Some(inner) = scalar.get("round").cloned() {
+            scalar.insert("round".into(), super::duckfns::RoundDouble::udf(inner));
+        }
+        if let Some(inner) = scalar.get("overlay").cloned() {
+            scalar.insert("overlay".into(), super::duckfns::Overlay::udf(inner));
+        }
+        if let Some(inner) = scalar.get("split_part").cloned() {
+            scalar.insert("split_part".into(), super::duckfns::SplitPart::udf(inner));
+        }
         scalar.insert("div".into(), super::strict::Div::udf());
         scalar.insert(super::asof::MARKER.into(), super::asof::Marker::udf());
         for f in super::duckfns::all() {
@@ -509,10 +544,15 @@ impl MiniSession {
             let f = match f.name() {
                 "array_prepend" => super::lists::ElementAndList::udf(f, true),
                 "array_append" => super::lists::ElementAndList::udf(f, false),
+                "array_length" => super::duckfns::ArrayLength::udf(f),
                 "array_sum" => super::lists::ListSum::udf(f),
                 "array_min" | "array_max" => super::lists::ListExtreme::udf(f),
                 "array_distinct" => {
                     super::lists::Amended::udf(f, super::lists::Amend::DistinctWithoutNull)
+                }
+                "flatten" => super::lists::Amended::udf(f, super::lists::Amend::NestedOnly),
+                "array_distance" => {
+                    super::lists::Amended::udf(f, super::lists::Amend::NoNullElements)
                 }
                 "array_to_string" => {
                     super::lists::Amended::udf(f, super::lists::Amend::NullSeparatorIsComma)
@@ -610,6 +650,11 @@ impl MiniSession {
                 b.memory_bytes - b.memory_bytes / 8,
             )) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
         });
+        let other_keys = budget.filter(|b| b.spill.is_some()).map(|b| {
+            Arc::new(super::otherkeys::OtherKeys {
+                build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
+            }) as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
+        });
         Ok(Self {
             session_id: "s".into(),
             config,
@@ -649,6 +694,8 @@ impl MiniSession {
                     // Before coercion: DuckDB's text comparisons depend on what was written.
                     Arc::new(super::dialect::DuckComparisons),
                     Arc::new(super::rule::CheckedShifts::default()),
+                    // Before coercion, which would meet a DOUBLE and a DECIMAL as one wide DECIMAL.
+                    Arc::new(super::doubletext::ValuesFloats),
                     Arc::new(super::coercion::First(Arc::new(super::coercion::Coercion))),
                     // Before DuckDB's `/` and rounding casts, which it refuses or replaces.
                     Arc::new(super::strict::StrictDecimals {
@@ -673,6 +720,8 @@ impl MiniSession {
                     Arc::new(super::coercion::Again(Arc::new(
                         super::sharing::OverShared(Arc::new(super::coercion::Coercion)),
                     ))),
+                    // After the checked sums' types: a recursive term is cast to its seed's.
+                    Arc::new(super::recursivetypes::RecursiveTypes),
                     // After sharing and the checked sums' types, so the total it defines once is
                     // read where it was written and sums the groups' checked sums.
                     Arc::new(super::grouptotal::TotalOfGroups),
@@ -737,8 +786,12 @@ impl MiniSession {
                         // filtered dimension; the next pass pushes projections into its semi join.
                         Arc::new(super::transitivekeys::TransitiveKeys),
                         Arc::new(super::bound::BoundValues(Arc::clone(&limits))),
+                        // Once the constants are folded, which leaves the timestamp it reads.
+                        Arc::new(super::datebounds::DateBounds),
                         Arc::new(super::sharing::PruneShared),
                     ])
+                    // Once the subqueries are joins; before the next pass prunes the columns.
+                    .chain(other_keys)
                     .map(|r| {
                         Arc::new(super::cancel::Stoppable(r))
                             as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
@@ -765,12 +818,18 @@ impl MiniSession {
                 let after_selection = r.name() == "join_selection";
                 // Before the top-k filters are pushed, so the scans get the corrected one.
                 let before_post = r.name() == "FilterPushdown(Post)";
-                before_post
+                // Before distribution, so a sorted group-by is not given a hash repartition.
+                let before_requirements = r.name() == "EnsureRequirements";
+                before_requirements
                     .then(|| {
-                        Arc::new(super::topkfilter::TopKMergeOrder)
+                        Arc::new(super::runninggroups::RunningGroups)
                             as Arc<dyn PhysicalOptimizerRule + Send + Sync>
                     })
                     .into_iter()
+                    .chain(before_post.then(|| {
+                        Arc::new(super::topkfilter::TopKMergeOrder)
+                            as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+                    }))
                     .chain(std::iter::once(r))
                     .chain(after_selection.then(|| {
                         Arc::new(super::buildside::BuildOnSmaller)
@@ -787,8 +846,13 @@ impl MiniSession {
                 Arc::new(super::joinfilters::ComputedKeyFilters),
                 // Once every filter a scan will hold has reached it.
                 Arc::new(super::staticfilters::StaticRowFilters),
+                // Before the filters are made progressive, which then order its conjuncts too.
+                Arc::new(super::dictionary::DictionaryFilters),
                 Arc::new(super::smallinputs::SmallInputs),
                 Arc::new(super::heldinput::HeldInput),
+                // After the filters a scan will hold have been chosen, so this replaces the
+                // `FilterExec` that evaluates them, including one lifted out of the reader.
+                Arc::new(super::progressive::ProgressiveFilters),
             ])
             // Only a bounded pool charges the views; unbounded, the copy buys nothing.
             .chain(budget.is_some().then(|| {
@@ -1709,6 +1773,70 @@ mod lending_pool {
         MemoryConsumer::new("final")
             .register(&p)
             .try_grow(400)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_fresh_reservation_reads_a_spill_batch_the_reserve_formula_hides() {
+        // 8 MiB, so the reserve (512 KiB) is larger than one replay request's minimum.
+        // The merge holds more than the reserve. One aggregate holds its table; the
+        // other fills until only the reserve's remainder is free. Another chunk on the
+        // table is refused. The replay's fresh reservation can still read one batch.
+        let pool_size = 8 << 20;
+        let p = pool(pool_size);
+        let reserve = pool_size / SPILL_RESERVE;
+        let merge = MemoryConsumer::new("ExternalSorterMerge").register(&p);
+        merge.try_grow(reserve + (1 << 20)).unwrap();
+        let table = spiller(&p, "FinalHashAggregateStream[0]");
+        let other = spiller(&p, "FinalHashAggregateStream[1]");
+        table.try_grow(2 << 20).unwrap();
+        while other.try_grow(64 << 10).is_ok() {}
+        let batch = 1 << 20;
+        let need = REPLAY_BATCH + batch;
+        let raw = pool_size - p.reserved();
+        if raw < need {
+            other.shrink(need - raw);
+        }
+        assert!(
+            table.try_grow(batch).is_err(),
+            "the table itself should be at the reserve wall"
+        );
+        table.new_empty().try_grow(batch).unwrap();
+    }
+
+    #[test]
+    fn a_loan_leaves_the_reserve_a_later_merge_needs() {
+        // The merge already holds more than the reserve. A borrower still stops a
+        // sixteenth short, which is the batch a sort that has not started reserves.
+        let p = pool(1600);
+        let merge = MemoryConsumer::new("ExternalSorterMerge").register(&p);
+        merge.try_grow(200).unwrap();
+        let a = spiller(&p, "a");
+        let _b = spiller(&p, "b");
+        while a.try_grow(10).is_ok() {}
+        let left = 1600 - p.reserved();
+        assert!(
+            left >= 100,
+            "a loan spent the reserve a later merge needs, left {left}"
+        );
+    }
+
+    #[test]
+    fn spillers_still_leave_the_reserve_an_unspillable_has_not_covered() {
+        let p = pool(1600);
+        let merge = MemoryConsumer::new("ExternalSorterMerge").register(&p);
+        merge.try_grow(40).unwrap();
+        let a = spiller(&p, "a");
+        while a.try_grow(10).is_ok() {}
+        let left = 1600 - p.reserved();
+        // The 40 already reserved by the merge does not shrink the sixteenth.
+        assert!(
+            (100..110).contains(&left),
+            "a full sixteenth should remain, left {left}"
+        );
+        MemoryConsumer::new("later")
+            .register(&p)
+            .try_grow(50)
             .unwrap();
     }
 

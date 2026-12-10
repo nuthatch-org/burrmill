@@ -361,6 +361,10 @@ fn render(v: &V, ty: char, s: Spec, braces: bool) -> DFResult<String> {
             };
             (int_sign(*n, s), b)
         }
+        // `%c` writes one raw byte, and a byte past ASCII alone is not UTF-8.
+        (V::Int(n), 'c') if (128..=255).contains(n) && !braces => {
+            return exec_err!("Invalid Input Error: Invalid UTF8 produced by format string");
+        }
         (V::Int(n), 'c') => match u32::try_from(*n).ok().and_then(char::from_u32) {
             Some(c) => ("", c.to_string()),
             None => return exec_err!("Invalid Input Error: {n} is not a character"),

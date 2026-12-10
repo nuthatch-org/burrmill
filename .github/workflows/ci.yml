@@ -46,6 +46,41 @@ jobs:
       - name: AGENTS.md task table is current
         run: yatr agents-check
 
+  # Also changelog-check, which needs the same full history.
+  # AI-tool attribution in a commit message or the PR text fails the PR. The title and body come
+  # from the event payload (GITHUB_EVENT_PATH), never interpolated into the script.
+  attribution:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+      - name: Cache yatr
+        id: cache-yatr
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/yatr
+          key: yatr-${{ runner.os }}-${{ env.YATR_VERSION }}
+      - name: Install yatr
+        if: steps.cache-yatr.outputs.cache-hit != 'true'
+        run: cargo install yatr --version ${{ env.YATR_VERSION }} --locked --force
+        env:
+          RUSTFLAGS: ""
+      - run: yatr attribution
+        env:
+          ATTRIBUTION_BASE: origin/${{ github.base_ref }}
+          ATTRIBUTION_HEAD: ${{ github.event.pull_request.head.sha }}
+      # A change under crates/ needs a fragment in changelog.d/; CHANGELOG.md's Unreleased section is
+      # not edited by hand (changelog.d/README.md).
+      - run: yatr changelog-check
+        env:
+          CHANGELOG_BASE: origin/${{ github.base_ref }}
+          CHANGELOG_HEAD: ${{ github.event.pull_request.head.sha }}
+
   # The library both ways: the default graph is pure Rust and must build on its own, and
   # `datafusion` is what nuthatch embeds.
   burrmill:
@@ -297,7 +332,7 @@ jobs:
         run: cargo install yatr --version ${{ env.YATR_VERSION }} --locked --force
         env:
           RUSTFLAGS: ""
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm

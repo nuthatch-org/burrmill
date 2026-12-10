@@ -106,7 +106,7 @@ fn a_window_emits_batches_of_the_batch_size() {
     assert_eq!(rows, want, "budgeted and unbudgeted answers differ");
     // A budget's batch size, as `session.rs` sets it.
     assert!(
-        largest <= 2048,
+        largest <= 8192,
         "the window emitted a batch of {largest} rows"
     );
 }

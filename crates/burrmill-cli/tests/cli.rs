@@ -485,3 +485,59 @@ fn ctrl_c_cancels_the_statement_running_and_not_the_session() {
     }
     assert!(seen.iter().any(|l| *l < bound), "late by {seen:?}");
 }
+
+fn csv(path: &Path, rows: &[&str]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("id,v\n{}\n", rows.join("\n"))).unwrap();
+}
+
+#[test]
+fn a_glob_is_one_table_named_for_its_stem() {
+    let t = tempfile::tempdir().unwrap();
+    write(&t.path().join("people1.parquet"), 0, 3);
+    write(&t.path().join("people2.parquet"), 3, 4);
+    write(&t.path().join("people3.parquet"), 7, 5);
+    write(&t.path().join("other.parquet"), 0, 100);
+    let pattern = t.path().join("people*.parquet");
+    let (code, out, err) = burrmill(&[
+        "q",
+        "SELECT COUNT(*), SUM(id) FROM people",
+        pattern.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "count_star(),sum(id)\n12,66\n");
+}
+
+#[test]
+fn a_named_glob_unions_csv_files() {
+    let t = tempfile::tempdir().unwrap();
+    csv(&t.path().join("data/a.csv"), &["1,x", "2,y"]);
+    csv(&t.path().join("data/b.csv"), &["3,z"]);
+    let arg = format!("x={}", t.path().join("data/*.csv").display());
+    let (code, out, err) = burrmill(&["q", "SELECT COUNT(*) AS n FROM x", &arg]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "n\n3\n");
+}
+
+#[test]
+fn a_glob_that_matches_nothing_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    let pattern = t.path().join("none*.parquet");
+    let (code, _, err) = burrmill(&["q", "SELECT 1", pattern.to_str().unwrap()]);
+    assert_ne!(code, 0);
+    assert!(err.contains("none*.parquet matches no files"), "{err}");
+}
+
+#[test]
+fn a_glob_of_mixed_formats_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    write(&t.path().join("m1.parquet"), 0, 1);
+    csv(&t.path().join("m2.csv"), &["1,x"]);
+    let pattern = t.path().join("m*");
+    let (code, _, err) = burrmill(&["q", "SELECT 1", pattern.to_str().unwrap()]);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("m* matches files of more than one format"),
+        "{err}"
+    );
+}

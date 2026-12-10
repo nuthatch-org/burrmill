@@ -503,6 +503,9 @@ struct Groups {
     lanes: Option<Box<Lanes>>,
     /// Values `add_rows` has added since it last checked every group's range.
     unchecked: u64,
+    /// Single-value state rows `merge_states` added through `add_rows` (what the tests count).
+    #[cfg_attr(not(test), allow(dead_code))]
+    batched_rows: u64,
 }
 
 impl Groups {
@@ -515,6 +518,7 @@ impl Groups {
             rare: 0,
             lanes: None,
             unchecked: 0,
+            batched_rows: 0,
         }
     }
 
@@ -557,20 +561,6 @@ impl Groups {
             _ => return false,
         };
         true
-    }
-
-    /// Adds one more value `x` to group `g`, with every range check.
-    fn add_one(&mut self, g: usize, x: f64) -> Result<()> {
-        if self.hold(g, x) {
-            return Ok(());
-        }
-        let e = self.exact_mut(g);
-        let was = e.rare.is_some();
-        e.add(x, false)?;
-        e.n += 1;
-        let now = e.rare.is_some();
-        self.rare += usize::from(!was && now);
-        Ok(())
     }
 
     /// The rows to add: valid, and passed by the filter where there is one. `None` is all of them.
@@ -766,10 +756,23 @@ impl Groups {
         };
         let single = single.as_primitive::<Float64Type>();
         let bytes = bytes.as_binary::<i32>();
-        for i in 0..single.len() {
-            if single.is_valid(i) {
-                self.add_one(group(i), single.value(i))?;
-            } else if bytes.is_valid(i) {
+        // A group holding one value is a row of its own, which is what `add_rows` adds: no range
+        // check per value, and one pass over the groups' slots. High-cardinality keys send most
+        // rows this way, since a partial aggregate that sees few repeats is skipped.
+        let mut rows = 0u64;
+        let slots = self.slots.as_ptr();
+        self.add_rows((0..single.len()).filter_map(|i| {
+            if i + super::prefetch::AHEAD < single.len() {
+                super::prefetch::slot(slots, group(i + super::prefetch::AHEAD));
+            }
+            single.is_valid(i).then(|| {
+                rows += 1;
+                (group(i), single.value(i))
+            })
+        }))?;
+        self.batched_rows += rows;
+        if bytes.null_count() < bytes.len() {
+            for i in (0..single.len()).filter(|&i| !single.is_valid(i) && bytes.is_valid(i)) {
                 let e = self.exact_mut(group(i));
                 let was = e.rare.is_some();
                 e.merge_encoded(bytes.value(i))?;
@@ -910,6 +913,76 @@ mod tests {
             e.n += 1;
         }
         e.value()
+    }
+
+    #[test]
+    fn merged_single_states_go_through_add_rows_and_answer_as_the_exact_sum() {
+        let mut s = 99u64;
+        let mut next = || {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            s
+        };
+        let groups = 50usize;
+        let n = 3000usize;
+        let rows: Vec<(usize, Option<f64>)> = (0..n)
+            .map(|i| {
+                let x = match i % 97 {
+                    0 => None,
+                    1 => Some(f64::NAN),
+                    2 => Some(f64::INFINITY),
+                    3 => Some(-0.0),
+                    _ => Some(
+                        f64::from_bits(
+                            next() >> 1 & !(0x7ffu64 << 52) | ((next() >> 20) % 200 + 900) << 52,
+                        ) * if next() & 1 == 0 { 1.0 } else { -1.0 },
+                    ),
+                };
+                ((next() % groups as u64) as usize, x)
+            })
+            .collect();
+        let singles: Float64Array = rows.iter().map(|r| r.1).collect();
+        let none = arrow::array::new_null_array(&DataType::Binary, n);
+        let gi: Vec<usize> = rows.iter().map(|r| r.0).collect();
+        for avg in [false, true] {
+            let mut g = Groups::new(avg);
+            g.merge_batch(&[Arc::new(singles.clone()), none.clone()], &gi, groups)
+                .unwrap();
+            // The counter says the rows went through `add_rows`, not the per-value path.
+            assert_eq!(
+                g.batched_rows,
+                rows.iter().filter(|r| r.1.is_some()).count() as u64
+            );
+            let got = g.evaluate(EmitTo::All).unwrap();
+            let got = got.as_primitive::<Float64Type>();
+            for k in 0..groups {
+                let xs: Vec<f64> = rows
+                    .iter()
+                    .filter(|r| r.0 == k)
+                    .filter_map(|r| r.1)
+                    .collect();
+                if xs.is_empty() {
+                    assert!(got.is_null(k));
+                    continue;
+                }
+                let mut e = Exact::default();
+                for &x in &xs {
+                    e.add(x, false).unwrap();
+                    e.n += 1;
+                }
+                let want = if avg {
+                    e.value() / xs.len() as f64
+                } else {
+                    e.value()
+                };
+                let have = got.value(k);
+                assert!(
+                    have.to_bits() == want.to_bits() || (have.is_nan() && want.is_nan()),
+                    "group {k}: {have} vs {want}"
+                );
+            }
+        }
     }
 
     #[test]

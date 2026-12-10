@@ -241,11 +241,17 @@ fn child(col: &ArrayRef, i: usize) -> String {
     if null_at(col, i) {
         return "NULL".into();
     }
-    // A BLOB inside a LIST, STRUCT or MAP is cast to text and then quoted as a string is.
+    // A BLOB inside a LIST, STRUCT or MAP is cast to text and then quoted as a string is, and so
+    // is a TIME or a TIMESTAMP (a DATE is not).
     if is_string(col.data_type())
         || matches!(
             col.data_type(),
-            DataType::Binary | DataType::LargeBinary | DataType::BinaryView
+            DataType::Binary
+                | DataType::LargeBinary
+                | DataType::BinaryView
+                | DataType::Time32(_)
+                | DataType::Time64(_)
+                | DataType::Timestamp(..)
         )
     {
         return nested_string(&value(col, i, true), false);
@@ -364,6 +370,29 @@ pub fn value(col: &ArrayRef, i: usize, nested: bool) -> String {
             };
             let parts: Vec<String> = (0..items.len()).map(|j| child(&items, j)).collect();
             format!("[{}]", parts.join(", "))
+        }
+        // `row(1, 'a')` is an unnamed struct, which DuckDB prints as a tuple, `(1, a)`, and one
+        // field as `(42,)`. The engine names such a struct's fields `c0`, `c1`, ... as DataFusion's
+        // `struct` does, so a struct named exactly so is read as unnamed; a `struct_pack(c0 := 1)`
+        // would be printed as a tuple too, which this cannot tell apart. `list_zip` is the same
+        // unnamed struct, and DataFusion's `arrays_zip` names its fields `1`, `2`, ... instead.
+        D::Struct(fields)
+            if !fields.is_empty()
+                && (fields
+                    .iter()
+                    .enumerate()
+                    .all(|(k, f)| f.name() == &format!("c{k}"))
+                    || fields
+                        .iter()
+                        .enumerate()
+                        .all(|(k, f)| f.name() == &format!("{}", k + 1))) =>
+        {
+            let s = col.as_struct();
+            let parts: Vec<String> = s.columns().iter().map(|c| child(c, i)).collect();
+            match parts.len() {
+                1 => format!("({},)", parts[0]),
+                _ => format!("({})", parts.join(", ")),
+            }
         }
         D::Struct(fields) => {
             let s = col.as_struct();
@@ -548,6 +577,7 @@ pub fn equal(actual: &str, expected: &str, class: Class) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn f(v: f64) -> String {
         float(v, format!("{v:e}"))
@@ -577,6 +607,35 @@ mod tests {
         assert_eq!(scaled("0.4", 0), Some((false, "0".into())));
         assert_eq!(scaled("9.99", 1), Some((false, "100".into())));
         assert_eq!(scaled("abc", 0), None);
+    }
+
+    #[test]
+    fn an_unnamed_struct_prints_as_a_tuple() {
+        use arrow::array::{Int32Array, StringArray, StructArray};
+        let one: ArrayRef = Arc::new(Int32Array::from(vec![42]));
+        let two: ArrayRef = Arc::new(StringArray::from(vec!["a"]));
+        let fields = |names: [&str; 2]| {
+            Fields::from(vec![
+                Field::new(names[0], DataType::Int32, true),
+                Field::new(names[1], DataType::Utf8, true),
+            ])
+        };
+        let make = |names| -> ArrayRef {
+            Arc::new(StructArray::new(
+                fields(names),
+                vec![one.clone(), two.clone()],
+                None,
+            ))
+        };
+        assert_eq!(value(&make(["c0", "c1"]), 0, false), "(42, a)");
+        assert_eq!(value(&make(["1", "2"]), 0, false), "(42, a)");
+        assert_eq!(value(&make(["x", "c1"]), 0, false), "{'x': 42, 'c1': a}");
+        let single: ArrayRef = Arc::new(StructArray::new(
+            Fields::from(vec![Field::new("c0", DataType::Int32, true)]),
+            vec![one.clone()],
+            None,
+        ));
+        assert_eq!(value(&single, 0, false), "(42,)");
     }
 
     #[test]

@@ -77,6 +77,9 @@ const SAFE_SCALARS: &[&str] = &[
     "burrmill_interval_length",
     // `intervals::IntervalFn`: an interval in seconds, a double.
     "burrmill_interval_epoch",
+    // `intervals::IntervalFn`: the seconds of an interval in micro- or milliseconds, under 6x10^7.
+    "burrmill_interval_microsecond",
+    "burrmill_interval_millisecond",
     "burrmill_text_to_int",
     "burrmill_text_to_decimal",
     // `strict::Div` and `strict::Rescale`: past 38 digits or a dropped digit, refused.
@@ -400,17 +403,24 @@ impl CheckedArithmetic {
             Expr::Negative(inner) if is_exact(&inner.get_type(schema)?) => Ok(Transformed::yes(
                 Expr::ScalarFunction(ScalarFunction::new_udf(Arc::clone(&self.neg), vec![*inner])),
             )),
-            Expr::WindowFunction(wf) => match super::running::rewrite(*wf, schema)? {
+            Expr::WindowFunction(wf) => match super::windowedge::rewrite(*wf) {
                 t if t.transformed => Ok(t),
                 Transformed {
                     data: Expr::WindowFunction(wf),
                     ..
-                } => match super::lastnonnull::rewrite(*wf) {
+                } => match super::running::rewrite(*wf, schema)? {
                     t if t.transformed => Ok(t),
                     Transformed {
                         data: Expr::WindowFunction(wf),
                         ..
-                    } => checked_window_sum(*wf, schema),
+                    } => match super::lastnonnull::rewrite(*wf) {
+                        t if t.transformed => Ok(t),
+                        Transformed {
+                            data: Expr::WindowFunction(wf),
+                            ..
+                        } => checked_window_sum(*wf, schema),
+                        t => Ok(t),
+                    },
                     t => Ok(t),
                 },
                 t => Ok(t),

@@ -178,3 +178,152 @@ fn a_volatile_filter_is_left_out_of_the_keys() {
     assert_eq!(groups_out(&analyzed(&e, sql), "count"), vec![10]);
     assert_eq!(rows(&e, sql).len(), 10);
 }
+
+/// What the operators on `plan`'s lines whose text holds `op` gave out, summed.
+fn rows_out(plan: &str, op: &str) -> u64 {
+    plan.lines()
+        .filter(|l| l.contains(op))
+        .map(|l| {
+            let at = l.find("output_rows=").expect("metrics") + "output_rows=".len();
+            let n: String = l[at..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            // DataFusion prints 5,000 as `5.00 K`.
+            let scale = match l[at + n.len()..].trim_start().chars().next() {
+                Some('K') => 1e3,
+                Some('M') => 1e6,
+                _ => 1.0,
+            };
+            (n.parse::<f64>().unwrap() * scale).round() as u64
+        })
+        .sum()
+}
+
+/// One key's three highest `q` (ties by `v`), as DuckDB's `list` prints them.
+fn top3(k: i64) -> String {
+    let mut of_k: Vec<i64> = (0..ROWS).filter(|&i| KEY(i) == k).collect();
+    of_k.sort_by_key(|&i| (std::cmp::Reverse(QTY(i)), i));
+    let v: Vec<String> = of_k.iter().take(3).map(|i| i.to_string()).collect();
+    format!("[{}]", v.join(", "))
+}
+
+/// Whether the semi join on the keys is beneath (`true`) or above the window in `plan`.
+fn semi_below_window(plan: &str) -> bool {
+    let at = |s: &str| {
+        plan.lines()
+            .position(|l| l.contains(s))
+            .unwrap_or_else(|| panic!("no {s}\n{plan}"))
+    };
+    at("RightSemi") > at("BoundedWindowAggExec")
+}
+
+const TOP: &str = "SELECT p.pk, (SELECT list(t.v) FROM (SELECT c.v AS v FROM li c \
+                   WHERE c.pk = p.pk ORDER BY c.q DESC, c.v LIMIT 3) t) AS top FROM p";
+
+#[test]
+fn a_constant_key_ranks_only_its_own_rows() {
+    let (_tmp, e) = fixture();
+    let sql = format!("{TOP} WHERE p.pk = 7");
+    let plan = analyzed(&e, &sql);
+    // The semi join is under the window, and the 100 rows of key 7 reach it, not all 5,000.
+    assert!(semi_below_window(&plan), "{plan}");
+    assert_eq!(
+        rows_out(&plan, "BoundedWindowAggExec"),
+        (ROWS / KEYS) as u64,
+        "{plan}"
+    );
+    assert_eq!(rows(&e, &sql), vec![vec!["7".to_string(), top3(7)]]);
+}
+
+#[test]
+fn several_keys_rank_only_their_own_rows() {
+    let (_tmp, e) = fixture();
+    let sql = format!("{TOP} WHERE p.pk IN (3, 4) ORDER BY p.pk");
+    let plan = analyzed(&e, &sql);
+    assert_eq!(
+        rows_out(&plan, "BoundedWindowAggExec"),
+        2 * (ROWS / KEYS) as u64,
+        "{plan}"
+    );
+    assert_eq!(
+        rows(&e, &sql),
+        vec![
+            vec!["3".to_string(), top3(3)],
+            vec!["4".to_string(), top3(4)]
+        ]
+    );
+}
+
+#[test]
+fn every_key_ranks_every_row() {
+    let (_tmp, e) = fixture();
+    let sql = format!("{TOP} ORDER BY p.pk");
+    let plan = analyzed(&e, &sql);
+    assert_eq!(
+        rows_out(&plan, "BoundedWindowAggExec"),
+        ROWS as u64,
+        "{plan}"
+    );
+    let want: Vec<Vec<String>> = (0..KEYS).map(|k| vec![k.to_string(), top3(k)]).collect();
+    assert_eq!(rows(&e, &sql), want);
+}
+
+#[test]
+fn an_expression_that_can_fail_keeps_the_join_above_it() {
+    let (_tmp, e) = fixture();
+    // `CAST(.. AS TINYINT)` can overflow on a row of a key the join drops, so the join stays
+    // above the window that orders by it, and the answer is the same.
+    let sql = "SELECT p.pk, (SELECT list(t.v) FROM (SELECT c.v AS v \
+               FROM li c WHERE c.pk = p.pk ORDER BY CAST(c.q AS TINYINT) DESC, c.v LIMIT 3) t) AS top \
+               FROM p WHERE p.pk = 7";
+    let plan = analyzed(&e, sql);
+    assert!(!semi_below_window(&plan), "{plan}");
+    assert_eq!(rows(&e, sql), vec![vec!["7".to_string(), top3(7)]]);
+}
+
+/// The highest `f` of each kept key's rows, over a window partitioned by the key.
+fn windowed(f: &str) -> String {
+    format!(
+        "SELECT p.pk, a.m FROM p JOIN (SELECT w.pk, max(w.x) AS m FROM \
+         (SELECT pk, {f} OVER (PARTITION BY pk ORDER BY q, v) AS x FROM li) w GROUP BY w.pk) a \
+         ON a.pk = p.pk WHERE p.b = 0 ORDER BY p.pk"
+    )
+}
+
+fn per_kept_key(m: impl Fn(i64) -> i64) -> Vec<Vec<String>> {
+    (0..KEYS)
+        .filter(|&k| KEPT(k))
+        .map(|k| vec![k.to_string(), m(k).to_string()])
+        .collect()
+}
+
+#[test]
+fn a_ranking_window_ranks_only_the_kept_keys() {
+    let (_tmp, e) = fixture();
+    let of_k = |k: i64| (0..ROWS).filter(move |&i| KEY(i) == k);
+    // `(q, v)` is unique, so all three number a key's rows alike.
+    for f in ["row_number()", "rank()", "dense_rank()"] {
+        let sql = windowed(f);
+        let plan = analyzed(&e, &sql);
+        assert!(semi_below_window(&plan), "{f}\n{plan}");
+        assert_eq!(
+            rows(&e, &sql),
+            per_kept_key(|k| of_k(k).count() as i64),
+            "{f}"
+        );
+    }
+}
+
+#[test]
+fn a_window_that_is_not_ranking_keeps_the_join_above_it() {
+    let (_tmp, e) = fixture();
+    // A running `sum` over integers can overflow in a partition the join drops (#508).
+    let sql = windowed("sum(q)");
+    let plan = analyzed(&e, &sql);
+    assert!(!semi_below_window(&plan), "{plan}");
+    assert_eq!(
+        rows(&e, &sql),
+        per_kept_key(|k| (0..ROWS).filter(|&i| KEY(i) == k).map(QTY).sum())
+    );
+}

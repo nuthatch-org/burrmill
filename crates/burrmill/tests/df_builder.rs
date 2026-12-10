@@ -50,11 +50,11 @@ fn a_budgeted_segments_directory_reads_as_a_budgeted_session() {
         .unwrap();
     let sizes = batch_sizes(&budgeted);
     assert_eq!(sizes.iter().sum::<usize>(), 10_000);
-    assert_eq!(sizes.iter().copied().max(), Some(2048), "{sizes:?}");
+    assert_eq!(sizes.iter().copied().max(), Some(8192), "{sizes:?}");
 
     let plain = Engine::open_segments(dir.path()).unwrap();
     let sizes = batch_sizes(&plain);
-    assert!(sizes.iter().copied().max().unwrap() > 2048, "{sizes:?}");
+    assert!(sizes.iter().copied().max().unwrap() >= 8192, "{sizes:?}");
 }
 
 #[test]

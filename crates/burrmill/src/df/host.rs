@@ -560,9 +560,10 @@ mod tests {
     use super::super::{Budget, Engine};
 
     /// #1650: `/sql` opens a budgeted session. Ten thousand rows must not arrive as one batch, or
-    /// the caller's byte cap runs only after that batch already exists.
+    /// the caller's byte cap runs only after that batch already exists. The batch is DataFusion's
+    /// 8,192, and the pool charges it for the bytes it holds.
     #[test]
-    fn a_budgeted_session_reads_2048_rows_at_a_time() {
+    fn a_budgeted_session_reads_8192_rows_at_a_time() {
         let budgeted = Engine::open_empty_budgeted(Budget {
             memory_bytes: 256 << 20,
             threads: 1,
@@ -578,11 +579,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             sizes.iter().copied().max(),
-            Some(2048),
+            Some(8192),
             "a budgeted read of 10000 rows arrived as {sizes:?}"
         );
 
-        // No budget keeps DataFusion's own batch, so a fold scan is not cut into 2048s.
+        // No budget keeps DataFusion's own batch, which is the same 8,192.
         let plain = Engine::open_empty().unwrap();
         let mut plain_sizes = Vec::new();
         plain
@@ -593,8 +594,8 @@ mod tests {
             .unwrap();
         let plain_max = plain_sizes.iter().copied().max().unwrap_or(0);
         assert!(
-            plain_max > 2048,
-            "an unbudgeted read was also cut down: {plain_sizes:?}"
+            plain_max >= 8192,
+            "an unbudgeted read was cut below DataFusion's batch: {plain_sizes:?}"
         );
     }
 }

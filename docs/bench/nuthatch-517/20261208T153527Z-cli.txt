@@ -1,0 +1,175 @@
+commit: d198264cb17baec39bfd9594a94261aa72fd5591 (main at burrmill 0.5.7)
+command: yatr run --agent nuthatch-bench   (runs docs/bench/nuthatch.sh)
+machine load1: 22.45 at the start of the rounds, 21.92 at the end. The machine was NOT quiet: load1 stayed above 2 through the script's 1200 s wait (other jobs on the host), so the run went ahead anyway.
+---
+nuthatch-517 benchmark, 20261208T153527Z
+repo head: d198264cb17baec39bfd9594a94261aa72fd5591
+burrmill: burrmill 0.5.7+d258305de08cda71
+duckdb: CLI /home/grokbot/orchestra/worktrees/q-20261208-163251-390/target/duckdb-2.0.1/duckdb: v2.0.1 (Cyanoptera) 8d78114e90
+duckdb archive sha256 (verified by docs/bench/nuthatch.sh before use): b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
+machine: 13th Gen Intel(R) Core(TM) i9-13980HX | 32 logical CPUs | MemTotal 65502212 kB | kernel Linux 6.12.94+deb13-amd64 | pepe-thinkpad
+settings: 8 threads for both engines, Burrmill memory budget 2048 MiB, 3 rounds of cold and of warm per shape
+cold: a fresh process of the engine registers the tables and runs the statement once; wall time from spawn to exit, after the fixture files' pages were evicted with posix_fadvise(DONTNEED). A true cold page cache needs root to drop (/proc/sys/vm/drop_caches), which this run does not have: the engine's own binary and libraries and all other files stay cached, and the fixture's residency is measured below.
+warm: a fresh process runs the statement once unmeasured, then again; the second run's time, taken inside the process (DuckDB's from its CLI .timer, which rounds to 1 ms): warm page cache, warm process, tables registered.
+fixture reused from /home/grokbot/orchestra/worktrees/q-20261208-163251-390/target/nuthatch-517
+
+== answers (untimed; one mismatch fails the run) ==
+receipts-count                          1 rows burrmill,        1 rows duckdb: answers agree [corpus/receipts/statements.sql]
+receipts-hugeint-sum                 1000 rows burrmill,     1000 rows duckdb: answers agree [corpus/receipts/statements.sql]
+receipts-float-aggs                  1000 rows burrmill,     1000 rows duckdb: answers agree [corpus/receipts/statements.sql]
+receipts-window                    500000 rows burrmill,   500000 rows duckdb: answers agree [corpus/receipts/statements.sql]
+receipts-self-join                     50 rows burrmill,       50 rows duckdb: answers agree [corpus/receipts/statements.sql]
+receipts-distinct                    1000 rows burrmill,     1000 rows duckdb: answers agree [corpus/receipts/statements.sql]
+dashboard-indexers-page                50 rows burrmill,       50 rows duckdb: answers agree [docs/bench/dashboard-statements-2026-09-27.sql]
+dashboard-events-feed                 100 rows burrmill,      100 rows duckdb: answers agree [docs/bench/dashboard-statements-2026-09-27.sql]
+dashboard-delegator-positions         100 rows burrmill,      100 rows duckdb: answers agree [docs/bench/dashboard-statements-2026-09-27.sql]
+demo-grouped-sum                     2000 rows burrmill,     2000 rows duckdb: answers agree [demo/aggregates.mjs]
+all answers agree
+
+load before the rounds: 22.45 18.60 25.37 19/2350 801643 (waited 1200 s for one-minute load under 2; still above it, running anyway)
+
+== raw rounds (milliseconds) ==
+round 1/3 loadavg before: 22.45 18.60 25.37 34/2350 801645
+round 1 receipts-count                 cold burrmill     258.70 ms
+round 1 receipts-count                 cold duckdb       141.70 ms
+round 1 receipts-count                 warm burrmill       0.78 ms
+round 1 receipts-count                 warm duckdb         1.00 ms
+round 1 receipts-hugeint-sum           cold burrmill      76.66 ms
+round 1 receipts-hugeint-sum           cold duckdb       104.67 ms
+round 1 receipts-hugeint-sum           warm burrmill      17.85 ms
+round 1 receipts-hugeint-sum           warm duckdb        26.00 ms
+round 1 receipts-float-aggs            cold burrmill      47.49 ms
+round 1 receipts-float-aggs            cold duckdb        81.61 ms
+round 1 receipts-float-aggs            warm burrmill       7.96 ms
+round 1 receipts-float-aggs            warm duckdb         6.00 ms
+round 1 receipts-window                cold burrmill     103.42 ms
+round 1 receipts-window                cold duckdb       112.11 ms
+round 1 receipts-window                warm burrmill      42.29 ms
+round 1 receipts-window                warm duckdb        37.00 ms
+round 1 receipts-self-join             cold burrmill      62.34 ms
+round 1 receipts-self-join             cold duckdb       103.27 ms
+round 1 receipts-self-join             warm burrmill      12.63 ms
+round 1 receipts-self-join             warm duckdb        10.00 ms
+round 1 receipts-distinct              cold burrmill      26.05 ms
+round 1 receipts-distinct              cold duckdb        71.76 ms
+round 1 receipts-distinct              warm burrmill       2.84 ms
+round 1 receipts-distinct              warm duckdb         2.00 ms
+round 1 dashboard-indexers-page        cold burrmill     142.82 ms
+round 1 dashboard-indexers-page        cold duckdb       112.41 ms
+round 1 dashboard-indexers-page        warm burrmill      84.48 ms
+round 1 dashboard-indexers-page        warm duckdb        45.00 ms
+round 1 dashboard-events-feed          cold burrmill      99.63 ms
+round 1 dashboard-events-feed          cold duckdb        94.71 ms
+round 1 dashboard-events-feed          warm burrmill      48.06 ms
+round 1 dashboard-events-feed          warm duckdb        30.00 ms
+round 1 dashboard-delegator-positions  cold burrmill      74.28 ms
+round 1 dashboard-delegator-positions  cold duckdb       110.76 ms
+round 1 dashboard-delegator-positions  warm burrmill      18.75 ms
+round 1 dashboard-delegator-positions  warm duckdb        20.00 ms
+round 1 demo-grouped-sum               cold burrmill      38.55 ms
+round 1 demo-grouped-sum               cold duckdb       124.63 ms
+round 1 demo-grouped-sum               warm burrmill      12.63 ms
+round 1 demo-grouped-sum               warm duckdb         9.00 ms
+round 1/3 loadavg after: 22.18 18.61 25.34 34/2352 806417
+round 2/3 loadavg before: 22.18 18.61 25.34 34/2352 806417
+round 2 receipts-count                 cold duckdb        76.72 ms
+round 2 receipts-count                 cold burrmill      42.41 ms
+round 2 receipts-count                 warm duckdb         1.00 ms
+round 2 receipts-count                 warm burrmill       1.06 ms
+round 2 receipts-hugeint-sum           cold duckdb        99.76 ms
+round 2 receipts-hugeint-sum           cold burrmill      51.62 ms
+round 2 receipts-hugeint-sum           warm duckdb        22.00 ms
+round 2 receipts-hugeint-sum           warm burrmill      18.54 ms
+round 2 receipts-float-aggs            cold duckdb        65.54 ms
+round 2 receipts-float-aggs            cold burrmill      35.41 ms
+round 2 receipts-float-aggs            warm duckdb         9.00 ms
+round 2 receipts-float-aggs            warm burrmill       8.78 ms
+round 2 receipts-window                cold duckdb       109.86 ms
+round 2 receipts-window                cold burrmill      76.44 ms
+round 2 receipts-window                warm duckdb        32.00 ms
+round 2 receipts-window                warm burrmill      49.33 ms
+round 2 receipts-self-join             cold duckdb        96.48 ms
+round 2 receipts-self-join             cold burrmill      42.98 ms
+round 2 receipts-self-join             warm duckdb         9.00 ms
+round 2 receipts-self-join             warm burrmill      10.31 ms
+round 2 receipts-distinct              cold duckdb        65.31 ms
+round 2 receipts-distinct              cold burrmill      25.24 ms
+round 2 receipts-distinct              warm duckdb         3.00 ms
+round 2 receipts-distinct              warm burrmill       4.52 ms
+round 2 dashboard-indexers-page        cold duckdb       128.56 ms
+round 2 dashboard-indexers-page        cold burrmill     157.34 ms
+round 2 dashboard-indexers-page        warm duckdb        43.00 ms
+round 2 dashboard-indexers-page        warm burrmill     139.14 ms
+round 2 dashboard-events-feed          cold duckdb       100.76 ms
+round 2 dashboard-events-feed          cold burrmill      88.52 ms
+round 2 dashboard-events-feed          warm duckdb        29.00 ms
+round 2 dashboard-events-feed          warm burrmill      51.84 ms
+round 2 dashboard-delegator-positions  cold duckdb        97.86 ms
+round 2 dashboard-delegator-positions  cold burrmill      66.01 ms
+round 2 dashboard-delegator-positions  warm duckdb        17.00 ms
+round 2 dashboard-delegator-positions  warm burrmill      24.42 ms
+round 2 demo-grouped-sum               cold duckdb        71.79 ms
+round 2 demo-grouped-sum               cold burrmill      49.28 ms
+round 2 demo-grouped-sum               warm duckdb         7.00 ms
+round 2 demo-grouped-sum               warm burrmill      17.33 ms
+round 2/3 loadavg after: 21.92 18.61 25.30 22/2350 811206
+round 3/3 loadavg before: 21.92 18.61 25.30 22/2350 811206
+round 3 receipts-count                 cold burrmill      28.03 ms
+round 3 receipts-count                 cold duckdb        68.89 ms
+round 3 receipts-count                 warm burrmill       0.78 ms
+round 3 receipts-count                 warm duckdb         1.00 ms
+round 3 receipts-hugeint-sum           cold burrmill      47.64 ms
+round 3 receipts-hugeint-sum           cold duckdb        84.96 ms
+round 3 receipts-hugeint-sum           warm burrmill      31.87 ms
+round 3 receipts-hugeint-sum           warm duckdb        22.00 ms
+round 3 receipts-float-aggs            cold burrmill      34.35 ms
+round 3 receipts-float-aggs            cold duckdb        81.84 ms
+round 3 receipts-float-aggs            warm burrmill       8.27 ms
+round 3 receipts-float-aggs            warm duckdb         8.00 ms
+round 3 receipts-window                cold burrmill      86.52 ms
+round 3 receipts-window                cold duckdb       121.27 ms
+round 3 receipts-window                warm burrmill      45.68 ms
+round 3 receipts-window                warm duckdb        39.00 ms
+round 3 receipts-self-join             cold burrmill      38.83 ms
+round 3 receipts-self-join             cold duckdb        85.56 ms
+round 3 receipts-self-join             warm burrmill      15.02 ms
+round 3 receipts-self-join             warm duckdb        10.00 ms
+round 3 receipts-distinct              cold burrmill      32.13 ms
+round 3 receipts-distinct              cold duckdb        55.92 ms
+round 3 receipts-distinct              warm burrmill       2.70 ms
+round 3 receipts-distinct              warm duckdb         2.00 ms
+round 3 dashboard-indexers-page        cold burrmill     131.49 ms
+round 3 dashboard-indexers-page        cold duckdb       121.96 ms
+round 3 dashboard-indexers-page        warm burrmill     107.62 ms
+round 3 dashboard-indexers-page        warm duckdb        51.00 ms
+round 3 dashboard-events-feed          cold burrmill     183.97 ms
+round 3 dashboard-events-feed          cold duckdb        99.32 ms
+round 3 dashboard-events-feed          warm burrmill      48.77 ms
+round 3 dashboard-events-feed          warm duckdb        36.00 ms
+round 3 dashboard-delegator-positions  cold burrmill      69.45 ms
+round 3 dashboard-delegator-positions  cold duckdb        93.00 ms
+round 3 dashboard-delegator-positions  warm burrmill      20.18 ms
+round 3 dashboard-delegator-positions  warm duckdb        18.00 ms
+round 3 demo-grouped-sum               cold burrmill      43.86 ms
+round 3 demo-grouped-sum               cold duckdb        65.83 ms
+round 3 demo-grouped-sum               warm burrmill      17.28 ms
+round 3 demo-grouped-sum               warm duckdb         7.00 ms
+round 3/3 loadavg after: 21.92 18.61 25.30 33/2344 815912
+eviction check on transfer.parquet: 100% resident after a read, 0% after posix_fadvise(DONTNEED)
+
+== result: median (min-max) of 3 rounds, milliseconds; ratio is burrmill over duckdb, below 1 is Burrmill faster ==
+shape                          |             cold burrmill              |              cold duckdb               |  ratio |             warm burrmill              |              warm duckdb               |  ratio
+receipts-count                 |     42.41 (28.03-258.70)               |     76.72 (68.89-141.70)               |   0.55 |      0.78 (0.78-1.06)                  |      1.00 (1.00-1.00)                  |   0.78
+receipts-hugeint-sum           |     51.62 (47.64-76.66)                |     99.76 (84.96-104.67)               |   0.52 |     18.54 (17.85-31.87)                |     22.00 (22.00-26.00)                |   0.84
+receipts-float-aggs            |     35.41 (34.35-47.49)                |     81.61 (65.54-81.84)                |   0.43 |      8.27 (7.96-8.78)                  |      8.00 (6.00-9.00)                  |   1.03
+receipts-window                |     86.52 (76.44-103.42)               |    112.11 (109.86-121.27)              |   0.77 |     45.68 (42.29-49.33)                |     37.00 (32.00-39.00)                |   1.23
+receipts-self-join             |     42.98 (38.83-62.34)                |     96.48 (85.56-103.27)               |   0.45 |     12.63 (10.31-15.02)                |     10.00 (9.00-10.00)                 |   1.26
+receipts-distinct              |     26.05 (25.24-32.13)                |     65.31 (55.92-71.76)                |   0.40 |      2.84 (2.70-4.52)                  |      2.00 (2.00-3.00)                  |   1.42
+dashboard-indexers-page        |    142.82 (131.49-157.34)              |    121.96 (112.41-128.56)              |   1.17 |    107.62 (84.48-139.14)               |     45.00 (43.00-51.00)                |   2.39
+dashboard-events-feed          |     99.63 (88.52-183.97)               |     99.32 (94.71-100.76)               |   1.00 |     48.77 (48.06-51.84)                |     30.00 (29.00-36.00)                |   1.63
+dashboard-delegator-positions  |     69.45 (66.01-74.28)                |     97.86 (93.00-110.76)               |   0.71 |     20.18 (18.75-24.42)                |     18.00 (17.00-20.00)                |   1.12
+demo-grouped-sum               |     43.86 (38.55-49.28)                |     71.79 (65.83-124.63)               |   0.61 |     17.28 (12.63-17.33)                |      7.00 (7.00-9.00)                  |   2.47
+
+geomean of burrmill/duckdb over 10 shapes: cold 0.622, warm 1.322
+load after the rounds: 21.92 18.61 25.30 17/2344 815912
+raw output: /home/grokbot/orchestra/worktrees/q-20261208-163251-390/docs/bench/nuthatch-517/20261208T153527Z-cli.txt

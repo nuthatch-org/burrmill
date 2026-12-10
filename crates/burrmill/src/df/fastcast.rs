@@ -43,10 +43,10 @@ impl AnalyzerRule for FastTextCasts {
                 if !e.exists(|x| Ok(is_cast(x)))? {
                     return Ok(Transformed::no(e));
                 }
-                let name = e.schema_name().to_string();
+                let was = e.clone();
                 let t = e.transform_up(|e| fast(e, &schema))?;
-                if t.transformed && names_matter && t.data.schema_name().to_string() != name {
-                    Ok(Transformed::yes(t.data.alias(name)))
+                if t.transformed && names_matter {
+                    Ok(Transformed::yes(super::dag::alias_back(&was, t.data)))
                 } else {
                     Ok(t)
                 }
@@ -82,6 +82,29 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
         return Ok(Transformed::yes(Expr::ScalarFunction(
             ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
         )));
+    }
+    // A float cast to an integer type rounds ties to even, as DuckDB does; Arrow rounds them away
+    // from zero.
+    if let Expr::Cast(Cast { expr, field })
+    | Expr::TryCast(datafusion_expr::TryCast { expr, field }) = &e
+        && field.data_type().is_integer()
+        && matches!(
+            expr.get_type(schema)?,
+            DataType::Float64 | DataType::Float32
+        )
+        && !matches!(expr.as_ref(), Expr::ScalarFunction(f) if f.func.name() == "burrmill_rint")
+    {
+        let udf = Arc::new(ScalarUDF::from(super::doubletext::RoundTiesEven::new()));
+        let rounded =
+            Expr::ScalarFunction(ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]));
+        let swapped = match &e {
+            Expr::TryCast(_) => Expr::TryCast(datafusion_expr::TryCast::new_from_field(
+                Box::new(rounded),
+                Arc::clone(field),
+            )),
+            _ => Expr::Cast(Cast::new_from_field(Box::new(rounded), Arc::clone(field))),
+        };
+        return Ok(Transformed::yes(swapped));
     }
     // Text to a list of text is read as DuckDB reads it (#424), not as one element.
     let list_cast = match &e {
@@ -151,7 +174,12 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
         return Ok(Transformed::no(e));
     };
     // A float written as text is laid out as DuckDB lays it out (#424).
-    if is_text(field.data_type()) && expr.get_type(schema)? == DataType::Float64 {
+    if is_text(field.data_type())
+        && matches!(
+            expr.get_type(schema)?,
+            DataType::Float64 | DataType::Float32
+        )
+    {
         let udf = Arc::new(ScalarUDF::from(super::doubletext::DoubleToText::new(
             field.data_type().clone(),
         )));

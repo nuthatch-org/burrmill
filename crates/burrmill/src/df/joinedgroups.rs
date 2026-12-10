@@ -28,7 +28,9 @@ use datafusion_catalog::default_table_source::source_as_provider;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion_common::{Column, NullEquality, Result};
 use datafusion_expr::logical_plan::{Aggregate, Join, JoinConstraint, Projection, SubqueryAlias};
-use datafusion_expr::{Expr, JoinType, LogicalPlan};
+use datafusion_expr::{Expr, JoinType, LogicalPlan, WindowFunctionDefinition};
+use datafusion_functions_window::rank::{dense_rank_udwf, rank_udwf};
+use datafusion_functions_window::row_number::row_number_udwf;
 use datafusion_optimizer::optimizer::ApplyOrder;
 use datafusion_optimizer::{OptimizerConfig, OptimizerRule};
 
@@ -131,23 +133,106 @@ fn reduce(
         config.alias_generator().next(KEYS),
     )?);
     let key = Column::from(keys.schema().qualified_field(0));
-    // Built on the keys; its output is the aggregate's input, columns and all.
-    let semi = LogicalPlan::Join(Join::try_new(
-        Arc::new(keys),
-        Arc::clone(&agg.input),
-        vec![(Expr::Column(key), Expr::Column(g))],
-        None,
-        JoinType::RightSemi,
-        JoinConstraint::On,
-        NullEquality::NullEqualsNothing,
-        false,
-    )?);
+    // Built on the keys; its output is the aggregate's input, columns and all. Beneath a window
+    // that ranks within `g`, and what only passes the column on, so a ranked top-N sorts the
+    // groups the join keeps and not every row.
+    let semi = sink(&agg.input, &g, &Arc::new(keys), &key)?;
     let reduced = LogicalPlan::Aggregate(Aggregate::try_new(
         Arc::new(semi),
         agg.group_expr.clone(),
         agg.aggr_expr.clone(),
     )?);
     rebuild(side, b, reduced).map(Some)
+}
+
+/// `plan` semi joined to `keys` on its column `g`, the join put as far down as keeps every answer.
+///
+/// A row that meets no key is dropped wherever the join sits, so it may move beneath a node that
+/// handles each row, or each partition, alone. That is a projection whose expressions neither
+/// vary nor can fail, a filter of such expressions, an alias, and a window every one of whose
+/// functions [`ranks_within`] `g`: the partitions kept are whole, and each ranks as it did. A
+/// node that can fail on a row the join would have dropped keeps the join above it.
+fn sink(
+    plan: &LogicalPlan,
+    g: &Column,
+    keys: &Arc<LogicalPlan>,
+    key: &Column,
+) -> Result<LogicalPlan> {
+    let below = match plan {
+        LogicalPlan::Projection(p) if p.expr.iter().all(plain) => passed_through(plan, g),
+        LogicalPlan::SubqueryAlias(_) => passed_through(plan, g),
+        LogicalPlan::Filter(f) if plain(&f.predicate) => Some((f.input.as_ref(), g.clone())),
+        LogicalPlan::Window(w)
+            if !w.window_expr.is_empty() && w.window_expr.iter().all(|e| ranks_within(e, g)) =>
+        {
+            Some((w.input.as_ref(), g.clone()))
+        }
+        _ => None,
+    };
+    if let Some((input, c)) = below
+        && input.schema().has_column(&c)
+    {
+        let new = sink(input, &c, keys, key)?;
+        return plan.with_new_exprs(plan.expressions(), vec![new]);
+    }
+    Ok(LogicalPlan::Join(Join::try_new(
+        Arc::clone(keys),
+        Arc::new(plan.clone()),
+        vec![(Expr::Column(key.clone()), Expr::Column(g.clone()))],
+        None,
+        JoinType::RightSemi,
+        JoinConstraint::On,
+        NullEquality::NullEqualsNothing,
+        false,
+    )?))
+}
+
+/// Whether `e` is the built-in `row_number`, `rank` or `dense_rank`, partitioned by the column
+/// `g`, of arguments and an order that are [`plain`]. Any other function may fail on a partition
+/// the join drops, as a `sum` that overflows does.
+fn ranks_within(e: &Expr, g: &Column) -> bool {
+    match unaliased(e) {
+        Expr::WindowFunction(w) => {
+            let p = &w.params;
+            // Equality is by implementation, so a user function of the same name does not pass.
+            matches!(&w.fun, WindowFunctionDefinition::WindowUDF(f)
+                if [row_number_udwf(), rank_udwf(), dense_rank_udwf()].contains(f))
+                && p.partition_by
+                    .iter()
+                    .any(|x| matches!(x, Expr::Column(c) if c == g))
+                && p.partition_by.iter().all(plain)
+                && p.args.iter().all(plain)
+                && p.order_by.iter().all(|o| plain(&o.expr))
+                && p.filter.is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Whether `e` is the same on every row it meets and cannot fail on one: columns and literals,
+/// comparisons and logic over them, a cast to text, and the struct of such.
+fn plain(e: &Expr) -> bool {
+    use datafusion_expr::Operator::*;
+    match e {
+        Expr::Column(_) | Expr::Literal(..) => true,
+        Expr::Alias(a) => plain(&a.expr),
+        Expr::Cast(c) => {
+            matches!(
+                c.field.data_type(),
+                &arrow::datatypes::DataType::Utf8
+                    | &arrow::datatypes::DataType::LargeUtf8
+                    | &arrow::datatypes::DataType::Utf8View
+            ) && plain(&c.expr)
+        }
+        Expr::Not(x) | Expr::IsNull(x) | Expr::IsNotNull(x) => plain(x),
+        Expr::BinaryExpr(b) => {
+            matches!(b.op, Eq | NotEq | Lt | LtEq | Gt | GtEq | And | Or)
+                && plain(&b.left)
+                && plain(&b.right)
+        }
+        Expr::ScalarFunction(f) => f.name() == "named_struct" && f.args.iter().all(plain),
+        _ => false,
+    }
 }
 
 /// The aggregate `b` is a group key of, beneath aliases, projections and filters, and the input

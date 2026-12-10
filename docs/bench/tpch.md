@@ -245,6 +245,29 @@ Against the DuckDB run beside each, Q17 at SF10 went from 4.96x to 5.63x to 2.56
 at SF1 from 3.77x to 4.86x to 3.05x to 3.69x. What is left at SF10 is the two `lineitem` scans'
 dynamic filters, the outer join's still partitioned.
 
+## Q17 at SF10 on main 9bc31e0: #431's two causes are gone (#431)
+
+#431 named two causes for Q17's remaining gap: the semi join building on the 2M averaged parts
+(113.8 MB), and `checked_avg`'s partial aggregate at 423 ms CPU. Neither is in the plan on main
+today. `EXPLAIN ANALYZE` of Q17 at SF10, 8 threads, three rounds, is in
+[raw/q17-baseline.txt](raw/q17-baseline.txt), and the same rounds beside DuckDB 2.0.1 (v2.0.1
+8d78114e90, loadavg 6.4 to 7.0 before and after each) in [raw/q17-baseline-both.txt](raw/q17-baseline-both.txt):
+
+| What | #431 said | Measured on 9bc31e0 |
+|---|---|---|
+| Semi join build side | 2M parts, 113.8 MB | `HashJoinExec RightSemi`, build 2,040 rows, `build_mem_used` 84.0 KB (JoinedGroups, #438) |
+| Outer join build side | | 2,040 rows, 84.0 KB, also the small side |
+| `checked_avg` partial aggregate | 423 ms CPU | `elapsed_compute` 1.01 ms (14.05 K groups out of 61.38 K rows) |
+| Q17, Burrmill | 756 to 838 ms | 418 to 428 ms (`ENGINE=burrmill`), 415 to 425 ms (both engines) |
+| Q17, DuckDB 2.0.1 | 276 to 296 ms | 281 to 310 ms |
+| Ratio | 2.56x to 3.00x | 1.36x to 1.50x |
+| Answer | | same as DuckDB 2.0.1 in all three rounds (1 same, 0 refused, 0 different) |
+
+So the join already builds on the small side without statistics, because the part filter is
+pushed into the averaged side, and what Q17 spends is the two `lineitem` scans (the parquet
+`fetch_time` of 1.2 to 1.9 s summed over the 8 threads, the scans' dynamic filters pruning no
+row group). No engine change is made for #431.
+
 **Next widest.** A run of all 22 after the change (9adc6d8, best of 3, load 9.5 at 11:30:40 and
 16.7 at 11:32:32) had Q18 at 6.01x, Q12 at 5.84x, Q1 at 5.46x and Q17 at 3.05x. Q18 was at
 2.61x in the run of all 22 before the change, and the rule does not change its plan, so its 6.01x
@@ -493,6 +516,51 @@ as DuckDB's, and Q21 was refused as above. The widest ratios were Q11 at 3.89x (
 Q18 at 3.77x, Q1 at 3.48x, Q5 at 3.08x and Q8 at 3.06x. Q6 was at 2.65x, Q12 at 1.99x and Q15 at
 1.56x. At SF1, one run each at a load of 7.89, all 22 answers were the same as DuckDB's.
 
+## Q6 again: a date's whole-day bound compared as dates (#433)
+
+#485 had Q6 at SF10 at 2.20x DuckDB 2.0.1. On main f19371b, Q6 alone at SF10, 8 threads, 2 GiB, best
+of 5, three rounds, with the DuckDB 2.0.1 CLI (archive sha256 b676268b...5eca, `duckdb --version`
+v2.0.1 8d78114e90), took 240 to 253 ms against DuckDB's 101 to 110, 2.30x to 2.41x, at 1-minute
+loads of 5.30 to 6.25.
+
+**The profile** (`EXPLAIN ANALYZE`, load 5.75). Burrmill: the scan reads all 59.99M rows (no row
+filter: `row_pushdown_eval_time` 8 ns, `pushdown_rows_pruned` 0), `time_elapsed_scanning_total`
+1.91 s summed over its eight partitions, and the `ProgressiveFilterExec` above it takes 779 ms of
+CPU for 1.14M rows out; the partial aggregate takes 21 ms. DuckDB: the scan, with the same three
+filters in it, 1,139,264 rows out, 880 ms; the projection 20 ms. So the cost is the decode of four
+whole columns and then the filter over every row, not an operator past them, and not a row filter,
+which #453 showed costs more than it saves on a filter that keeps 1.9% scattered through every
+page. Reading `l_extendedprice` only for the kept rows needs the reader's selection to skip
+rows that are scattered, which is not in one reader schema's reach and is not tried here.
+
+**What was in the filter's reach.** Q6's `date '1994-01-01' + interval '1' year` arrives as a
+nanosecond timestamp, so the filter and the Parquet pruning predicate both read
+`CAST(l_shipdate AS Timestamp(ns)) < 788918400000000000`, a cast of every `l_shipdate` it meets
+(#453 left it as it was). With the SQL written as `date '1995-01-01'`, Q6 took 220 and 223 ms
+against 289 (load 3.97 to 5.75); the SQL is not edited.
+
+**The change.** `DateBounds` (`crates/burrmill/src/df/datebounds.rs`), an optimizer rule run last in
+each pass, rewrites a comparison of a `DATE` with a nanosecond timestamp that is a whole number of
+days as a comparison of dates, in a filter and in a scan's filters. A timestamp inside a day is
+left alone. Schema and scan are unchanged. `df_datebounds`
+(`crates/burrmill/tests/df_datebounds.rs`): `a_whole_day_bound_compares_dates_and_not_casts` fails
+with the rule off (the plan holds the cast) and passes with it; two more check the answer for all
+six comparisons and for a bound at noon.
+
+**Measured** 2026-12-06, the change (4e8748a) against f19371b, on the ThinkPad as above, 8 threads,
+2 GiB, no spill directory, best of 5, Burrmill and DuckDB in the same process, `QUERIES=6`. Every
+answer was the same as DuckDB's.
+
+| round | load before / after | DuckDB ms | before ms | ratio | load before / after | DuckDB ms | after ms | ratio |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | 5.30 / 5.83 | 101 | 243 | 2.41x | 4.77 / 5.03 | 109 | 215 | 1.97x |
+| 2 | 5.83 / 5.83 | 110 | 253 | 2.30x | 5.03 / 5.03 | 117 | 222 | 1.90x |
+| 3 | 5.83 / 6.25 | 103 | 240 | 2.33x | 5.03 / 5.35 | 116 | 219 | 1.89x |
+
+Q6 at SF10 went from 2.30x to 2.41x DuckDB 2.0.1 to 1.89x to 1.97x. What is left is the decode of
+`l_extendedprice` for 60M rows, of which 1.14M are kept, and the filter over all of them: the scan's
+1.9 s and the filter's 0.78 s of CPU against DuckDB's 0.88 s for both.
+
 ## Q11: one join for the groups and their total (#433)
 
 Q11 was the widest ratio at SF10 in the run of all 22 after #453, 3.89x. On 03ed088, with the DuckDB
@@ -637,6 +705,59 @@ was 9.39 at the start (00:08:24) and 9.92 at the end (00:09:38). All 21 answers 
 as DuckDB's, and Q21 was refused as above. The widest ratios were Q1 at 3.23x (1,012 ms against 313),
 Q5 at 3.15x, Q9 at 2.89x, Q4 at 2.88x and Q17 at 2.81x. Q18 was at 2.42x. At SF1, one run each at a
 load of 9.92, all 22 answers were the same as DuckDB's.
+
+## Q18 again: the `HAVING`'s groups filter the `orders` scan first (#472)
+
+#472 had Q18 at SF10 at 2.40x DuckDB 2.0.1 (the #485 comment). On main 9e842f3, Q18 alone at SF10,
+8 threads, 2 GiB, best of 5, three rounds, with the DuckDB 2.0.1 CLI (sha256 of its archive
+b676268b...5eca, `duckdb --version` v2.0.1 8d78114e90), took 735 to 750 ms against DuckDB's 354 to
+356, 2.07x to 2.12x. The load was 4.8 to 6.4 throughout, under 10.
+
+**The cause.** `EXPLAIN ANALYZE` of Q18 on 9e842f3 (load 5.89), with DuckDB's beside it
+([raw/q18-472-explain-burrmill-before.txt](raw/q18-472-explain-burrmill-before.txt),
+[raw/q18-472-explain-duckdb.txt](raw/q18-472-explain-duckdb.txt)):
+
+| Operator | Burrmill 9e842f3 | DuckDB 2.0.1 |
+|---|---|---|
+| `lineitem` aggregate, 59.99M rows to 15.00M groups | partial 1.97 s CPU, final 1.59 s | hash group-by, 1.76 s |
+| `orders` scan, 624 rows out | `row_pushdown_eval_time` 880 ms; reader 1.34 s | 430 ms |
+| `customer` join, 624 rows out | `elapsed_compute` 78 ms, build 1.50M rows | 110 ms |
+| `HAVING`'s filter, 624 of 15.00M | 39.6 ms | 30 ms |
+
+The `orders` scan held three dynamic filters in the order the joins reached it: the customer join's
+partitioned `CASE` over `o_custkey`, the groups' `o_orderkey` filter, and a top-k's. The reader
+evaluates them one after another, each over the rows the one before kept, so the `CASE` ran on all
+15M orders and the groups' filter, which keeps 624, ran after it (`pushdown_rows_pruned` 15.00M).
+The aggregate is left alone: its CPU is the larger figure, but the profile does not show it to be
+wrong, and no change to it is made here.
+
+**The change.** `StaticRowFilters` (`crates/burrmill/src/df/staticfilters.rs`), where it keeps a
+scan's row filter, now puts first the conjuncts whose dynamic filters all come from a small build
+side (a few rows, or a `HAVING`'s groups, the test it already uses), the others after in their own
+order. A scan whose conjuncts are in that order already is unchanged, and so is any scan whose
+filter it takes out of the reader. `a_havings_groups_filter_is_evaluated_before_a_larger_joins`
+(`crates/burrmill/tests/df_staticfilters.rs`) fails with the reorder off (the predicate starts with
+the `d` join's filter) and passes with it. After the change the `orders` scan's
+`row_pushdown_eval_time` was 80 ms against 880
+([raw/q18-472-explain-burrmill-after.txt](raw/q18-472-explain-burrmill-after.txt)).
+
+**Measured** 2026-12-06 on the change against 9e842f3, on the ThinkPad as above, 8 threads, 2 GiB,
+no spill directory, best of 5, Burrmill and DuckDB in the same process, `QUERIES=18`; each round's
+1-minute load is the one before and after it. Raw output in
+[raw/q18-472-before.txt](raw/q18-472-before.txt) and [raw/q18-472-after.txt](raw/q18-472-after.txt).
+The answer was the same as DuckDB's in all six runs.
+
+| round | load before / after | DuckDB ms | before ms | ratio | load before / after | DuckDB ms | after ms | ratio |
+|---:|---|---:|---:|---:|---|---:|---:|---:|
+| 1 | 5.45 / 5.77 | 356 | 750 | 2.11x | 4.82 / 6.06 | 348 | 623 | 1.79x |
+| 2 | 5.77 / 6.00 | 354 | 750 | 2.12x | 6.06 / 5.89 | 355 | 635 | 1.79x |
+| 3 | 6.00 / 6.40 | 356 | 735 | 2.07x | 5.89 / 5.96 | 359 | 631 | 1.76x |
+
+Q18 at SF10 went from 2.07x to 2.12x DuckDB 2.0.1 to 1.76x to 1.79x. What is left is the aggregate
+over `lineitem`, 3.6 s of CPU against DuckDB's 1.76 s, which a change here would have to be a
+faster group-by for. Run it as
+
+    QUERIES=18 DIR=sf10 THREADS=8 RUNS=5 DUCKDB=target/duckdb-2.0.1/duckdb DFCLI=$(which datafusion-cli) cargo run --release -p burrmill-bench -- tpch
 
 ## Q1: decimal arithmetic and sums without a check per row (#433)
 
@@ -1332,6 +1453,40 @@ With a spill directory and memory to spare (16 GiB) no query is slower than with
 of the three on all but Q3 and Q13, by up to 1,290 ms (Q5, against 1,001 at 16 GiB); it ran first
 and at the highest load, so that is not put down to the spill directory here.
 
+## Dictionary strings through a filter, part 1 (Q12 and Q16)
+
+A string column that a filter only compares stays a dictionary through it (`df/dictionary.rs`).
+The Parquet reader gives `Dictionary(Int32, Utf8)` for a dictionary-encoded column chunk, which is a
+key per row over the chunk's one dictionary, rather than a `Utf8View` per row. The filter evaluates
+each such conjunct once per dictionary entry and takes the answer by key, and a cast above the
+filter decodes the column for the rows that stay. It qualifies a column when every conjunct that
+reads it reads nothing else and is a comparison, `IN`, `IS NULL`, `NOT`, `AND`, `OR` or a `LIKE`
+without a leading wildcard. A column that a join's dynamic filter, another column's conjunct or an operator above reads gets values, as before.
+
+**Measured (SF10, 8 threads, `ENGINE=burrmill`, best of 7 per run, load 8.2 to 9.4, four runs
+each in alternating order, the same binary with the rule on and off):**
+
+| Q | rule off, ms | rule on, ms |
+|---|---|---|
+| 12 | 286, 285, 284, 282 | 305, 284, 282, 279 |
+| 16 | 104, 104, 110, 103 | 106, 98, 97, 99 |
+
+Q12 does not change, and Q16 is about 5% faster (104 to 98.5 ms in the medians), which is the size of
+the noise on this host. The first four runs, at load 16 to 20 and best of 5, had Q12 at 379, 399, 411
+with the rule on and 553, 367, 382 off (a first run at each, 629 and 769, left out as warm-up), and are put down to the load. What does move is the
+`lineitem` scan of Q12, in one `EXPLAIN ANALYZE` each: 1.10 s of `time_elapsed_processing` down to
+0.83 s (and `time_elapsed_scanning_total` 1.71 s to 1.26 s), summed over the partitions. The filter
+above it is 0.49 s against 0.52 s of `elapsed_compute`, because the three date comparisons and not
+`l_shipmode` are what it spends it on. A quarter of 1.1 s CPU over 8 threads is about 35 ms of the
+roughly 285 ms, and the time seen is inside that.
+
+Answers: Q12 and Q16 are the same as DuckDB's (the bench's bundled v1.5.4) in the run of both
+engines, rule on, on the binary of this change (load 19, best of 5).
+
+**Not done.** The rule does not look at a file's encoding: a column chunk that the writer fell
+back from dictionary encoding on is read by hashing each value, which costs more than a view. The
+SF10 files `tpchgen-cli` writes do not fall back on the columns here.
+
 ## Running it
 
     tpchgen-cli parquet -s 10 --parts 16 --output-dir sf10
@@ -1344,3 +1499,26 @@ DuckDB is that CLI: each answer comes back through a Parquet file it writes (a `
 
 The queries are DataFusion's own (`crates/burrmill-bench/tpch/`), with Q15's view written as a `WITH`
 for all three engines, because Burrmill serves queries only.
+
+## Q21 without the sort-merge join: the other supplier's min and max (#Q21-spill)
+
+Under a budget with a spill directory Q21's `EXISTS` and `NOT EXISTS` were sort-merge joins that
+sorted 60.0M and 37.9M `lineitem` rows and spilled 896 MiB in all. `OtherKeys`
+(`crates/burrmill/src/df/otherkeys.rs`) puts the `l2.l_suppkey <> l1.l_suppkey` to each order's
+smallest and largest `l_suppkey` instead, where `lineitem`'s files are proven in `l_orderkey`
+order, so the build sides are 15.0M and 13.75M rows streamed by `RunningGroupsExec`, and nothing
+spills (`most spilled` 0 MiB at SF10, 2 GiB budget, 8 threads, spill directory set).
+
+Measured 2026-12-08 on the shared ThinkPad host at a 1-minute load of 12 to 20, so the absolute
+times are inflated and the pairs, run alternately, are what compare. Best of 7, Burrmill before
+(main, 3d3fef2) then after, DuckDB 2.0.1 CLI in each row's process:
+
+| Round | before ms | after ms | DuckDB ms (before / after run) |
+|---|---:|---:|---:|
+| 1 | 3,435 | 1,421 | 872 / 965 |
+| 2 | 2,418 | 1,446 | 721 / 747 |
+| 3 | 2,395 | 2,130 | 745 / 998 |
+
+At a load of 7 to 9, two runs before the final rebuild: 1,252 and 1,398 ms after, against 2,043
+before and 640 to 690 for DuckDB. The answers are the same as DuckDB's at SF1 and SF10, and at SF1
+under a 256 MiB budget, which makes the rule apply there (before it, that statement was refused).

@@ -17,12 +17,16 @@ use parquet::file::properties::WriterProperties;
 
 struct Counting;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// The most `LIVE` has been since it was last reset to it: a sample taken in a batch callback can
+/// land after the scan has dropped what it held, so a statement is measured at its peak.
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(l) };
         if !p.is_null() {
-            LIVE.fetch_add(l.size(), Ordering::Relaxed);
+            let now = LIVE.fetch_add(l.size(), Ordering::Relaxed) + l.size();
+            PEAK.fetch_max(now, Ordering::Relaxed);
         }
         p
     }
@@ -33,7 +37,8 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
         let q = unsafe { System.realloc(p, l, new) };
         if !q.is_null() {
-            LIVE.fetch_add(new, Ordering::Relaxed);
+            let now = LIVE.fetch_add(new, Ordering::Relaxed) + new;
+            PEAK.fetch_max(now, Ordering::Relaxed);
             LIVE.fetch_sub(l.size(), Ordering::Relaxed);
         }
         q
@@ -155,7 +160,8 @@ fn a_scan_holds_its_segments_bookkeeping_inside_the_pool() {
         Ok(())
     })
     .unwrap();
-    let whole = *held.last().unwrap();
+    // The last batch can arrive after the scan has dropped its lists, so the whole is the most held.
+    let whole = *held.iter().max().unwrap();
     assert!(whole > SEGMENTS as usize * 1_024, "{whole}");
     // Opening a segment adds nothing that lasts: about 4.6 KB a segment before the fold.
     assert!(
@@ -225,27 +231,26 @@ fn a_scan_holds_its_segments_bookkeeping_inside_the_pool() {
     let recursive = |steps: usize| {
         let e = four(256 << 20);
         let base = LIVE.load(Ordering::Relaxed);
-        let (mut live, mut held) = (0usize, 0usize);
+        e.take_memory_peak();
+        PEAK.store(base, Ordering::Relaxed);
         e.sql_for_each(
             &format!(
                 "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT r.n + 1 FROM r, \
                  (SELECT count(*) AS c FROM t) s WHERE r.n < {steps} AND s.c > 0) \
                  SELECT max(n) AS m FROM r"
             ),
-            |_| {
-                live = LIVE
-                    .load(Ordering::Relaxed)
-                    .saturating_sub(base)
-                    .saturating_sub(e.footer_cache_bytes());
-                held = e.memory_reserved();
-                Ok(())
-            },
+            |_| Ok(()),
         )
         .unwrap();
+        let held = e.take_memory_peak();
+        let live = PEAK
+            .load(Ordering::Relaxed)
+            .saturating_sub(base)
+            .saturating_sub(e.footer_cache_bytes());
         (live, held)
     };
     let ((live2, held2), (live12, held12)) = (recursive(2), recursive(12));
-    let (live, held) = (live12 - live2, held12 - held2);
+    let (live, held) = (live12.abs_diff(live2), held12.abs_diff(held2));
     assert!(
         held.abs_diff(live) < OUTSIDE,
         "ten more steps charged {held} for {live} they held"

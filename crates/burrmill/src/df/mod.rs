@@ -16,6 +16,7 @@ use crate::error::{BurrmillError, Result};
 
 mod addresses;
 mod asof;
+mod batchrows;
 mod blobs;
 mod bound;
 mod cancel;
@@ -23,6 +24,7 @@ mod catalog;
 mod checked;
 mod compactviews;
 mod heldinput;
+mod opmetrics;
 pub use textfn::TextFunction;
 mod coercion;
 mod constants;
@@ -57,9 +59,12 @@ pub(crate) fn duck_dialect() -> dialect::Duck {
     dialect::Duck
 }
 mod buildside;
+mod cardinality;
 mod deterministic;
 mod receipt;
 pub use receipt::Receipt;
+mod datebounds;
+mod dictionary;
 mod distinct;
 mod distinctrows;
 mod doubles;
@@ -89,9 +94,13 @@ mod namedwindow;
 mod names;
 mod nestedorder;
 mod ordered_agg;
+mod otherkeys;
+mod prefetch;
 mod printf;
+mod progressive;
 mod rangebounds;
 mod rangejoin;
+mod recursivetypes;
 mod regr;
 mod requirements;
 mod rowcounts;
@@ -107,6 +116,7 @@ mod tables;
 mod temporal;
 mod textfiles;
 mod textlist;
+mod windowedge;
 #[cfg(not(target_arch = "wasm32"))]
 mod workers;
 pub use tables::duckdb_type;
@@ -123,6 +133,7 @@ mod wide;
 #[path = "generated/physical_planner.rs"]
 mod physical_planner;
 mod running;
+mod runninggroups;
 #[path = "generated/schema_equivalence.rs"]
 mod schema_equivalence;
 
@@ -1219,6 +1230,7 @@ fn scans(p: &Arc<dyn datafusion_physical_plan::ExecutionPlan>) -> Result<u64> {
         "OwnedSignedFoldExec" => 1,
         "ProjectionExec"
         | "FilterExec"
+        | "ProgressiveFilterExec"
         | "HashJoinExec"
         | "SortMergeJoinExec"
         | "CrossJoinExec"

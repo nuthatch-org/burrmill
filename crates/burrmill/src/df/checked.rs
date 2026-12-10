@@ -223,7 +223,20 @@ struct Groups<const N: usize> {
     sums: Vec<Wide<N>>,
     /// Doubles as the null tracker: a group that saw no value answers NULL.
     counts: Vec<u64>,
+    /// Batches `fold_narrow` summed in per-batch `i128` slots (see [`LOCAL_GROUPS`]).
+    local_batches: u64,
+    /// State rows `merge_batch` added with their slots prefetched (what the tests count).
+    #[cfg_attr(not(test), allow(dead_code))]
+    prefetched_rows: u64,
 }
+
+/// `fold_narrow`'s per-batch slot path: at most this many groups, at most this many rows, and every
+/// value under 2 to the power of this many bits, so a group's total of the batch is under
+/// 2^(100 + 26) and cannot leave an `i128`.
+const LOCAL_GROUPS: usize = 1024;
+const LOCAL_ROWS: usize = 1 << 26;
+const LOCAL_BITS: u32 = 100;
+const LANES: usize = 4;
 
 fn exec(msg: String) -> DataFusionError {
     DataFusionError::Execution(msg)
@@ -235,6 +248,8 @@ impl<const N: usize> Groups<N> {
             spec,
             sums: vec![],
             counts: vec![],
+            local_batches: 0,
+            prefetched_rows: 0,
         }
     }
 
@@ -384,6 +399,71 @@ impl<const N: usize> Groups<N> {
         keep: Option<arrow::buffer::BooleanBuffer>,
     ) -> Result<()> {
         let (sums, counts) = (&mut self.sums, &mut self.counts);
+        // Few groups and values narrow enough that no per-group total of this batch can leave an
+        // `i128`: add into plain `i128` and `u64` slots, then fold each group into its wide total
+        // once. The per-row work is one 128-bit add and one increment, not a multi-limb add with a
+        // sign check and a store of the whole total.
+        let wide = |v: T| -> i128 { v.into() };
+        if sums.len() <= LOCAL_GROUPS
+            && sums.len() <= values.len()
+            && values.len() <= LOCAL_ROWS
+            && values
+                .iter()
+                .fold(0u128, |m, &v| m | wide(v).unsigned_abs())
+                >> LOCAL_BITS
+                == 0
+        {
+            // Four sets of slots, rows dealt to them in turn: consecutive rows of one group then
+            // add to different slots, so no add waits on the store of the one before it.
+            let n = sums.len();
+            let mut local = vec![0i128; LANES * n];
+            let mut seen = vec![0u64; LANES * n];
+            match keep {
+                Some(k) if k.count_set_bits() != k.len() => {
+                    for (j, i) in k.set_indices().enumerate() {
+                        let slot = (j % LANES) * n + group_indices[i];
+                        local[slot] += wide(values[i]);
+                        seen[slot] += 1;
+                    }
+                }
+                _ => {
+                    let (vs, gs) = (
+                        values.chunks_exact(LANES),
+                        group_indices.chunks_exact(LANES),
+                    );
+                    let (vr, gr) = (vs.remainder(), gs.remainder());
+                    for (v, g) in vs.zip(gs) {
+                        for l in 0..LANES {
+                            let slot = l * n + g[l];
+                            local[slot] += wide(v[l]);
+                            seen[slot] += 1;
+                        }
+                    }
+                    for (&v, &g) in vr.iter().zip(gr) {
+                        local[g] += wide(v);
+                        seen[g] += 1;
+                    }
+                }
+            }
+            self.local_batches += 1;
+            for (slot, (&c, &t)) in seen.iter().zip(&local).enumerate() {
+                let g = slot % n;
+                if c > 0 {
+                    match sums[g].checked_add(Wide::from_i128(t)) {
+                        Some(s) => sums[g] = s,
+                        None => {
+                            return exec_err!(
+                                "{}: running total left {} bits",
+                                self.spec.name,
+                                N * 64
+                            );
+                        }
+                    }
+                    counts[g] += c;
+                }
+            }
+            return Ok(());
+        }
         let mut add = |g: usize, v: T| match sums[g].checked_add(Wide::from_i128(v.into())) {
             Some(s) => {
                 sums[g] = s;
@@ -573,20 +653,18 @@ impl<const N: usize> GroupsAccumulator for Groups<N> {
         let rows = group_indices
             .iter()
             .zip(sums.value_data().chunks_exact(Wide::<N>::BYTES))
-            .zip(counts.values().iter());
-        match sums.nulls() {
-            None => {
-                for ((&g, s), &c) in rows {
-                    self.fold(g, Wide::from_le(s), c)?;
-                }
+            .zip(counts.values().iter())
+            .enumerate();
+        let (sum_slots, count_slots) = (self.sums.as_ptr(), self.counts.as_ptr());
+        for (i, ((&g, s), &c)) in rows {
+            if let Some(&ahead) = group_indices.get(i + super::prefetch::AHEAD) {
+                super::prefetch::slot(sum_slots, ahead);
+                super::prefetch::slot(count_slots, ahead);
             }
-            Some(valid) => {
-                for (i, ((&g, s), &c)) in rows.enumerate() {
-                    if valid.is_valid(i) {
-                        self.fold(g, Wide::from_le(s), c)?;
-                    }
-                }
+            if sums.nulls().is_none_or(|valid| valid.is_valid(i)) {
+                self.fold(g, Wide::from_le(s), c)?;
             }
+            self.prefetched_rows += 1;
         }
         Ok(())
     }
@@ -696,6 +774,26 @@ fn validate_precision(a: &ArrayRef) -> Result<()> {
         _ => Ok(()),
     }
     .map_err(|e| super::errors::overflow(e.to_string()))
+}
+
+/// DuckDB's words for a decimal result that left its type: `Out of Range Error: Overflow in
+/// multiplication of DECIMAL(18,1) ...`, whichever of the kernel and the precision check saw it.
+fn decimal_overflow(op: Option<Operator>, t: &DataType, e: DataFusionError) -> DataFusionError {
+    let (DataType::Decimal128(p, s) | DataType::Decimal256(p, s)) = t else {
+        return e;
+    };
+    let what = match op {
+        Some(Operator::Plus) => "addition",
+        Some(Operator::Minus) => "subtract",
+        Some(Operator::Multiply) => "multiplication",
+        _ => return e,
+    };
+    let text = e.to_string();
+    // DataFusion's wrapper words stay below DuckDB's first line, as `errors.rs` keeps them.
+    let text = text.strip_prefix("External error: ").unwrap_or(&text);
+    super::errors::overflow(format!(
+        "Out of Range Error: Overflow in {what} of DECIMAL({p},{s})\n{text}"
+    ))
 }
 
 /// One operand of [`decimal128`]: a column's values, or a literal's on every row.
@@ -926,11 +1024,18 @@ impl ScalarUDFImpl for CheckedBinary {
                     (
                         Operator::Multiply,
                         DataType::Decimal128(_, s),
-                        DataType::Decimal128(p1, _),
-                        DataType::Decimal128(p2, _),
+                        DataType::Decimal128(p1, s1),
+                        DataType::Decimal128(p2, s2),
                     ) => {
-                        // Past the sum of the widths a product is an overflow, as in DuckDB.
-                        DataType::Decimal128((p1 + p2).min(Decimal128Type::MAX_PRECISION), *s)
+                        // Past the sum of the widths a product is an overflow, as in DuckDB. A
+                        // 64-bit operand times a 64-bit whole number multiplies in 64 bits there,
+                        // so that product keeps to that width as well.
+                        let max = if *p1 <= 18 && *p2 <= 18 && (*s1 == 0 || *s2 == 0) {
+                            18
+                        } else {
+                            Decimal128Type::MAX_PRECISION
+                        };
+                        DataType::Decimal128((p1 + p2).min(max), *s)
                     }
                     _ => t,
                 })
@@ -962,8 +1067,9 @@ impl ScalarUDFImpl for CheckedBinary {
                     }
                     _ => numeric::neg(&arrays[0]),
                 }
-                .map_err(super::errors::arithmetic)?;
-                validate_precision(&out)?;
+                .map_err(super::errors::arithmetic)
+                .and_then(|out| validate_precision(&out).map(|()| out))
+                .map_err(|e| decimal_overflow(self.op, args.return_field.data_type(), e))?;
                 out
             }
         };
@@ -971,7 +1077,7 @@ impl ScalarUDFImpl for CheckedBinary {
         let out = if out.data_type() == want {
             out
         } else {
-            let c = cast_with_options(
+            cast_with_options(
                 &out,
                 want,
                 &CastOptions {
@@ -979,9 +1085,9 @@ impl ScalarUDFImpl for CheckedBinary {
                     ..Default::default()
                 },
             )
-            .map_err(|e| super::errors::overflow(e.to_string()))?;
-            validate_precision(&c)?;
-            c
+            .map_err(|e| super::errors::overflow(e.to_string()))
+            .and_then(|c| validate_precision(&c).map(|()| c))
+            .map_err(|e| decimal_overflow(self.op, want, e))?
         };
         if all_scalar {
             Ok(ColumnarValue::Scalar(ScalarValue::try_from_array(&out, 0)?))
@@ -1456,6 +1562,8 @@ mod tests {
                 let mut fast = groups(ty.clone(), out.clone(), mode);
                 fast.grow(5);
                 assert!(fast.update_narrow(&values, &gi, f).unwrap().is_ok());
+                // Five groups over seven rows: the per-batch slot path ran.
+                assert_eq!(fast.local_batches, 1);
                 let mut slow = groups(ty.clone(), out, mode);
                 slow.grow(5);
                 let (mut sums, mut counts) = (slow.sums.clone(), slow.counts.clone());
@@ -1474,6 +1582,30 @@ mod tests {
                 );
             }
         }
+        // Values of 101 bits or more, or more groups than rows, take the multi-limb path, and the
+        // totals are the same: the wide path adds past 128 bits without refusing.
+        let big = 1i128 << 101;
+        let bigs: ArrayRef = Arc::new(
+            Decimal128Array::from(vec![Some(big), Some(big), Some(-3)])
+                .with_precision_and_scale(38, 0)
+                .unwrap(),
+        );
+        let mut g = groups(
+            DataType::Decimal128(38, 0),
+            DataType::Decimal128(38, 0),
+            Mode::Sum,
+        );
+        g.grow(2);
+        assert!(g.update_narrow(&bigs, &[0, 0, 1], None).unwrap().is_ok());
+        assert_eq!(g.local_batches, 0);
+        assert_eq!(g.sums[0], Wide::from_i128(2 * big));
+        assert_eq!(g.sums[1], Wide::from_i128(-3));
+        let mut g = groups(DataType::Int64, DataType::Decimal128(38, 0), Mode::Sum);
+        g.grow(4);
+        let two: ArrayRef = Arc::new(Int64Array::from(vec![1, 2]));
+        assert!(g.update_narrow(&two, &[0, 3], None).unwrap().is_ok());
+        assert_eq!(g.local_batches, 0);
+        assert_eq!((g.counts[0], g.counts[3]), (1, 1));
         let ints: ArrayRef = Arc::new(Int64Array::from(vec![Some(i64::MAX), Some(i64::MAX), None]));
         let mut g = groups(DataType::Int64, DataType::Decimal128(38, 0), Mode::Sum);
         g.grow(1);
@@ -1482,6 +1614,56 @@ mod tests {
         assert_eq!(g.counts[0], 2);
         let text: ArrayRef = Arc::new(arrow::array::StringArray::from(vec!["1"]));
         assert!(g.update_narrow(&text, &[0], None).is_none());
+    }
+
+    // Merging state rows into many groups prefetches each group's slots; the answers are the sums.
+    #[test]
+    fn merged_states_prefetch_their_slots_and_add_up() {
+        let (rows, n_groups) = (1000usize, 200usize);
+        let mut x = 12345u64;
+        let mut next = || {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            x >> 33
+        };
+        let sums: Vec<i128> = (0..rows).map(|_| i128::from(next()) - (1 << 30)).collect();
+        let counts: Vec<u64> = (0..rows).map(|_| next() % 5).collect();
+        let gi: Vec<usize> = (0..rows).map(|_| next() as usize % n_groups).collect();
+        let wide: Vec<Wide<2>> = sums.iter().map(|&v| Wide::from_i128(v)).collect();
+        let state = Groups::<2>::encode(&wide, counts.clone()).unwrap();
+        // Rows 7 and 8 are NULL sums and must add nothing.
+        let nulls = arrow::buffer::NullBuffer::from_iter((0..rows).map(|i| i != 7 && i != 8));
+        let fixed = state[0].as_fixed_size_binary();
+        let with_nulls: ArrayRef = Arc::new(
+            FixedSizeBinaryArray::try_new(
+                fixed.value_length(),
+                fixed.value_data().to_vec().into(),
+                Some(nulls),
+            )
+            .unwrap(),
+        );
+        let mut g = Groups::<2>::new(Spec {
+            mode: Mode::Sum,
+            name: "checked_sum",
+            in_ty: DataType::Int64,
+            out_ty: DataType::Decimal128(38, 0),
+            lenient: false,
+            hex: false,
+        });
+        g.merge_batch(&[with_nulls, state[1].clone()], &gi, n_groups)
+            .unwrap();
+        // Every row went through the prefetching loop.
+        assert_eq!(g.prefetched_rows, rows as u64);
+        let (mut want_sum, mut want_count) = (vec![0i128; n_groups], vec![0u64; n_groups]);
+        for i in (0..rows).filter(|&i| i != 7 && i != 8) {
+            want_sum[gi[i]] += sums[i];
+            want_count[gi[i]] += counts[i];
+        }
+        for k in 0..n_groups {
+            assert_eq!(g.sums[k], Wide::from_i128(want_sum[k]), "sum {k}");
+            assert_eq!(g.counts[k], want_count[k], "count {k}");
+        }
     }
 
     // #50: the least value at 128 bits was `i64::MIN >> (64 - 128)`.

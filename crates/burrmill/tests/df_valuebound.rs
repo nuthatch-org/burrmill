@@ -42,8 +42,9 @@ static ALLOC: Counting = Counting;
 const BUDGET: usize = 64 << 20;
 
 /// What a statement may hold past its pool: a refused call's inputs and the one value or batch a
-/// function may build before its result is checked.
-const SLACK: usize = 24 << 20;
+/// function may build before its result is checked. A budgeted batch is 8,192 rows, so a 4 KiB
+/// delimiter repeated on one is 32 MiB; 24 MiB covered that batch at 2,048 rows.
+const SLACK: usize = 48 << 20;
 
 /// The most the heap grew while `sql` ran, and what it answered.
 fn peak(

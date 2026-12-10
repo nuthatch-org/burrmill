@@ -1418,6 +1418,322 @@ impl ScalarUDFImpl for RegexpReplace {
     }
 }
 
+/// `round(x, n)` of a DOUBLE as DuckDB rounds it: half away from zero on the stored value, so a
+/// product that lands on a midpoint in floating point but sits below it exactly (`2.675`) rounds
+/// down; a precision past 22 keeps `x`, and one below -308 gives zero. DataFusion multiplies by
+/// `10^n` and divides back, which is NaN once `10^n` overflows. Anything but a DOUBLE with a
+/// precision goes to DataFusion's own.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct RoundDouble {
+    inner: Arc<ScalarUDF>,
+}
+
+impl RoundDouble {
+    pub fn udf(inner: Arc<ScalarUDF>) -> Arc<ScalarUDF> {
+        udf(Self { inner })
+    }
+}
+
+/// `x` rounded to `places` decimals, half away from zero as DuckDB does.
+fn round_double(x: f64, places: i64) -> f64 {
+    if !x.is_finite() || x == 0.0 || places > 22 {
+        return x;
+    }
+    if places < -308 {
+        return 0.0f64.copysign(x);
+    }
+    if places <= 0 {
+        let factor = 10f64.powi((-places) as i32);
+        if !factor.is_finite() {
+            return 0.0f64.copysign(x);
+        }
+        let r = (x / factor).round() * factor;
+        return if r == 0.0 { 0.0f64.copysign(x) } else { r };
+    }
+    let factor = 10f64.powi(places as i32);
+    let s = x * factor;
+    if !s.is_finite() || s.abs() >= 4.5e15 {
+        return x;
+    }
+    let frac = s.abs().fract();
+    let k = s.abs().trunc();
+    let up = if (frac - 0.5).abs() > 1e-6 {
+        frac > 0.5
+    } else {
+        // Near a midpoint the product may have been rounded onto it: read the stored value's
+        // exact digits instead. Rust prints a float's exact decimal expansion.
+        let text = format!("{:.1100}", x.abs());
+        let (_, fraction) = text.split_once('.').unwrap_or((&text, ""));
+        let digits = fraction.as_bytes();
+        let at = places as usize;
+        // Half or more of the unit in the last place kept rounds away from zero.
+        digits.get(at).is_some_and(|d| *d >= b'5')
+    };
+    let r = (k + if up { 1.0 } else { 0.0 }) / factor;
+    r.copysign(x)
+}
+
+impl ScalarUDFImpl for RoundDouble {
+    fn name(&self) -> &str {
+        "round"
+    }
+    fn aliases(&self) -> &[String] {
+        self.inner.aliases()
+    }
+    fn signature(&self) -> &Signature {
+        self.inner.signature()
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        self.inner.coerce_types(args)
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        self.inner.return_type(args)
+    }
+    fn return_field_from_args(
+        &self,
+        args: datafusion_expr::ReturnFieldArgs,
+    ) -> Result<arrow::datatypes::FieldRef> {
+        self.inner.return_field_from_args(args)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        if args.args.len() != 2 || args.args[0].data_type() != DataType::Float64 {
+            return self.inner.invoke_with_args(args);
+        }
+        let scalar = args
+            .args
+            .iter()
+            .all(|a| matches!(a, ColumnarValue::Scalar(_)));
+        let arrays = ColumnarValue::values_to_arrays(&args.args)?;
+        let x = arrays[0].as_primitive::<arrow::datatypes::Float64Type>();
+        let places = cast(&arrays[1], &DataType::Int64)?;
+        let places = places.as_primitive::<arrow::datatypes::Int64Type>();
+        let out: arrow::array::Float64Array = (0..x.len())
+            .map(|i| {
+                (!x.is_null(i) && !places.is_null(i))
+                    .then(|| round_double(x.value(i), places.value(i)))
+            })
+            .collect();
+        scalar_out(scalar, Arc::new(out))
+    }
+}
+
+/// `overlay(s PLACING r FROM n FOR k)`: a negative `k` is as if none were written, the length of
+/// `r`, where DataFusion counts it as it stands and keeps all of `s`.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct Overlay {
+    inner: Arc<ScalarUDF>,
+}
+
+impl Overlay {
+    pub fn udf(inner: Arc<ScalarUDF>) -> Arc<ScalarUDF> {
+        udf(Self { inner })
+    }
+}
+
+impl ScalarUDFImpl for Overlay {
+    fn name(&self) -> &str {
+        "overlay"
+    }
+    fn aliases(&self) -> &[String] {
+        self.inner.aliases()
+    }
+    fn signature(&self) -> &Signature {
+        self.inner.signature()
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        self.inner.coerce_types(args)
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        self.inner.return_type(args)
+    }
+    fn return_field_from_args(
+        &self,
+        args: datafusion_expr::ReturnFieldArgs,
+    ) -> Result<arrow::datatypes::FieldRef> {
+        self.inner.return_field_from_args(args)
+    }
+    fn invoke_with_args(&self, mut args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        if args.args.len() != 4 {
+            return self.inner.invoke_with_args(args);
+        }
+        let scalar = args
+            .args
+            .iter()
+            .all(|a| matches!(a, ColumnarValue::Scalar(_)));
+        let arrays = ColumnarValue::values_to_arrays(&args.args)?;
+        let kind = arrays[3].data_type().clone();
+        let count = cast(&arrays[3], &DataType::Int64)?;
+        let count = count.as_primitive::<arrow::datatypes::Int64Type>();
+        if !count.iter().any(|k| k.is_some_and(|k| k < 0)) {
+            return self.inner.invoke_with_args(args);
+        }
+        let replacement = cast(&arrays[1], &DataType::Utf8)?;
+        let replacement = replacement.as_string::<i32>();
+        let fixed: arrow::array::Int64Array = (0..count.len())
+            .map(|i| match count.is_null(i) {
+                true => None,
+                false if count.value(i) >= 0 => Some(count.value(i)),
+                false if replacement.is_null(i) => None,
+                false => Some(replacement.value(i).chars().count() as i64),
+            })
+            .collect();
+        let fixed = cast(&fixed, &kind)?;
+        let mut rest = arrays;
+        rest[3] = fixed;
+        args.args = rest.into_iter().map(ColumnarValue::Array).collect();
+        let out = self.inner.invoke_with_args(args)?;
+        match (scalar, out) {
+            (true, ColumnarValue::Array(a)) => {
+                Ok(ColumnarValue::Scalar(ScalarValue::try_from_array(&a, 0)?))
+            }
+            (_, out) => Ok(out),
+        }
+    }
+}
+
+/// `array_length(l, dim)`: a `dim` below 1 or past the nesting of `l` is an error, where
+/// DataFusion answers NULL.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct ArrayLength {
+    inner: Arc<ScalarUDF>,
+}
+
+impl ArrayLength {
+    pub fn udf(inner: Arc<ScalarUDF>) -> Arc<ScalarUDF> {
+        udf(Self { inner })
+    }
+}
+
+/// How many lists deep `t` goes.
+fn list_depth(t: &DataType) -> i64 {
+    match t {
+        DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _) => {
+            1 + list_depth(f.data_type())
+        }
+        _ => 0,
+    }
+}
+
+impl ScalarUDFImpl for ArrayLength {
+    fn name(&self) -> &str {
+        "array_length"
+    }
+    fn aliases(&self) -> &[String] {
+        self.inner.aliases()
+    }
+    fn signature(&self) -> &Signature {
+        self.inner.signature()
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        self.inner.coerce_types(args)
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        self.inner.return_type(args)
+    }
+    fn return_field_from_args(
+        &self,
+        args: datafusion_expr::ReturnFieldArgs,
+    ) -> Result<arrow::datatypes::FieldRef> {
+        self.inner.return_field_from_args(args)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        if args.args.len() == 2 {
+            let depth = list_depth(&args.args[0].data_type());
+            let dims = ColumnarValue::values_to_arrays(&args.args[1..])?.remove(0);
+            let dims = cast(&dims, &DataType::Int64)?;
+            for d in dims
+                .as_primitive::<arrow::datatypes::Int64Type>()
+                .iter()
+                .flatten()
+            {
+                if d < 1 || d > depth {
+                    return exec_err!(
+                        "Out of Range Error: array_length dimension '{d}' out of range (min: '1', max: '{depth}')"
+                    );
+                }
+            }
+        }
+        self.inner.invoke_with_args(args)
+    }
+}
+
+/// `split_part(s, d, n)`: an empty `d` splits between characters, so part `n` is the `n`th
+/// character; DataFusion finds no delimiter and keeps the whole string.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct SplitPart {
+    inner: Arc<ScalarUDF>,
+}
+
+impl SplitPart {
+    pub fn udf(inner: Arc<ScalarUDF>) -> Arc<ScalarUDF> {
+        udf(Self { inner })
+    }
+}
+
+impl ScalarUDFImpl for SplitPart {
+    fn name(&self) -> &str {
+        "split_part"
+    }
+    fn aliases(&self) -> &[String] {
+        self.inner.aliases()
+    }
+    fn signature(&self) -> &Signature {
+        self.inner.signature()
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        self.inner.coerce_types(args)
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        self.inner.return_type(args)
+    }
+    fn return_field_from_args(
+        &self,
+        args: datafusion_expr::ReturnFieldArgs,
+    ) -> Result<arrow::datatypes::FieldRef> {
+        self.inner.return_field_from_args(args)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        if args.args.len() != 3 {
+            return self.inner.invoke_with_args(args);
+        }
+        let arrays = ColumnarValue::values_to_arrays(&args.args)?;
+        let delim = cast(&arrays[1], &DataType::Utf8)?;
+        let delim = delim.as_string::<i32>();
+        if !delim.iter().any(|d| d == Some("")) {
+            return self.inner.invoke_with_args(args);
+        }
+        let scalar = args
+            .args
+            .iter()
+            .all(|a| matches!(a, ColumnarValue::Scalar(_)));
+        let text = cast(&arrays[0], &DataType::Utf8)?;
+        let text = text.as_string::<i32>();
+        let n = cast(&arrays[2], &DataType::Int64)?;
+        let n = n.as_primitive::<arrow::datatypes::Int64Type>();
+        let kind = args.return_field.data_type().clone();
+        let found = match self.inner.invoke_with_args(args)? {
+            ColumnarValue::Array(a) => a,
+            ColumnarValue::Scalar(s) => s.to_array_of_size(text.len())?,
+        };
+        let found = cast(&found, &DataType::Utf8)?;
+        let found = found.as_string::<i32>();
+        let mut b = StringBuilder::new();
+        for i in 0..text.len() {
+            if delim.is_null(i) || text.is_null(i) || n.is_null(i) || !delim.value(i).is_empty() {
+                b.append_option(found.is_valid(i).then(|| found.value(i)));
+                continue;
+            }
+            let part = usize::try_from(n.value(i))
+                .ok()
+                .filter(|n| *n >= 1)
+                .and_then(|n| text.value(i).chars().nth(n - 1));
+            b.append_value(part.map(String::from).unwrap_or_default());
+        }
+        let out = cast(&b.finish(), &kind)?;
+        scalar_out(scalar, out)
+    }
+}
+
 /// `sign(x)`: -1, 0 or 1 as a TINYINT, whatever the numeric type.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct Sign(Signature);
@@ -1602,6 +1918,14 @@ impl ScalarUDFImpl for ConcatWs {
     fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
         if args.len() < 2 {
             return plan_err!("concat_ws takes a separator and at least one value");
+        }
+        if let Some(t) = args.iter().find(|t| {
+            matches!(t,
+                DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _)
+                    if matches!(f.data_type(),
+                        DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(..)))
+        }) {
+            return plan_err!("Binder Error: concat_ws does not take nested lists, as in {t}");
         }
         let item = Arc::new(Field::new("item", DataType::Utf8, true));
         Ok(args

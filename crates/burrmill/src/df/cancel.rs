@@ -24,6 +24,8 @@ use arrow::record_batch::RecordBatch;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion_common::{DataFusionError, Result};
+use datafusion_datasource::file_scan_config::FileScanConfig;
+use datafusion_datasource::source::DataSourceExec;
 use datafusion_execution::{SendableRecordBatchStream, TaskContext};
 use datafusion_expr::ColumnarValue;
 use datafusion_physical_expr::PhysicalExpr;
@@ -35,7 +37,9 @@ use datafusion_physical_plan::joins::utils::JoinFilter;
 use datafusion_physical_plan::joins::{
     HashJoinExec, NestedLoopJoinExec, NestedLoopJoinExecBuilder,
 };
-use datafusion_physical_plan::metrics::Count;
+use datafusion_physical_plan::metrics::{Count, MetricsSet};
+
+use super::opmetrics::{Meter, Probe};
 use datafusion_physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion_physical_plan::{DisplayAs, DisplayFormatType, ExecutionPlan, PlanProperties};
 use datafusion_session::PhysicalOptimizerRule;
@@ -54,10 +58,18 @@ pub(super) struct CancelExec {
     opened: Option<Arc<super::catalog::Opened>>,
     /// A scan of rows in memory: its batches are cut to the statement's size as they are read.
     in_memory: bool,
+    meter: Meter,
 }
 
 /// A plan is made for one statement, so the first token set is the only one.
 type Slot = Arc<OnceLock<CancelToken>>;
+
+/// Whether `plan` is a file scan that must be read in the order its files were grouped.
+fn preserves_file_order(plan: &Arc<dyn ExecutionPlan>) -> bool {
+    plan.downcast_ref::<DataSourceExec>()
+        .and_then(|d| d.data_source().downcast_ref::<FileScanConfig>())
+        .is_some_and(|c| c.preserve_order)
+}
 
 /// The token of the statement `ctx` runs.
 pub(super) fn statement_token(ctx: &TaskContext) -> CancelToken {
@@ -81,6 +93,7 @@ impl CancelExec {
             cpu: None,
             opened: None,
             in_memory: false,
+            meter: Meter::default(),
         })
     }
 
@@ -92,6 +105,7 @@ impl CancelExec {
             cpu: None,
             opened: None,
             in_memory: true,
+            meter: Meter::default(),
         })
     }
 
@@ -106,6 +120,7 @@ impl CancelExec {
             cpu: Some(ScanCpu::default()),
             opened: Some(opened),
             in_memory: false,
+            meter: Meter::default(),
         })
     }
 }
@@ -142,6 +157,15 @@ impl ExecutionPlan for CancelExec {
     fn children(&self) -> Vec<&Arc<dyn ExecutionPlan>> {
         vec![&self.inner]
     }
+    /// A scan read in file order is a key range. Round-robin under it would split that range, so
+    /// the distribution pass must not add one to use the remaining threads.
+    fn benefits_from_input_partitioning(&self) -> Vec<bool> {
+        if preserves_file_order(&self.inner) {
+            vec![false]
+        } else {
+            vec![true]
+        }
+    }
     fn apply_expressions(
         &self,
         _f: &mut dyn FnMut(&Arc<dyn PhysicalExpr>) -> Result<TreeNodeRecursion>,
@@ -158,7 +182,11 @@ impl ExecutionPlan for CancelExec {
             cpu: self.cpu.clone(),
             opened: self.opened.clone(),
             in_memory: self.in_memory,
+            meter: Meter::default(),
         }))
+    }
+    fn metrics(&self) -> Option<MetricsSet> {
+        self.meter.snapshot()
     }
     // Passes a top-k's dynamic filter through, which would otherwise stop here short of the scan.
     fn gather_filters_for_pushdown(
@@ -204,9 +232,10 @@ impl ExecutionPlan for CancelExec {
             )?;
         }
         let rows = ctx.session_config().batch_size().max(1);
+        let probe = self.meter.probe(partition);
         let mut stream = self.inner.execute(partition, ctx)?;
         if self.in_memory {
-            stream = cut(stream, rows);
+            stream = cut(stream, rows, probe.clone());
         }
         if let Some(cpu) = self
             .cpu
@@ -219,9 +248,17 @@ impl ExecutionPlan for CancelExec {
             });
         }
         let schema = stream.schema();
+        let in_memory = self.in_memory;
         let checked = stream.map(move |item| {
+            let _t = probe.elapsed.timer();
             if token.is_cancelled() {
                 return Err(DataFusionError::Execution("cancelled".into()));
+            }
+            if let Ok(b) = &item {
+                if !in_memory {
+                    probe.read(b);
+                }
+                probe.put(b);
             }
             item
         });
@@ -231,16 +268,23 @@ impl ExecutionPlan for CancelExec {
 
 /// `stream` with each batch over `rows` handed on as copies of `rows` at a time, made as they are
 /// read. Copies, not slices: an operator holding a slice is charged its whole buffer.
-fn cut(stream: SendableRecordBatchStream, rows: usize) -> SendableRecordBatchStream {
+fn cut(stream: SendableRecordBatchStream, rows: usize, probe: Probe) -> SendableRecordBatchStream {
     let schema = stream.schema();
     let pieces = stream.flat_map(move |item| {
+        if let Ok(b) = &item {
+            probe.read(b);
+        }
+        let probe = probe.clone();
         let pieces: Box<dyn Iterator<Item = Result<RecordBatch>> + Send> = match item {
             Ok(b) if b.num_rows() > rows => {
                 Box::new((0..b.num_rows()).step_by(rows).map(move |at| {
                     let n = rows.min(b.num_rows() - at);
                     let indices =
                         arrow::array::UInt32Array::from_iter_values((at as u32)..((at + n) as u32));
-                    Ok(arrow::compute::take_record_batch(&b, &indices)?)
+                    let _t = probe.elapsed.timer();
+                    let piece = arrow::compute::take_record_batch(&b, &indices)?;
+                    probe.copied(piece.columns().iter().map(|c| c.as_ref()));
+                    Ok(piece)
                 }))
             }
             other => Box::new(std::iter::once(other)),
