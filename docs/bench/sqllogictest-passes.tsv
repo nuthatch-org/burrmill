@@ -3828,6 +3828,8 @@ test/sql/function/list/list_sort_interval.test	16
 test/sql/function/list/list_sort_interval.test	21
 test/sql/function/list/list_sort_interval.test	26
 test/sql/function/list/list_sort_interval.test	42
+test/sql/function/list/list_sort_interval.test	50
+test/sql/function/list/list_sort_interval.test	55
 test/sql/function/list/list_sort_interval.test	62
 test/sql/function/list/list_sort_interval.test	67
 test/sql/function/list/list_sort_interval.test	76
@@ -4753,9 +4755,11 @@ test/sql/function/string/test_pad.test	52
 test/sql/function/string/test_pad.test	55
 test/sql/function/string/test_pad.test	70
 test/sql/function/string/test_pad.test	74
+test/sql/function/string/test_pad.test	82
 test/sql/function/string/test_pad.test	86
 test/sql/function/string/test_pad.test	90
 test/sql/function/string/test_pad.test	94
+test/sql/function/string/test_pad.test	102
 test/sql/function/string/test_pad.test	106
 test/sql/function/string/test_pad.test	136
 test/sql/function/string/test_pad.test	141

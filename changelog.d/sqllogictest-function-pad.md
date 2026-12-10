@@ -1,0 +1,1 @@
+- `test/sql/function`: `lpad` and `rpad` with an empty fill that must pad are DuckDB's error ("Insufficient padding"), and the harness quotes a TIME, TIMESTAMP or INTERVAL inside a list or struct as DuckDB's cast does. On DuckDB v2.0.1's sqllogictest suite: pass 13099 -> 13103, wrong 132 -> 128, refused 7588 -> 7588, error 2688 -> 2688 (#420).
