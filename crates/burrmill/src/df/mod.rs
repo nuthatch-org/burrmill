@@ -24,6 +24,7 @@ mod catalog;
 mod checked;
 mod compactviews;
 mod heldinput;
+mod opmetrics;
 pub use textfn::TextFunction;
 mod coercion;
 mod constants;
