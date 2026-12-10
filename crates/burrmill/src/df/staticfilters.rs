@@ -41,9 +41,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use arrow::datatypes::DataType;
-use datafusion_common::Result;
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
+use datafusion_common::{ColumnStatistics, Result};
 use datafusion_datasource::file::FileSource;
 use datafusion_datasource::file_scan_config::{FileScanConfig, FileScanConfigBuilder};
 use datafusion_datasource::source::DataSourceExec;
@@ -53,7 +53,7 @@ use datafusion_physical_expr::expressions::{
     BinaryExpr, Column, DynamicFilterPhysicalExpr, Literal,
 };
 use datafusion_physical_expr::utils::{collect_columns, split_conjunction};
-use datafusion_physical_expr::{PhysicalExpr, conjunction};
+use datafusion_physical_expr::{AnalysisContext, PhysicalExpr, analyze, conjunction};
 use datafusion_physical_plan::ExecutionPlan;
 use datafusion_physical_plan::aggregates::AggregateExec;
 use datafusion_physical_plan::coalesce_partitions::CoalescePartitionsExec;
@@ -61,7 +61,6 @@ use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::HashJoinExec;
 use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_physical_plan::repartition::RepartitionExec;
-use datafusion_physical_plan::statistics::{StatisticsArgs, StatisticsContext};
 use datafusion_session::PhysicalOptimizerRule;
 
 use super::buildside::bytes_kept;
@@ -376,19 +375,10 @@ fn on_leading_sort(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPl
 /// Whether a scan the reader does not evaluate row by row should still evaluate its predicate in
 /// one pass, so the columns the predicate does not read decode only for the rows it keeps.
 ///
-/// That is when the scan reads such a column, the predicate holds no dynamic filter (nothing says
-/// what it will keep), and the footers' statistics put the share of rows it keeps at
-/// [`SINGLE_PASS_KEEPS`] or under. Above that the pass over the predicate's columns and the
+/// That is when the scan reads at least [`SINGLE_PASS_UNREAD`] such columns for each the predicate reads, and the footers' statistics put the share of rows
+/// the predicate's static conjuncts keep at [`SINGLE_PASS_KEEPS`] or under. Above that the pass over the predicate's columns and the
 /// selection it makes cost more than the decode they spare, as TPC-H Q1's 98% does.
 fn single_pass(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPlan>) -> bool {
-    let mut dynamic = false;
-    let _ = predicate.apply(|e| {
-        dynamic |= e.is::<DynamicFilterPhysicalExpr>();
-        Ok(TreeNodeRecursion::Continue)
-    });
-    if dynamic {
-        return false;
-    }
     let read: HashSet<String> = collect_columns(predicate)
         .into_iter()
         .map(|c| c.name().to_string())
@@ -401,31 +391,43 @@ fn single_pass(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPlan>)
     {
         return false;
     }
-    keeps(predicate, scan).is_some_and(|k| k <= SINGLE_PASS_KEEPS)
+    // A dynamic filter says nothing of what it will keep, so the estimate is of the rest. It
+    // joins the pass, where the columns it reads decode for every row, as they did read whole.
+    let fixed: Vec<Arc<dyn PhysicalExpr>> = split_conjunction(predicate)
+        .into_iter()
+        .filter(|c| dynamic_ids(c).is_empty())
+        .cloned()
+        .collect();
+    !fixed.is_empty() && keeps(&conjunction(fixed), scan).is_some_and(|k| k <= SINGLE_PASS_KEEPS)
 }
 
 /// The share of the scan's rows that `predicate` keeps, by the interval analysis `FilterExec`
 /// runs over the scan's column statistics. `None` when either has no row count.
 fn keeps(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPlan>) -> Option<f64> {
-    let ctx = StatisticsContext::new();
-    let args = StatisticsArgs::new();
-    let before = ctx
-        .compute(scan.as_ref(), &args)
-        .ok()?
-        .num_rows
-        .get_value()
-        .copied()?;
-    if before == 0 {
-        return None;
-    }
-    let filter = FilterExec::try_new(Arc::clone(predicate), Arc::clone(scan)).ok()?;
-    let after = ctx
-        .compute(&filter, &args)
-        .ok()?
-        .num_rows
-        .get_value()
-        .copied()?;
-    Some(after as f64 / before as f64)
+    let source = scan.downcast_ref::<DataSourceExec>()?.data_source();
+    let stats = source.partition_statistics(None).ok()?;
+    // The predicate's columns index the table, the statistics the scan's projection of it.
+    let table = Arc::clone(
+        source
+            .downcast_ref::<FileScanConfig>()?
+            .file_source()
+            .table_schema()
+            .table_schema(),
+    );
+    let projected = scan.schema();
+    let columns: Vec<ColumnStatistics> = table
+        .fields()
+        .iter()
+        .map(|f| {
+            projected
+                .index_of(f.name())
+                .ok()
+                .and_then(|i| stats.column_statistics.get(i).cloned())
+                .unwrap_or_else(ColumnStatistics::new_unknown)
+        })
+        .collect();
+    let context = AnalysisContext::try_from_statistics(&table, &columns).ok()?;
+    analyze(predicate, context, &table).ok()?.selectivity
 }
 
 /// A number, a date or time, or a boolean: a column whose rows decode at a fixed width.
