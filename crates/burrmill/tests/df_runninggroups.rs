@@ -361,3 +361,40 @@ fn a_rewritten_file_is_proved_again() {
         ]
     );
 }
+
+/// Keys that repeat four times each, over batches of 8,192 rows, so groups straddle batches. The
+/// boundaries come from the comparison kernels, not a row-by-row walk, and the answer is the hash
+/// aggregate's on one thread.
+#[test]
+fn groups_straddling_batches_are_found_by_the_kernels() {
+    let dir = tempfile::tempdir().unwrap();
+    let n = 40_003i64;
+    let k: Vec<i64> = (0..n).map(|i| i / 4).collect();
+    let v: Vec<i64> = (0..n).map(|i| i % 7).collect();
+    write(dir.path(), "a", k, v.clone());
+    let e = engine(dir.path(), 1);
+    let got = rows(&e, SQL);
+    assert_eq!(got.len(), (n as usize).div_ceil(4));
+    for (key, row) in got.iter().enumerate() {
+        let lo = key as i64 * 4;
+        let hi = (lo + 4).min(n);
+        let sum: i64 = (lo..hi).map(|i| i % 7).sum();
+        assert_eq!(
+            row,
+            &vec![key.to_string(), sum.to_string(), (hi - lo).to_string()]
+        );
+    }
+    let analyzed = rows(&e, &format!("EXPLAIN ANALYZE {SQL}"))
+        .into_iter()
+        .map(|r| r[1].clone())
+        .collect::<String>();
+    let line = analyzed
+        .lines()
+        .find(|l| l.contains("RunningGroupsExec"))
+        .unwrap_or_else(|| panic!("no RunningGroupsExec:\n{analyzed}"));
+    assert!(line.contains("row_batches=0"), "{line}");
+    assert!(
+        line.contains("kernel_batches=") && !line.contains("kernel_batches=0"),
+        "{line}"
+    );
+}

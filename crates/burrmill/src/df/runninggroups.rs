@@ -51,7 +51,9 @@ use datafusion_physical_expr::aggregate::AggregateFunctionExpr;
 use datafusion_physical_expr::expressions::Column;
 use datafusion_physical_plan::aggregates::{AggregateExec, AggregateMode};
 use datafusion_physical_plan::filter::FilterExec;
-use datafusion_physical_plan::metrics::{BaselineMetrics, ExecutionPlanMetricsSet, MetricsSet};
+use datafusion_physical_plan::metrics::{
+    BaselineMetrics, Count, ExecutionPlanMetricsSet, MetricBuilder, MetricsSet,
+};
 use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_physical_plan::repartition::RepartitionExec;
 use datafusion_physical_plan::stream::RecordBatchStreamAdapter;
@@ -923,12 +925,20 @@ impl ExecutionPlan for RunningGroupsExec {
             withhold: self.withhold[partition].clone(),
             saw_group: false,
             accs,
-            keys: vec![Vec::new(); self.key_count],
+            keys: self
+                .schema
+                .fields()
+                .iter()
+                .take(self.key_count)
+                .map(|f| arrow::array::new_empty_array(f.data_type()))
+                .collect(),
             held: Vec::new(),
             batch_size: context.session_config().batch_size().max(1),
             pending: std::collections::VecDeque::new(),
             reservation,
             baseline,
+            kernel_batches: MetricBuilder::new(&self.metrics).counter("kernel_batches", partition),
+            row_batches: MetricBuilder::new(&self.metrics).counter("row_batches", partition),
             gate: self.gate.clone(),
             ticket,
             merges,
@@ -978,12 +988,16 @@ struct RunningStream {
     withhold: Withhold,
     saw_group: bool,
     accs: Vec<Box<dyn GroupsAccumulator>>,
-    keys: Vec<Vec<ScalarValue>>,
+    /// The open groups' keys, one array per key column; the first `ngroups` rows are live.
+    keys: Vec<ArrayRef>,
     held: Vec<Held>,
     batch_size: usize,
     pending: std::collections::VecDeque<RecordBatch>,
     reservation: MemoryReservation,
     baseline: BaselineMetrics,
+    /// Batches whose group boundaries the comparison kernels found, and those compared row by row.
+    kernel_batches: Count,
+    row_batches: Count,
     gate: Option<Arc<Gate>>,
     ticket: Ticket,
     /// This partition combines the boundary groups once every range has checked in.
@@ -993,11 +1007,14 @@ struct RunningStream {
 
 impl RunningStream {
     fn ngroups(&self) -> usize {
-        self.keys.first().map(|c| c.len()).unwrap_or(0)
+        self.keys.first().map_or(0, |c| c.len())
     }
 
     fn key_at(&self, index: usize) -> Vec<ScalarValue> {
-        self.keys.iter().map(|c| c[index].clone()).collect()
+        self.keys
+            .iter()
+            .map(|c| ScalarValue::try_from_array(c, index).expect("a key column's value"))
+            .collect()
     }
 
     fn charge(&self) -> Result<()> {
@@ -1050,14 +1067,23 @@ impl RunningStream {
             });
         }
         let already = self.ngroups();
-        let (ids, added) = group_ids(&cols, already, &self.keys)?;
+        let (ids, added, by_row) = group_ids(&cols, already, &self.keys)?;
+        if by_row {
+            self.row_batches.add(1);
+        } else {
+            self.kernel_batches.add(1);
+        }
         let total = already + added[0].len();
         debug_assert_eq!(ids.len(), batch.num_rows());
         for (acc, (arg, filter)) in self.accs.iter_mut().zip(args.iter().zip(&filters)) {
             acc.update_batch(arg, &ids, filter.as_ref(), total)?;
         }
         for (col, more) in self.keys.iter_mut().zip(added) {
-            col.extend(more);
+            if col.is_empty() {
+                *col = more;
+            } else {
+                *col = arrow::compute::concat(&[col.as_ref(), more.as_ref()])?;
+            }
         }
         self.drain(true)?;
         self.charge()?;
@@ -1107,7 +1133,10 @@ impl RunningStream {
         for acc in &mut self.accs {
             states.push(acc.state(EmitTo::First(1))?);
         }
-        let key = self.keys.iter_mut().map(|c| c.remove(0)).collect();
+        let key = self.key_at(0);
+        for col in &mut self.keys {
+            *col = col.slice(1, col.len() - 1);
+        }
         self.held.push(Held { key, states });
         Ok(())
     }
@@ -1116,8 +1145,8 @@ impl RunningStream {
         self.saw_group = true;
         let mut columns = Vec::with_capacity(self.key_count + self.accs.len());
         for col in &mut self.keys {
-            let taken: Vec<_> = col.drain(..k).collect();
-            columns.push(ScalarValue::iter_to_array(taken)?);
+            columns.push(col.slice(0, k));
+            *col = col.slice(k, col.len() - k);
         }
         for acc in &mut self.accs {
             columns.push(acc.evaluate(EmitTo::First(k))?);
@@ -1166,61 +1195,77 @@ fn boolean(value: &ColumnarValue, rows: usize) -> Result<BooleanArray> {
         .ok_or_else(|| DataFusionError::Internal("an aggregate filter was not boolean".into()))
 }
 
-/// Group ids for `cols`, continuing `keys` when the first row repeats the open group.
+/// Group ids for `cols`, continuing `keys` when the first row repeats the open group, and the
+/// keys of the groups the batch opens, one array per column.
 fn group_ids(
     cols: &[ArrayRef],
     already: usize,
-    keys: &[Vec<ScalarValue>],
-) -> Result<(Vec<usize>, Vec<Vec<ScalarValue>>)> {
+    keys: &[ArrayRef],
+) -> Result<(Vec<usize>, Vec<ArrayRef>, bool)> {
     let n = cols.first().map(|c| c.len()).unwrap_or(0);
-    let mut ids = vec![0usize; n];
-    let mut added = vec![Vec::new(); cols.len()];
     if n == 0 {
-        return Ok((ids, added));
+        return Ok((Vec::new(), cols.to_vec(), false));
     }
     let continues = already > 0 && row_matches(cols, 0, keys, already - 1)?;
-    let mut next = if continues { already } else { already + 1 };
-    ids[0] = if continues { already - 1 } else { already };
+    // The rows after the first that start a group.
+    let (starts, by_row) = group_starts(cols, n)?;
+    let mut ids = Vec::with_capacity(n);
+    let mut id = if continues { already - 1 } else { already };
+    let mut at = 0;
+    let mut opens: Vec<u32> = Vec::with_capacity(starts.len() + 1);
     if !continues {
-        push_key(&mut added, cols, 0)?;
+        opens.push(0);
     }
-    for i in 1..n {
-        if rows_equal(cols, i, i - 1)? {
-            ids[i] = ids[i - 1];
-        } else {
-            ids[i] = next;
-            next += 1;
-            push_key(&mut added, cols, i)?;
-        }
+    for start in starts {
+        ids.resize(ids.len() + (start as usize - at), id);
+        at = start as usize;
+        id += 1;
+        opens.push(start);
     }
-    Ok((ids, added))
+    ids.resize(n, id);
+    let opens = arrow::array::UInt32Array::from(opens);
+    let added = cols
+        .iter()
+        .map(|c| arrow::compute::take(c.as_ref(), &opens, None).map_err(DataFusionError::from))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((ids, added, by_row))
 }
 
-fn push_key(added: &mut [Vec<ScalarValue>], cols: &[ArrayRef], row: usize) -> Result<()> {
-    for (out, col) in added.iter_mut().zip(cols) {
-        out.push(ScalarValue::try_from_array(col, row)?);
+/// The rows after the first whose key differs from the row before, in order.
+/// Whether any column had to be compared row by row comes second.
+fn group_starts(cols: &[ArrayRef], n: usize) -> Result<(Vec<u32>, bool)> {
+    let mut by_row = false;
+    let mut changed: Option<BooleanArray> = None;
+    for col in cols {
+        let later = col.slice(1, n - 1);
+        let earlier = col.slice(0, n - 1);
+        let differs = match arrow::compute::kernels::cmp::distinct(&later, &earlier) {
+            Ok(d) => d,
+            // A type the comparison kernels do not take: compare row by row.
+            Err(_) => {
+                by_row = true;
+                let mut out = Vec::with_capacity(n - 1);
+                for i in 1..n {
+                    out.push(!idx_eq(col, i, i - 1)?);
+                }
+                BooleanArray::from(out)
+            }
+        };
+        changed = Some(match changed {
+            None => differs,
+            Some(c) => arrow::compute::or(&c, &differs)?,
+        });
     }
-    Ok(())
+    let starts = changed
+        .map(|c| c.values().set_indices().map(|i| i as u32 + 1).collect())
+        .unwrap_or_default();
+    Ok((starts, by_row))
 }
 
-fn row_matches(
-    cols: &[ArrayRef],
-    row: usize,
-    keys: &[Vec<ScalarValue>],
-    index: usize,
-) -> Result<bool> {
+fn row_matches(cols: &[ArrayRef], row: usize, keys: &[ArrayRef], index: usize) -> Result<bool> {
     for (col, key) in cols.iter().zip(keys) {
         let v = ScalarValue::try_from_array(col, row)?;
-        if v != key[index] {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn rows_equal(cols: &[ArrayRef], a: usize, b: usize) -> Result<bool> {
-    for col in cols {
-        if !idx_eq(col, a, b)? {
+        if v != ScalarValue::try_from_array(key, index)? {
             return Ok(false);
         }
     }
