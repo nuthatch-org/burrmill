@@ -59,6 +59,7 @@ pub(crate) fn duck_dialect() -> dialect::Duck {
     dialect::Duck
 }
 mod buildside;
+mod cardinality;
 mod deterministic;
 mod receipt;
 pub use receipt::Receipt;

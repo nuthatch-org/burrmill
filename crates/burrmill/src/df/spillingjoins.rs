@@ -8,8 +8,13 @@
 //! statements may hold, every byte of it in `HashJoinInput`, with a spill directory set or not
 //! (#383).
 //!
-//! Statistics are off, so the rows a build side holds are unknown; the bytes its scans read from
-//! disk, every column, are known ([`super::smallinputs::bytes_read`]), and are a rough measure.
+//! A build side's rows are known only where the segments' footers count them; the bytes its scans
+//! read from disk, every column, are known ([`super::smallinputs::bytes_read`]), and are a rough
+//! measure. That is what this rule goes by, with one addition: an inner join whose build side
+//! [`super::buildside`] placed by the footers' row counts, which say it holds a fraction of the
+//! probe side's rows though its files are the larger, also fits when its counted rows at a guessed
+//! width are under the same limit ([`super::cardinality`]). Any other join is decided by the bytes
+//! alone, as before the counts existed.
 //! At SF10 Q21's `orders` side, 647 MB of files filtered to one column, is built in 192 MB
 //! (`build_mem_used`), and Q18's, the same files at four columns unfiltered, in 193 MB in each of
 //! eight partitions. So a build side whose files hold more than half the statement pool, or that
@@ -75,10 +80,16 @@ impl SpillingJoins {
         }
     }
 
-    fn fits(&self, build: &Arc<dyn ExecutionPlan>) -> bool {
+    /// Whether the build side of a join also fits by the rows the footers give it
+    /// ([`super::cardinality`]) at a guessed width, `counted` where [`super::buildside`] placed it
+    /// by those rows.
+    fn fits(&self, build: &Arc<dyn ExecutionPlan>, counted: bool) -> bool {
         few_rows(build)
             || grouped(build)
             || measure(build, &kept).is_some_and(|b| b <= self.build_bytes)
+            || counted
+                && super::cardinality::estimate(build)
+                    .is_some_and(|e| e.stats && e.bytes(build) <= self.build_bytes)
     }
 }
 
@@ -129,7 +140,10 @@ impl PhysicalOptimizerRule for SpillingJoins {
             let Some(j) = p.downcast_ref::<HashJoinExec>() else {
                 return Ok(Transformed::no(p));
             };
-            if j.null_aware || j.on().is_empty() || self.fits(j.left()) {
+            if j.null_aware
+                || j.on().is_empty()
+                || self.fits(j.left(), super::buildside::built_by_rows(j))
+            {
                 return Ok(Transformed::no(p));
             }
             let smj: Arc<dyn ExecutionPlan> = Arc::new(SortMergeJoinExec::try_new(

@@ -66,6 +66,13 @@
 //! third of `lineitem`'s 2.55 GB, so its semi join stayed partitioned. Once
 //! [`super::havinggroups`] joins those groups to the orders in its place, that guess built the join
 //! on all 15M orders and their customers, and the statement was refused under 2 GiB (#433).
+//!
+//! Where the footers' statistics give both sides' rows ([`super::cardinality`]), a side estimated
+//! at a [`MARGIN`]th of the other's rows or less is built on though the bytes and the guess did not
+//! choose it ([`larger_by_rows`]); at a [`COLLECT_BELOW`]th the join is collected too. TPC-H Q8 at
+//! SF10 built on 4.56M orders (223 MB) to probe 122.4K `lineitem` rows; the footers' row counts and
+//! the `p_type` dictionary's 150 values put the `lineitem` side at 400K. An estimate with a guess in
+//! it, or an operator it cannot read, leaves the choice as it was.
 
 use std::sync::Arc;
 
@@ -280,6 +287,51 @@ fn fixed_width_only(p: &Arc<dyn ExecutionPlan>) -> bool {
     })
 }
 
+/// Whether `build` is the larger side by the rows the footers' statistics say each side gives, and
+/// whether the smaller is [`COLLECT_BELOW`] times smaller, enough to collect the join; `None`
+/// unless both estimates are from statistics alone, or when the two are within [`MARGIN`] of each
+/// other.
+fn larger_by_rows(
+    build: &Arc<dyn ExecutionPlan>,
+    probe: &Arc<dyn ExecutionPlan>,
+) -> Option<(bool, bool)> {
+    let (b, p) = (
+        super::cardinality::estimate(build)?,
+        super::cardinality::estimate(probe)?,
+    );
+    if !(b.stats && p.stats) {
+        return None;
+    }
+    if p.rows * MARGIN <= b.rows {
+        Some((true, p.rows * COLLECT_BELOW <= b.rows))
+    } else if b.rows * MARGIN <= p.rows {
+        Some((false, b.rows * COLLECT_BELOW <= p.rows))
+    } else {
+        None
+    }
+}
+
+/// Whether the footers' row counts, and not the bytes read or the guess, put `j`'s build side where
+/// it is: an inner join that [`BuildOnSmaller`] could swap, whose build side the counts say reads at
+/// least [`MARGIN`] times fewer rows than its probe side while the bytes or the guess call it the
+/// larger. The rule decides that way for such a join, swapping it or keeping its side, so it is
+/// derived again here and no marker is kept on the plan.
+pub(super) fn built_by_rows(j: &HashJoinExec) -> bool {
+    *j.join_type() == JoinType::Inner
+        && !j.null_aware
+        && matches!(larger_by_rows(j.left(), j.right()), Some((false, _)))
+        && builds_larger(j.left(), j.right()).0
+}
+
+/// How many times fewer rows than its build side a probe side must be estimated to give, from
+/// statistics, for the join to build on the probe side instead.
+const MARGIN: f64 = 4.0;
+
+/// How many times fewer rows the new build side must be estimated to give than the new probe side
+/// for the swapped join to be collected: its dynamic filter on the probe's scan is then one hash
+/// lookup and not the repartition `CASE` of [`filtered_far_smaller`].
+const COLLECT_BELOW: f64 = 8.0;
+
 /// Whether `build` is the larger side, and whether a guess said so against the bytes read: by the
 /// bytes each reads, unless [`bytes_kept`] guesses one under an eighth of the other. One constant
 /// can be five times off, `o_orderstatus = 'F'` keeping half the orders and not a tenth; with the
@@ -308,7 +360,7 @@ fn builds_larger(build: &Arc<dyn ExecutionPlan>, probe: &Arc<dyn ExecutionPlan>)
 /// [`kept`] guesses that filter keeps; `None` if a scan cannot be measured.
 pub(super) fn bytes_kept(p: &Arc<dyn ExecutionPlan>) -> Option<u64> {
     if let Some(f) = p.downcast_ref::<FilterExec>() {
-        let groups = if having(f.input()) {
+        let groups = if having_of(f.input()) {
             HAVING_GROUPS
         } else {
             1.0
@@ -334,7 +386,7 @@ const HAVING_GROUPS: f64 = EQUAL;
 
 /// Whether `p`, the input of a filter, is an aggregate with groups that the filter is the `HAVING`
 /// of: its final step, whose rows are the groups.
-fn having(p: &Arc<dyn ExecutionPlan>) -> bool {
+pub(super) fn having_of(p: &Arc<dyn ExecutionPlan>) -> bool {
     p.downcast_ref::<AggregateExec>()
         .is_some_and(|a| !a.group_expr().is_empty() && !matches!(a.mode(), AggregateMode::Partial))
 }
@@ -359,7 +411,10 @@ pub(super) fn kept(predicate: &Arc<dyn PhysicalExpr>) -> f64 {
     share
 }
 
-fn split_and<'a>(e: &'a Arc<dyn PhysicalExpr>, out: &mut Vec<&'a Arc<dyn PhysicalExpr>>) {
+pub(super) fn split_and<'a>(
+    e: &'a Arc<dyn PhysicalExpr>,
+    out: &mut Vec<&'a Arc<dyn PhysicalExpr>>,
+) {
     match e.as_ref().downcast_ref::<BinaryExpr>() {
         Some(b) if *b.op() == Operator::And => {
             split_and(b.left(), out);
@@ -404,6 +459,11 @@ fn constant(e: &Arc<dyn PhysicalExpr>) -> bool {
 
 const EQUAL: f64 = 0.1;
 const RANGE: f64 = 1.0 / 3.0;
+
+/// The share one conjunct is guessed to keep; everything where it cannot say.
+pub(super) fn kept_conjunct(e: &Arc<dyn PhysicalExpr>) -> f64 {
+    kept_one(e).unwrap_or(1.0)
+}
 
 /// The share one conjunct is guessed to keep, or `None` where it cannot say.
 fn kept_one(e: &Arc<dyn PhysicalExpr>) -> Option<f64> {
@@ -480,6 +540,14 @@ impl PhysicalOptimizerRule for BuildOnSmaller {
                 return Ok(Transformed::no(p));
             }
             let (swap, guessed) = builds_larger(j.left(), j.right());
+            // The rows the footers count decide where they say the other side builds, and that side
+            // is collected where it is far smaller. Where they agree with the bytes and the guess,
+            // those go on as before.
+            let counted = match larger_by_rows(j.left(), j.right()) {
+                Some((by_rows, collect)) if by_rows != swap => Some(collect),
+                _ => None,
+            };
+            let swap = if counted.is_some() { !swap } else { swap };
             if !swap
                 && *j.join_type() == JoinType::Inner
                 && *j.partition_mode() == PartitionMode::Partitioned
@@ -493,6 +561,11 @@ impl PhysicalOptimizerRule for BuildOnSmaller {
                 (j.left(), j.right())
             };
             let mode = match j.partition_mode() {
+                PartitionMode::Partitioned
+                    if *j.join_type() == JoinType::Inner && counted == Some(true) =>
+                {
+                    PartitionMode::CollectLeft
+                }
                 PartitionMode::Partitioned if guessed && *j.join_type() == JoinType::Inner => {
                     PartitionMode::CollectLeft
                 }

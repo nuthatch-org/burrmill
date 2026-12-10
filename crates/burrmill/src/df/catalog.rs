@@ -903,6 +903,12 @@ pub struct SegmentTable {
     groups: usize,
     url: ObjectStoreUrl,
     lowercase: HashSet<String>,
+    /// What the footers say of the whole table, read on the first scan. The segments of a listing
+    /// are sealed and never rewritten, so it stays right for as long as the listing does.
+    statistics: std::sync::OnceLock<datafusion_common::Statistics>,
+    /// A column's distinct values as its first row groups' dictionaries hold them, read for a
+    /// column a filter names; `None` where a chunk is not dictionary encoded.
+    distinct: std::sync::Mutex<HashMap<String, Option<usize>>>,
 }
 
 impl SegmentTable {
@@ -940,7 +946,235 @@ impl SegmentTable {
                 ObjectStoreUrl::local_filesystem()
             },
             lowercase: table.lowercase.iter().cloned().collect(),
+            statistics: std::sync::OnceLock::new(),
+            distinct: std::sync::Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The table's row count and each column's range and null count, merged over every segment's
+    /// footer, which a scan reads in any case. A column is exact where every segment's footer is.
+    /// `None` where a footer cannot be read, so that the scan, which will meet the same error,
+    /// says so, and the plan stays as it was without statistics.
+    async fn footer_statistics(
+        &self,
+        store: &Arc<dyn object_store::ObjectStore>,
+        footers: &Arc<FileMetadataCache>,
+    ) -> Option<datafusion_common::Statistics> {
+        use datafusion_common::Statistics;
+        use datafusion_common::stats::ColumnStatistics;
+        use datafusion_datasource_parquet::metadata::DFParquetMetadata;
+        use futures::StreamExt;
+
+        if let Some(known) = self.statistics.get() {
+            return Some(known.clone());
+        }
+        let files = &self.listed.located;
+        if files.is_empty() {
+            return None;
+        }
+        let schema = &self.file_schema;
+        let mut merged: Option<Statistics> = None;
+        let (store, footers) = (store.as_ref(), footers);
+        let metas: Vec<object_store::ObjectMeta> =
+            files.iter().map(|f| f.object_meta.clone()).collect();
+        let mut reads = futures::stream::iter(metas)
+            .map(|meta| async move {
+                let meta = DFParquetMetadata::new(store, &meta)
+                    .with_file_metadata_cache(Some(Arc::clone(footers)))
+                    .with_page_index_policy(Some(parquet::file::metadata::PageIndexPolicy::Skip))
+                    .fetch_metadata()
+                    .await?;
+                DFParquetMetadata::statistics_from_parquet_metadata(&meta, schema)
+            })
+            .buffer_unordered(FOOTERS_IN_FLIGHT);
+        while let Some(read) = reads.next().await {
+            let one = read.ok()?;
+            // A footer may type a column as the table does not (widened integers), and a range of
+            // another type would mislead whatever read it.
+            let typed = one.column_statistics.len() == schema.fields().len()
+                && one
+                    .column_statistics
+                    .iter()
+                    .zip(schema.fields())
+                    .all(|(c, f)| {
+                        [c.min_value.get_value(), c.max_value.get_value()]
+                            .into_iter()
+                            .flatten()
+                            .all(|v| v.is_null() || v.data_type() == *f.data_type())
+                    });
+            let one = if typed {
+                one
+            } else {
+                let mut cleared = one;
+                cleared.column_statistics =
+                    vec![ColumnStatistics::new_unknown(); schema.fields().len()];
+                cleared
+            };
+            // A footer's range leaves out the NaNs of a float column, which DataFusion and DuckDB
+            // both order above every number, so an aggregate answered from the range would not
+            // match; an inexact range is only ever read as an estimate.
+            let mut one = one;
+            for (c, f) in one.column_statistics.iter_mut().zip(schema.fields()) {
+                if f.data_type().is_floating() {
+                    c.min_value = std::mem::take(&mut c.min_value).to_inexact();
+                    c.max_value = std::mem::take(&mut c.max_value).to_inexact();
+                }
+            }
+            merged = Some(match merged {
+                None => one,
+                Some(acc) => Statistics::try_merge_iter([&acc, &one], schema).ok()?,
+            });
+        }
+        let mut stats = merged?;
+        // The scan's statistics cover its partition columns, whose values the footers do not hold.
+        stats.column_statistics.extend(
+            self.partitions
+                .iter()
+                .map(|_| ColumnStatistics::new_unknown()),
+        );
+        let _ = self.statistics.set(stats.clone());
+        Some(stats)
+    }
+
+    /// Sets `distinct_count` (inexact) on each column `filters` name whose dictionaries say.
+    /// A dictionary page's header holds its value count, one small range read; the largest over
+    /// the first row group of the first [`DICTIONARY_FILES`] segments is a lower bound of the
+    /// column's distinct values, and exact for a column of few values such as `p_type`.
+    async fn with_distinct(
+        &self,
+        stats: &mut datafusion_common::Statistics,
+        filters: &[Expr],
+        store: &Arc<dyn object_store::ObjectStore>,
+        footers: &Arc<FileMetadataCache>,
+    ) {
+        use datafusion_common::stats::Precision;
+        use datafusion_datasource_parquet::metadata::DFParquetMetadata;
+
+        let mut wanted: Vec<String> = Vec::new();
+        for f in filters {
+            for c in f.column_refs() {
+                if !wanted.contains(&c.name) {
+                    wanted.push(c.name.clone());
+                }
+            }
+        }
+        for name in wanted {
+            let Ok(i) = self.file_schema.index_of(&name) else {
+                continue;
+            };
+            let cached = self
+                .distinct
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&name).copied());
+            let ndv = match cached {
+                Some(known) => known,
+                None => {
+                    let mut best: Option<usize> = None;
+                    let mut all = true;
+                    for file in self.listed.located.iter().take(DICTIONARY_FILES) {
+                        let meta = DFParquetMetadata::new(store.as_ref(), &file.object_meta)
+                            .with_file_metadata_cache(Some(Arc::clone(footers)))
+                            .with_page_index_policy(Some(
+                                parquet::file::metadata::PageIndexPolicy::Skip,
+                            ))
+                            .fetch_metadata()
+                            .await;
+                        let chunk = meta.ok().and_then(|m| {
+                            m.row_groups().first().and_then(|g| {
+                                g.columns()
+                                    .iter()
+                                    .find(|c| c.column_path().string() == name)
+                                    .cloned()
+                            })
+                        });
+                        let n = match chunk.as_ref().and_then(|c| c.dictionary_page_offset()) {
+                            Some(off) if off >= 0 => {
+                                dictionary_values(store, &file.object_meta.location, off as u64)
+                                    .await
+                            }
+                            _ => None,
+                        };
+                        match n {
+                            Some(n) => best = Some(best.map_or(n, |b| b.max(n))),
+                            None => {
+                                all = false;
+                                break;
+                            }
+                        }
+                    }
+                    let found = if all { best } else { None };
+                    if let Ok(mut m) = self.distinct.lock() {
+                        m.insert(name.clone(), found);
+                    }
+                    found
+                }
+            };
+            if let (Some(n), Some(c)) = (ndv, stats.column_statistics.get_mut(i)) {
+                c.distinct_count = Precision::Inexact(n);
+            }
+        }
+    }
+}
+
+/// How many of a table's first segments `SegmentTable::with_distinct` reads a dictionary page from.
+const DICTIONARY_FILES: usize = 4;
+
+/// The value count in the header of the dictionary page at `offset`.
+async fn dictionary_values(
+    store: &Arc<dyn object_store::ObjectStore>,
+    path: &object_store::path::Path,
+    offset: u64,
+) -> Option<usize> {
+    use object_store::ObjectStoreExt;
+    let bytes = store.get_range(path, offset..offset + 64).await.ok()?;
+    parse_dictionary_values(&bytes)
+}
+
+/// The `num_values` of a Thrift compact `PageHeader` that holds a `DictionaryPageHeader` (field 7,
+/// whose field 1 it is); `None` on anything else.
+fn parse_dictionary_values(b: &[u8]) -> Option<usize> {
+    fn varint(b: &[u8], at: &mut usize) -> Option<u64> {
+        let (mut v, mut shift) = (0u64, 0);
+        loop {
+            let x = *b.get(*at)?;
+            *at += 1;
+            v |= u64::from(x & 0x7f) << shift;
+            if x & 0x80 == 0 {
+                return Some(v);
+            }
+            shift += 7;
+            if shift > 63 {
+                return None;
+            }
+        }
+    }
+    let zigzag = |v: u64| (v >> 1) as i64 ^ -((v & 1) as i64);
+    let (mut at, mut id, mut inner_id, mut inside) = (0, 0i32, 0i32, false);
+    loop {
+        let h = *b.get(at)?;
+        at += 1;
+        if h == 0 {
+            return None;
+        }
+        let (delta, kind) = (i32::from(h >> 4), h & 0x0f);
+        let field = if inside { &mut inner_id } else { &mut id };
+        *field = if delta == 0 {
+            zigzag(varint(b, &mut at)?) as i32
+        } else {
+            *field + delta
+        };
+        match kind {
+            // i16, i32, i64: a zigzag varint.
+            4..=6 => {
+                let v = zigzag(varint(b, &mut at)?);
+                if inside && inner_id == 1 {
+                    return usize::try_from(v).ok();
+                }
+            }
+            12 if !inside && id == 7 => inside = true,
+            _ => return None,
+        }
     }
 }
 
@@ -991,6 +1225,10 @@ impl TableProvider for SegmentTable {
         // A footer cache is read only through this factory; a limit on the cache manager alone
         // leaves every statement reading every footer again (burrmill#98).
         let footers = footers_for(&url, state.runtime_env());
+        let mut stats = self.footer_statistics(&store, &footers).await;
+        if let Some(stats) = stats.as_mut() {
+            self.with_distinct(stats, filters, &store, &footers).await;
+        }
         let table_schema = datafusion_datasource::TableSchema::builder(self.file_schema.clone())
             .with_table_partition_cols(self.partitions.clone())
             .build();
@@ -1025,7 +1263,7 @@ impl TableProvider for SegmentTable {
             groups[i % n].push(f.clone());
         }
         let file_source: Arc<dyn FileSource> = Arc::new(source);
-        let cfg = FileScanConfigBuilder::new(url, file_source)
+        let mut cfg = FileScanConfigBuilder::new(url, file_source)
             .with_file_groups(groups.into_iter().map(FileGroup::new).collect())
             .with_projection_indices(projection.cloned())?
             .with_limit(limit)
@@ -1035,8 +1273,11 @@ impl TableProvider for SegmentTable {
                 state.runtime_env().memory_pool.memory_limit(),
                 state.config().target_partitions(),
                 state.config().batch_size(),
-            )))
-            .build();
+            )));
+        if let Some(stats) = stats {
+            cfg = cfg.with_statistics(stats);
+        }
+        let cfg = cfg.build();
         Ok(super::cancel::CancelExec::wrap_scan(
             DataSourceExec::from_data_source(cfg),
             opened,
@@ -1209,5 +1450,22 @@ mod tests {
         assert_eq!(pool.reserved(), 3_000);
         drop(opened);
         assert_eq!(pool.reserved(), 0);
+    }
+}
+
+#[cfg(test)]
+mod dictionary_header {
+    use super::parse_dictionary_values;
+
+    #[test]
+    fn reads_num_values() {
+        // type=DICTIONARY_PAGE(2), sizes, then field 7 { num_values=150, encoding=PLAIN, ... }
+        let h = [
+            0x15, 0x04, 0x15, 0xc8, 0x03, 0x15, 0xc8, 0x03, 0x4c, 0x15, 0xac, 0x02, 0x15, 0x00,
+            0x00, 0x00,
+        ];
+        assert_eq!(parse_dictionary_values(&h), Some(150));
+        assert_eq!(parse_dictionary_values(&[0x15, 0x00]), None);
+        assert_eq!(parse_dictionary_values(&[]), None);
     }
 }
