@@ -559,6 +559,10 @@ test/sql/aggregate/aggregates/test_stddev.test	140
 test/sql/aggregate/aggregates/test_stddev.test	148
 test/sql/aggregate/aggregates/test_stddev.test	153
 test/sql/aggregate/aggregates/test_stddev.test	158
+test/sql/aggregate/aggregates/test_stddev.test	164
+test/sql/aggregate/aggregates/test_stddev.test	169
+test/sql/aggregate/aggregates/test_stddev.test	174
+test/sql/aggregate/aggregates/test_stddev.test	179
 test/sql/aggregate/aggregates/test_stddev.test	185
 test/sql/aggregate/aggregates/test_string_agg_big.test	11
 test/sql/aggregate/aggregates/test_string_agg_big.test	14
@@ -2248,6 +2252,8 @@ test/sql/cte/cte_inlining_empty_result.test	5
 test/sql/cte/cte_inlining_empty_result.test	8
 test/sql/cte/cte_inlining_empty_result.test	11
 test/sql/cte/cte_inlining_empty_result.test	14
+test/sql/cte/cte_inlining_empty_result.test	32
+test/sql/cte/cte_inlining_empty_result.test	37
 test/sql/cte/cte_inlining_empty_result.test	42
 test/sql/cte/cte_null_values.test	5
 test/sql/cte/cte_on_conflict_issue.test	5
@@ -9813,7 +9819,9 @@ test/sql/types/bignum/test_bignum_float_string_cast.test	26
 test/sql/types/bignum/test_bignum_float_string_cast.test	31
 test/sql/types/bignum/test_bignum_float_string_cast.test	36
 test/sql/types/bignum/test_bignum_from_double_rounding.test	5
+test/sql/types/bignum/test_bignum_from_double_rounding.test	10
 test/sql/types/bignum/test_bignum_from_double_rounding.test	33
+test/sql/types/bignum/test_bignum_from_double_rounding.test	38
 test/sql/types/bignum/test_bignum_from_double_rounding.test	76
 test/sql/types/bignum/test_bignum_from_double_rounding.test	108
 test/sql/types/bignum/test_bignum_from_double_rounding.test	119
@@ -10550,6 +10558,7 @@ test/sql/types/float/nan_arithmetic.test	162
 test/sql/types/float/nan_arithmetic.test	167
 test/sql/types/float/nan_cast.test	12
 test/sql/types/float/nan_cast.test	16
+test/sql/types/float/nan_cast.test	31
 test/sql/types/float/nan_cast.test	36
 test/sql/types/float/nan_cast.test	41
 test/sql/types/float/nan_functions.test	40

@@ -694,6 +694,8 @@ impl MiniSession {
                     // Before coercion: DuckDB's text comparisons depend on what was written.
                     Arc::new(super::dialect::DuckComparisons),
                     Arc::new(super::rule::CheckedShifts::default()),
+                    // Before coercion, which would meet a DOUBLE and a DECIMAL as one wide DECIMAL.
+                    Arc::new(super::doubletext::ValuesFloats),
                     Arc::new(super::coercion::First(Arc::new(super::coercion::Coercion))),
                     // Before DuckDB's `/` and rounding casts, which it refuses or replaces.
                     Arc::new(super::strict::StrictDecimals {
