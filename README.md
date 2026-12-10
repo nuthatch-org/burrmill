@@ -1,16 +1,15 @@
 # Burrmill
 
-**SQL over sealed Parquet segments plus a live tip, in DuckDB's dialect, with exact integer
-arithmetic that refuses rather than wraps. The analytical engine inside
-[nuthatch](https://github.com/nuthatch-org/nuthatch) since 4.1.0, where DuckDB used to be:
-byte-identical to DuckDB on every authored view of the nests it has replaced it on, faster than it on
-the warm view benchmark, slower than it per statement in production, in one Rust binary with no C++
-in it.**
+**DuckDB's SQL dialect in pure Rust, with no C++ in the binary. Exact integer arithmetic that
+errors on overflow instead of wrapping. Deterministic answers with verifiable receipts that name
+every input file. The analytical engine inside [nuthatch](https://github.com/nuthatch-org/nuthatch)
+since 4.1.0, where DuckDB used to be, byte-identical to DuckDB on every authored view it replaced.
+It is slower than DuckDB today; see [docs/bench/tpch.md](docs/bench/tpch.md).**
 
 Status, 2026-10-02: **the migration is done.** nuthatch 4.1.0 ships with Burrmill as its only engine,
 DuckDB is out of its tree and its lockfile, and all six production nests run on it. Gate 1 of
 [RFC-0044 Amendment 2](docs/rfc/RFC-0044-burrmill.md) was taken as passed on 2026-09-26: every
-authored view of a real production nest byte-identical, the set at 0.65x DuckDB 1.5.4's time, the memory
+authored view of a real production nest byte-identical, the memory
 gate as nuthatch would run it, the larger build footprint accepted as the price of taking DuckDB's
 C++ out of nuthatch. Phase 2, the engine trait, shadow mode and the cutover, ran in nuthatch from
 2026-09-26 to 2026-10-02; its tick lists are in
@@ -190,7 +189,7 @@ hyphen is skipped. Any other Parquet is opened by name with `Engine::builder().p
 or `parquet_store(store, prefix, table)` for a bucket: every `.parquet` file beneath, `key=value`
 directories as columns, pruned by statistics and partition values as segments are.
 
-## The three claims
+## Correctness and speed
 
 **Against which DuckDB.** TPC-H and the 1 GB CSV were re-measured on 2026-11-25 against DuckDB
 2.0.1, the current release, on the same machine and at the same thread counts as before
@@ -203,33 +202,7 @@ GPUs, on Linux with CUDA 12.8 or newer only. Burrmill's comparison is CPU agains
 a laptop has, and no Sirius numbers were measured: this machine's GPU, an RTX 2000 Ada laptop
 part, has a driver for CUDA 12.4.
 
-**Faster.** Measured 2026-09-24 and 25 on a 32-core ThinkPad against a 1,925-segment copy of the
-graph-allocations nest that Lodestar reads in production, DuckDB 1.5.4 set up exactly as nuthatch
-sets it up, every view's whole output compared as a multiset of nuthatch-encoded rows before any timing was
-printed (`burrmill-bench engine-views`, `docs/bench/phase1b-thinkpad.txt`,
-`docs/bench/rangejoin-thinkpad.txt`):
-
-| | DuckDB 1.5.4 | Burrmill |
-|---|---:|---:|
-| authored views byte-identical | | **22 of 22** |
-| time-weighted over the 22 | 39.6 s | **0.65x** |
-| views within 1.5x of DuckDB 1.5.4 | | **22 of 22** |
-| worst view | | `lodestar_disputes`, 8 rows, 0.80x |
-
-Re-run on 2026-09-27 with everything since in: 22 of 22 identical, **0.63x**, 22 of 22 within 1.5x
-(`docs/bench/engine-views-thinkpad-2026-09-27.txt`). It was not always so: on 2026-09-24 the same
-harness measured 1.54x, with stock DataFusion at 1.81x on the same nest, and the owned plan shapes
-above are what closed it. An earlier 0.71x was measured on a 38,428-segment copy where DuckDB pays
-per file; the compacted layout is the fairer test and is the one quoted.
-
-Serving the 12 views that were portable on 2026-09-24 to 1, 4, 16 and 32 concurrent clients
-(`burrmill-bench serve-views`, `docs/bench/serve-views-thinkpad.txt`): **14.7 against 7.2 qps at
-one client and 32.9 against 15.1 at 32**, worst p99 1,350 ms against 7,424, fairness 0.90 against
-0.00, and 3.9 GB of process memory against 15.4, all at 32 clients with `ulimit -n` raised, since
-DuckDB 1.5.4 fails outright at the default. Not re-run over the 22.
-
-**In production the sign is the other way.** Those are whole views, warm, on a bench harness.
-Through nuthatch's `/sql` on the allocations nest's real dashboard statements (`sql_sweep_over_a_nest`
+**Speed in production.** Through nuthatch's `/sql` on the allocations nest's real dashboard statements (`sql_sweep_over_a_nest`
 on a copy, 2026-10-01), Burrmill at two sessions of 2 GB and eight threads served 11, 26 and 28 qps at
 1, 4 and 8 clients where DuckDB 1.5.4 at four sessions of 256 MB served 29, 112 and 123: **about
 2.5x DuckDB 1.5.4's time a statement**, p99 about 620 ms against 128 to 184. On the QoS nest, Lodestar's eight
@@ -237,15 +210,14 @@ one-day statements took 3.2 to 4.1 s against DuckDB 1.5.4's 0.6 to 0.7, because 
 through a join was not pushed to the scan and Burrmill read every segment where DuckDB read the
 day's. `RangeBounds` (#68, 2026-10-04) now bounds the probe scan by the join's build-side extremes,
 and on a QoS copy the kittiwake one-day statements went from 7 to 11 s to 1.1 to 1.6 s, 47 of 5.32K
-row groups read. Byte-identical throughout, and the engine's memory limit holds; it is the speed
-that nuthatch's README now quotes, and the swap was not made for speed.
+row groups read. Byte-identical throughout, and the engine's memory limit holds; the swap was not made for speed.
 
 **Re-measured on 2026-11-11, in process.** Nuthatch no longer carries DuckDB, so the `/sql` sweep
 cannot be repeated. These are `engine-sql` over the ThinkPad's gate copies: one client, warm medians
 of five, DuckDB 1.5.4 bound as nuthatch bound it and at eight threads, the box under a load average of 60
 to 110 (`docs/bench/host-scan-statements-thinkpad-2026-11-11.txt`). Over the allocations dashboard's
 75 statements (6,753 segments, Burrmill at 2 GB and eight threads) Burrmill's median is 555 ms
-against DuckDB 1.5.4's 1,616, the sum 102 s against 243, and it is the faster on 65. Over the QoS day
+against DuckDB 1.5.4's 1,616, the sum 102 s against 243, and Burrmill's time is lower on 65. Over the QoS day
 set's nine (14,913 segments, four threads) Burrmill at 2 GB answers all nine, the six heavy ones in
 2.7 to 5.4 s against DuckDB 1.5.4's 4.1 to 5.4. At the nest's own 704 MB, with no spill directory, it
 refuses four of the nine, and the two heavy ones it answers take 6.2 and 7.1 s against DuckDB
@@ -322,8 +294,8 @@ Said plainly, because a README that implies otherwise is the thing this project 
   statements. The QoS cause, a day range through a join side not reaching the scan, is fixed by
   `RangeBounds` (#68) for a collect-left join that drops unmatched probe rows; a partitioned join,
   an outer probe side or a float comparison still reads every segment. Neither figure can be taken
-  again as it was, since nuthatch has no DuckDB to serve beside. In process on 2026-11-11 Burrmill
-  was the faster on the allocations statements and level with DuckDB 1.5.4 on the QoS day set at 2 GB
+  again as it was, since nuthatch has no DuckDB to serve beside. In process on 2026-11-11 Burrmill's
+  time on the allocations statements was lower than DuckDB 1.5.4's, and level with DuckDB 1.5.4 on the QoS day set at 2 GB
   (above). What QoS is owed now is memory rather than pruning: at 704 MB without a spill directory
   it refuses four of the nine day statements and runs the heavy ones it answers at about 1.5 times
   DuckDB 1.5.4's time, and no session keeps a large table's footers between statements, since the nest's
