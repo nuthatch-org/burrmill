@@ -39,7 +39,7 @@ optimizer	667	110	19	77	2129
 order	103	25	1	16	214
 ordinality	4	6	0	0	16
 overflow	94	14	2	62	13
-parallelism	31	5	1	1	131
+parallelism	31	6	0	1	131
 parser	224	178	1	146	584
 peg_parser	62	13	2	64	477
 pg_catalog	5	19	0	24	99
@@ -50,14 +50,14 @@ profiling	0	0	0	0	42
 progress	1	0	0	0	60
 projection	136	22	8	103	54
 returning	19	0	0	1	254
-sample	10	2	2	39	99
+sample	10	4	0	39	99
 secrets	0	1	0	0	194
 select	17	4	2	30	53
 serialization	25	6	0	2	20
 setops	159	18	3	11	195
 settings	15	39	0	7	638
 show_select	22	22	0	37	71
-sql_export	452	310	3	39	1649
+sql_export	452	311	2	39	1649
 storage	53	28	0	3	6740
 storage_version	0	0	0	0	19
 subquery	420	244	0	190	800

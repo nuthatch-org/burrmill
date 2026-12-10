@@ -1,0 +1,1 @@
+- `TABLESAMPLE` on a table, subquery or table function is refused rather than read whole, and `date_part(part := ..., ts := ...)` reads its names in either order. On DuckDB v2.0.1's sqllogictest suite: pass 13099 -> 13099, refused 7588 -> 7592, wrong 132 -> 128, error 2688 -> 2688; wrong answers in `sample` and `parallelism` fall (#428).

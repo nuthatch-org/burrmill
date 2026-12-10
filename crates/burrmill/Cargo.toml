@@ -329,6 +329,16 @@ path = "tests/df_emptysets.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_dateparts"
+path = "tests/df_dateparts.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "df_tablesample"
+path = "tests/df_tablesample.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_sqlexport"
 path = "tests/df_sqlexport.rs"
 required-features = ["datafusion"]
