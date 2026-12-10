@@ -40,6 +40,7 @@ mod narrow;
 mod nullsub;
 mod onerow;
 mod params;
+mod utility;
 pub use params::Param;
 mod ordering;
 mod outerorder;
@@ -1367,6 +1368,9 @@ fn plan_on_stack(
         std::thread::current().name(),
         Some("burrmill-plan" | "burrmill-statement")
     ));
+    if let Some(expanded) = utility::expand(session, sql, cancel, served)? {
+        return plan_on_stack(session, &expanded, cancel, served);
+    }
     let (stmt, names) = dialect::parse(sql, &session.known_names(), served, cancel)?;
     refuse_df_statement(&stmt)?;
     refuse_wide_literals(&stmt)?;
@@ -1449,7 +1453,7 @@ fn rename(
 
 /// The first keyword, past whitespace, opening parentheses and comments: `(SELECT ...) UNION ...`
 /// and a statement opening with `-- note` are queries too.
-fn leading_keyword(sql: &str) -> &str {
+pub(super) fn leading_keyword(sql: &str) -> &str {
     let mut s = sql;
     loop {
         let t = s.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
@@ -1478,7 +1482,7 @@ fn refuse_non_query(sql: &str) -> Result<()> {
         .collect::<String>()
         .to_ascii_uppercase();
     match head.as_str() {
-        "SELECT" | "WITH" | "VALUES" | "EXPLAIN" | "FROM" => Ok(()),
+        "SELECT" | "WITH" | "VALUES" | "EXPLAIN" | "FROM" | "DESCRIBE" | "SUMMARIZE" => Ok(()),
         other => Err(BurrmillError::NotAllowed(format!(
             "only SELECT/WITH is admitted, not `{other}`"
         ))),

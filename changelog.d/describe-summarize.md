@@ -1,0 +1,1 @@
+- `DESCRIBE` and `SUMMARIZE` of a query or a table, as DuckDB answers them. `DESCRIBE` reads the schema of the statement planned under `LIMIT 0`, no data; `SUMMARIZE` gives DuckDB's twelve columns in its order, with `approx_unique` and the quartiles computed exactly instead of estimated (`docs/sql.md` lists where that differs from DuckDB).
