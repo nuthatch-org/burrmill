@@ -212,12 +212,15 @@ fn a_topk_reads_by_the_race_and_selects_the_same() {
     );
 }
 
-/// A store whose reads each take `DELAY` once `slow` is set, counting them.
+/// A store whose reads each take `DELAY` once `slow` is set, counting them and the most that were
+/// waiting at once.
 #[derive(Debug)]
 struct Slow {
     inner: object_store::memory::InMemory,
     slow: std::sync::atomic::AtomicBool,
     gets: std::sync::atomic::AtomicUsize,
+    waiting: std::sync::atomic::AtomicUsize,
+    most_waiting: std::sync::atomic::AtomicUsize,
 }
 
 const DELAY: std::time::Duration = std::time::Duration::from_millis(5);
@@ -253,12 +256,15 @@ impl object_store::ObjectStore for Slow {
         use std::sync::atomic::Ordering;
         if self.slow.load(Ordering::Relaxed) {
             self.gets.fetch_add(1, Ordering::Relaxed);
+            let now = self.waiting.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most_waiting.fetch_max(now, Ordering::SeqCst);
             let (tx, rx) = futures::channel::oneshot::channel();
             std::thread::spawn(move || {
                 std::thread::sleep(DELAY);
                 let _ = tx.send(());
             });
             let _ = rx.await;
+            self.waiting.fetch_sub(1, Ordering::SeqCst);
         }
         self.inner.get_opts(location, options).await
     }
@@ -294,7 +300,8 @@ impl object_store::ObjectStore for Slow {
 }
 
 /// A `LIMIT 1` stops after one segment, and the metered answer then waits for every footer: read
-/// one at a time, that wait is at least a delay per segment.
+/// one at a time, that wait is at least a delay per segment. The test counts the reads that were
+/// waiting at once, not the time they took, which a loaded host stretches.
 #[test]
 fn a_limit_does_not_wait_on_footers_read_one_at_a_time() {
     use object_store::ObjectStoreExt;
@@ -305,6 +312,8 @@ fn a_limit_does_not_wait_on_footers_read_one_at_a_time() {
         inner: object_store::memory::InMemory::new(),
         slow: false.into(),
         gets: 0.into(),
+        waiting: 0.into(),
+        most_waiting: 0.into(),
     });
     let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::UInt64, false)]));
     let mut selected = 0u64;
@@ -342,9 +351,7 @@ fn a_limit_does_not_wait_on_footers_read_one_at_a_time() {
     )
     .unwrap();
     store.slow.store(true, Ordering::Relaxed);
-    let started = std::time::Instant::now();
     let m = metered(&e, "SELECT id FROM ev LIMIT 1");
-    let took = started.elapsed();
     let gets = store.gets.load(Ordering::Relaxed);
     assert_eq!(m.output_rows, 1);
     assert_eq!(m.sealed_bytes_scanned, selected);
@@ -352,8 +359,10 @@ fn a_limit_does_not_wait_on_footers_read_one_at_a_time() {
         gets as u64 >= SEGMENTS / 2,
         "{gets} reads: the footers were cached"
     );
+    // Read one at a time, no more than one is ever waiting; the engine has four threads.
+    let most = store.most_waiting.load(Ordering::SeqCst);
     assert!(
-        took < DELAY * gets as u32 / 4,
-        "{took:?} for {gets} reads of {DELAY:?} each"
+        most >= 4,
+        "{most} of {gets} reads of {DELAY:?} each were waiting at once"
     );
 }

@@ -61,11 +61,23 @@ const NOT_EXISTS: &str = "SELECT count(*) AS n FROM t a WHERE NOT EXISTS \
     (SELECT 1 FROM t b WHERE b.k = a.k AND b.s <> a.s)";
 
 fn engine(file: &Path, memory_bytes: usize, spill: Option<&Path>) -> Engine {
+    engine_on(file, memory_bytes, spill, 2)
+}
+
+/// As [`engine`], on `threads` threads, which is also its target partitions.
+///
+/// A statement that groups the 800,000 keys holds about 12 MB in each partition's final aggregate,
+/// and two of them with a repartition between them come to more than the 28 MB pool. Whether one
+/// spills or borrows what the other holds depends on which asks first, so on how the two threads
+/// are scheduled, and a host with a few cores and the binary's other tests running sometimes
+/// refuses a replay's next batch. On one partition there is one final aggregate and nothing to
+/// race: it spills as the same bytes are asked for, in the same order, every time.
+fn engine_on(file: &Path, memory_bytes: usize, spill: Option<&Path>, threads: usize) -> Engine {
     Engine::builder()
         .parquet(file, "t")
         .budget(Budget {
             memory_bytes,
-            threads: 2,
+            threads,
             spill: spill.map(|d| (d.to_path_buf(), 4 << 30)),
         })
         .open()
@@ -177,7 +189,7 @@ fn another_value_of_the_key_joins_the_keys_smallest_and_largest() {
     let odd = 3 * (KEYS / 2);
     let budget = 32 << 20;
     assert!(std::fs::metadata(&file).unwrap().len() > budget as u64);
-    let e = engine(&file, budget, Some(&spill));
+    let e = engine_on(&file, budget, Some(&spill), 1);
     // The files are in key order, so the `<>` is put to each key's smallest and largest supplier.
     for sql in [EXISTS, NOT_EXISTS] {
         let p = plan(&e, sql);
@@ -222,7 +234,7 @@ fn a_join_building_on_groups_keeps_its_hash_join() {
     std::fs::create_dir(&spill).unwrap();
     // As TPC-H Q18's `IN`: the grouped side's files are larger than the pool, and the other side's
     // larger still, so the join builds on the keys the `HAVING` kept: the even ones, whose
-    // suppliers sum to 15.
+    // suppliers sum to 15. One partition, as in `engine_on`: it groups every key.
     let sql = "SELECT count(*) AS n FROM u WHERE k IN \
         (SELECT k FROM t GROUP BY k HAVING sum(s) > 10)";
     let e = Engine::builder()
@@ -230,7 +242,7 @@ fn a_join_building_on_groups_keeps_its_hash_join() {
         .parquet(&outer, "u")
         .budget(Budget {
             memory_bytes: 32 << 20,
-            threads: 2,
+            threads: 1,
             spill: Some((spill, 4 << 30)),
         })
         .open()
