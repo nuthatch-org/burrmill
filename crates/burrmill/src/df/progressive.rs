@@ -52,7 +52,9 @@ use datafusion_physical_expr::utils::{collect_columns, reassign_expr_columns, sp
 use datafusion_physical_plan::coalesce::{LimitedBatchCoalescer, PushBatchStatus};
 use datafusion_physical_plan::execution_plan::CardinalityEffect;
 use datafusion_physical_plan::filter::{FilterExec, FilterExecBuilder};
-use datafusion_physical_plan::metrics::{BaselineMetrics, ExecutionPlanMetricsSet, MetricsSet};
+use datafusion_physical_plan::metrics::{
+    BaselineMetrics, Count, ExecutionPlanMetricsSet, MetricBuilder, MetricsSet,
+};
 use datafusion_physical_plan::{
     DisplayAs, DisplayFormatType, ExecutionPlan, PlanProperties, RecordBatchStream,
 };
@@ -519,11 +521,7 @@ fn bools_of(value: ColumnarValue, rows: usize) -> Result<BooleanArray> {
 
 fn true_indices(mask: &BooleanArray) -> Vec<u32> {
     let mut out = Vec::with_capacity(mask.true_count());
-    for (start, end) in mask.values().set_slices() {
-        for i in start..end {
-            out.push(i as u32);
-        }
-    }
+    out.extend(mask.values().set_indices_u32());
     out
 }
 
@@ -596,28 +594,42 @@ fn order_of(conjuncts: &[Conj]) -> Vec<usize> {
     idx
 }
 
-/// Which rows of `batch` every conjunct keeps. `batch` is shrunk inside the call; the returned
-/// mask has one entry per row of the batch that was passed in.
+/// What a predicate kept of one batch.
+enum Survivors {
+    /// A mask with one entry per row of the batch that was evaluated.
+    Mask(BooleanArray),
+    /// The batch after a conjunct's shrink dropped the rows an earlier one rejected, and a mask over
+    /// that smaller batch. Nothing maps these rows back to the input: the caller takes its output
+    /// from this batch, so the rejected rows are copied out once, not once to evaluate and again to
+    /// answer.
+    Shrunk(RecordBatch, BooleanArray),
+}
+
+/// Which rows of `batch` every conjunct keeps. `batch` is shrunk inside the call. With `direct`
+/// unset, the returned mask has one entry per row of the batch that was passed in. With it set, a
+/// batch that was shrunk is returned as it is, with a mask over it, and no row index is kept.
 fn run_conjuncts(
     mut batch: RecordBatch,
     conjuncts: &mut [Conj],
     all_weight: usize,
-) -> Result<BooleanArray> {
+    direct: bool,
+) -> Result<Survivors> {
     let input_rows = batch.num_rows();
     if input_rows == 0 {
-        return Ok(all_unset(0));
+        return Ok(Survivors::Mask(all_unset(0)));
     }
+    let mut shrunk = false;
     let mut index: Option<Vec<u32>> = None;
     let mut mask: Option<BooleanArray> = None;
     let order = order_of(conjuncts);
     for (step_i, &ci) in order.iter().enumerate() {
         let rows = batch.num_rows();
         if rows == 0 {
-            return Ok(all_unset(input_rows));
+            return Ok(Survivors::Mask(all_unset(input_rows)));
         }
         let live = mask.as_ref().map(count_true).unwrap_or(rows);
         if live == 0 {
-            return Ok(all_unset(input_rows));
+            return Ok(Survivors::Mask(all_unset(input_rows)));
         }
         let remain: u32 = order[step_i + 1..]
             .iter()
@@ -647,9 +659,12 @@ fn run_conjuncts(
             }
             Step::Shrink => {
                 let m = mask.take().expect("a shrink has rows already dropped");
-                let shrunk = filter_record_batch(&batch, &m)?;
-                index = Some(remap(index.take(), &m));
-                batch = shrunk;
+                let shrunk_batch = filter_record_batch(&batch, &m)?;
+                if !direct {
+                    index = Some(remap(index.take(), &m));
+                }
+                shrunk = true;
+                batch = shrunk_batch;
                 bools_of(conjuncts[ci].expr.evaluate(&batch)?, batch.num_rows())?
             }
         };
@@ -667,8 +682,9 @@ fn run_conjuncts(
         Some(m) => m,
     };
     Ok(match index {
-        None => local,
-        Some(ix) => place(input_rows, &ix, &local),
+        None if shrunk => Survivors::Shrunk(batch, local),
+        None => Survivors::Mask(local),
+        Some(ix) => Survivors::Mask(place(input_rows, &ix, &local)),
     })
 }
 
@@ -678,19 +694,27 @@ fn eval_branch(
     undecided: Option<&BooleanArray>,
     conjuncts: &mut [Conj],
     all_weight: usize,
-) -> Result<BooleanArray> {
+    direct: bool,
+) -> Result<Survivors> {
     let n = batch.num_rows();
     let (working, indices) = match undecided {
         None => (batch.clone(), None),
         Some(mask) if count_true(mask) == n => (batch.clone(), None),
-        Some(mask) if count_true(mask) == 0 => return Ok(all_unset(n)),
+        Some(mask) if count_true(mask) == 0 => return Ok(Survivors::Mask(all_unset(n))),
         Some(mask) => (filter_record_batch(batch, mask)?, Some(true_indices(mask))),
     };
-    let local = run_conjuncts(working, conjuncts, all_weight)?;
-    Ok(match indices {
-        None => local,
-        Some(ix) => place(n, &ix, &local),
-    })
+    // Only a branch that sees every row can hand its shrunk batch back: the others are or-ed
+    // into a mask over the input.
+    let direct = direct && indices.is_none() && undecided.is_none();
+    Ok(
+        match (
+            run_conjuncts(working, conjuncts, all_weight, direct)?,
+            indices,
+        ) {
+            (Survivors::Mask(local), Some(ix)) => Survivors::Mask(place(n, &ix, &local)),
+            (kept, _) => kept,
+        },
+    )
 }
 
 fn branch_order(branches: &[Branch]) -> Vec<usize> {
@@ -711,13 +735,13 @@ fn eval_predicate(
     batch: &RecordBatch,
     branches: &mut [Branch],
     all_weight: usize,
-) -> Result<BooleanArray> {
+) -> Result<Survivors> {
     let n = batch.num_rows();
     if n == 0 {
-        return Ok(all_unset(0));
+        return Ok(Survivors::Mask(all_unset(0)));
     }
     if branches.len() == 1 {
-        return eval_branch(batch, None, &mut branches[0].conjuncts, all_weight);
+        return eval_branch(batch, None, &mut branches[0].conjuncts, all_weight, true);
     }
     let mut undecided: Option<BooleanArray> = None;
     let mut kept: Option<BooleanArray> = None;
@@ -727,12 +751,16 @@ fn eval_predicate(
         if incoming == 0 {
             break;
         }
-        let pass = eval_branch(
+        let Survivors::Mask(pass) = eval_branch(
             batch,
             undecided.as_ref(),
             &mut branches[bi].conjuncts,
             all_weight,
-        )?;
+            false,
+        )?
+        else {
+            unreachable!("a branch that is not direct returns a mask");
+        };
         let got = count_true(&pass) as u64;
         branches[bi].seen = branches[bi].seen.saturating_add(incoming as u64);
         branches[bi].kept = branches[bi].kept.saturating_add(got);
@@ -746,7 +774,7 @@ fn eval_predicate(
             Some(u) => bit_and(u, &rejected),
         });
     }
-    Ok(kept.unwrap_or_else(|| all_unset(n)))
+    Ok(Survivors::Mask(kept.unwrap_or_else(|| all_unset(n))))
 }
 
 fn align(batch: RecordBatch, schema: &SchemaRef) -> Result<RecordBatch> {
@@ -926,6 +954,7 @@ impl ExecutionPlan for ProgressiveFilterExec {
             baseline: BaselineMetrics::new(&self.metrics, partition),
             input_done: false,
             all_weight,
+            shrunk_batches: MetricBuilder::new(&self.metrics).counter("shrunk_batches", partition),
         }))
     }
 
@@ -951,6 +980,8 @@ struct ProgressiveStream {
     baseline: BaselineMetrics,
     input_done: bool,
     all_weight: usize,
+    /// Batches whose output came from the batch a shrink left, not from the input.
+    shrunk_batches: Count,
 }
 
 impl ProgressiveStream {
@@ -988,20 +1019,23 @@ impl futures::Stream for ProgressiveStream {
                 Some(Ok(batch)) => {
                     let status = {
                         let _timer = this.baseline.elapsed_compute().timer();
-                        let mask = match eval_predicate(&batch, &mut this.branches, this.all_weight)
-                        {
-                            Ok(mask) => mask,
-                            Err(err) => return Self::fail(&this.baseline, err),
+                        let survivors =
+                            match eval_predicate(&batch, &mut this.branches, this.all_weight) {
+                                Ok(survivors) => survivors,
+                                Err(err) => return Self::fail(&this.baseline, err),
+                            };
+                        let (from, mask) = match &survivors {
+                            Survivors::Mask(mask) => (&batch, mask),
+                            Survivors::Shrunk(shrunk, mask) => {
+                                this.shrunk_batches.add(1);
+                                (shrunk, mask)
+                            }
                         };
-                        let out = match take_rows(
-                            &batch,
-                            &mask,
-                            this.projection.as_deref(),
-                            &this.schema,
-                        ) {
-                            Ok(out) => out,
-                            Err(err) => return Self::fail(&this.baseline, err),
-                        };
+                        let out =
+                            match take_rows(from, mask, this.projection.as_deref(), &this.schema) {
+                                Ok(out) => out,
+                                Err(err) => return Self::fail(&this.baseline, err),
+                            };
                         if out.num_rows() == 0 {
                             None
                         } else {

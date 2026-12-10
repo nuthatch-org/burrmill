@@ -350,3 +350,67 @@ fn a_decimal_between_like_tpch_q6_is_progressive() {
         .count() as i64;
     assert_eq!(query(&e, sql), vec![json!({"c": n})]);
 }
+
+/// A conjunction whose first conjunct keeps few rows shrinks the batch, and the rows it returns
+/// come from the shrunk batch, not a second filter over the input.
+#[test]
+fn a_shrunk_batch_is_the_output_and_the_answer_is_unchanged() {
+    let mut e = engine();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("a", DataType::Int64, false),
+        Field::new("b", DataType::Int64, false),
+        Field::new("c", DataType::Int64, false),
+        Field::new("d", DataType::Int64, false),
+        Field::new("v", DataType::Int64, false),
+    ]));
+    let n = 6_000_i64;
+    let col = |f: &dyn Fn(i64) -> i64| -> Arc<Int64Array> {
+        Arc::new(Int64Array::from((0..n).map(f).collect::<Vec<_>>()))
+    };
+    table(
+        &mut e,
+        "t",
+        RecordBatch::try_new(
+            schema,
+            vec![
+                col(&|i| i % 100),
+                col(&|i| i % 7),
+                col(&|i| i % 3),
+                col(&|i| i % 11),
+                col(&|i| i),
+            ],
+        )
+        .unwrap(),
+    );
+    let sql = "SELECT sum(v) AS s, count(*) AS c FROM t \
+               WHERE a < 5 AND b >= 0 AND c < 2 AND d <> 4";
+    let want: (i64, i64) = (0..n)
+        .filter(|i| i % 100 < 5 && i % 3 < 2 && i % 11 != 4)
+        .fold((0, 0), |(s, c), i| (s + i, c + 1));
+    assert!(plan(&e, sql).contains("ProgressiveFilterExec"));
+    assert_eq!(
+        query(&e, sql),
+        vec![json!({"s": want.0.to_string(), "c": want.1})]
+    );
+    let analyzed = query(&e, &format!("EXPLAIN ANALYZE {sql}"))
+        .into_iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let line = analyzed
+        .split("\\n")
+        .find(|l| l.contains("ProgressiveFilterExec"))
+        .unwrap_or_else(|| panic!("no ProgressiveFilterExec in\n{analyzed}"));
+    let shrunk: u64 = line
+        .split("shrunk_batches=")
+        .nth(1)
+        .and_then(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no shrunk_batches in\n{line}"));
+    assert!(shrunk > 0, "the batch was shrunk and read back\n{line}");
+}
