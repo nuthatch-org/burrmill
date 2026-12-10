@@ -314,9 +314,23 @@ pub struct ParquetSource {
     /// Sort order driving `PreparedAccessPlan::reorder_by_statistics`
     /// in the opener.
     sort_order_for_reorder: Option<LexOrdering>,
+    /// burrmill: evaluate the whole predicate as one row filter, one pass over its columns,
+    /// so the other columns decode only the rows it keeps.
+    single_pass_filter: bool,
 }
 
 impl ParquetSource {
+    /// burrmill: see the field.
+    pub fn with_single_pass_filter(mut self, single_pass_filter: bool) -> Self {
+        self.single_pass_filter = single_pass_filter;
+        self
+    }
+
+    /// burrmill: see the field.
+    pub fn single_pass_filter(&self) -> bool {
+        self.single_pass_filter
+    }
+
     /// Create a new ParquetSource to read the data specified in the file scan
     /// configuration with the provided schema.
     ///
@@ -340,6 +354,7 @@ impl ParquetSource {
             encryption_factory: None,
             reverse_row_groups: false,
             sort_order_for_reorder: None,
+            single_pass_filter: false,
         }
     }
 
@@ -692,6 +707,7 @@ impl FileSource for ParquetSource {
             parquet_file_reader_factory,
             pushdown_filters: self.pushdown_filters(),
             reorder_filters: self.reorder_filters(),
+            single_pass_filter: self.single_pass_filter,
             force_filter_selections: self.force_filter_selections(),
             enable_page_index: self.enable_page_index(),
             enable_bloom_filter: self.bloom_filter_on_read(),

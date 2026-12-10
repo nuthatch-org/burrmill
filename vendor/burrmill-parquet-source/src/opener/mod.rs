@@ -261,6 +261,8 @@ pub(super) struct ParquetMorselizer {
     pub pushdown_filters: bool,
     /// Should the filters be reordered to optimize the scan?
     pub reorder_filters: bool,
+    /// burrmill: evaluate the predicate as one row filter in one pass over its columns
+    pub single_pass_filter: bool,
     /// Should we force the reader to use RowSelections for filtering
     pub force_filter_selections: bool,
     /// Should the page index be read from parquet files, if present, to skip
@@ -475,6 +477,7 @@ struct PreparedParquetOpen {
     /// requested.
     virtual_state: Option<Arc<VirtualColumnsState>>,
     reorder_predicates: bool,
+    single_pass_filter: bool,
     pushdown_filters: bool,
     force_filter_selections: bool,
     enable_page_index: bool,
@@ -872,6 +875,7 @@ impl ParquetMorselizer {
             predicate,
             virtual_state: self.virtual_state.as_ref().map(Arc::clone),
             reorder_predicates: self.reorder_filters,
+            single_pass_filter: self.single_pass_filter,
             pushdown_filters: self.pushdown_filters,
             force_filter_selections: self.force_filter_selections,
             enable_page_index: self.enable_page_index,
@@ -1552,6 +1556,7 @@ impl RowGroupsPrunedParquetOpen {
                 row_filter_schema,
                 file_metadata.as_ref(),
                 prepared.reorder_predicates,
+                prepared.single_pass_filter,
                 &prepared.file_metrics,
                 &prepared.dictionary_columns,
             );
@@ -2119,6 +2124,7 @@ mod test {
                 parquet_file_reader_factory: None,
                 pushdown_filters: false,
                 reorder_filters: false,
+                single_pass_filter: false,
                 force_filter_selections: false,
                 enable_page_index: false,
                 enable_bloom_filter: false,
@@ -2290,6 +2296,7 @@ mod test {
                     }),
                 pushdown_filters: self.pushdown_filters,
                 reorder_filters: self.reorder_filters,
+                single_pass_filter: false,
                 force_filter_selections: self.force_filter_selections,
                 enable_page_index: self.enable_page_index,
                 enable_bloom_filter: self.enable_bloom_filter,

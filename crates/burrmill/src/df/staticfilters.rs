@@ -11,7 +11,8 @@
 //! went the other way, and turning off dynamic-filter pushdown alone slowed Q19 (427 to 640)
 //! and Q10 (496 to 587).
 //!
-//! So a scan keeps its row filter in these cases, and only these:
+//! So a scan keeps its per-conjunct row filter in these cases, and only these (a scan that does not
+//! may still read its predicate in one pass, [`single_pass`]):
 //!
 //! - It holds a top-k's dynamic filter, which is not a join's. The operators above the scan
 //!   see only the rows it keeps.
@@ -60,6 +61,7 @@ use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::HashJoinExec;
 use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_physical_plan::repartition::RepartitionExec;
+use datafusion_physical_plan::statistics::{StatisticsArgs, StatisticsContext};
 use datafusion_session::PhysicalOptimizerRule;
 
 use super::buildside::bytes_kept;
@@ -80,6 +82,10 @@ const SMALL_DIRECT: u64 = 256;
 /// are about an eighth of its orders, and leaving the filter to that join built the one
 /// between on all 15M orders.
 const SMALL_THROUGH: u64 = 8;
+
+/// The most of a scan's rows a predicate may keep, by its statistics, and still be evaluated in
+/// one pass for the other columns' sake ([`single_pass`]).
+const SINGLE_PASS_KEEPS: f64 = 0.5;
 
 /// The dynamic filters the plan's hash joins produce: for each, the build side it was made
 /// from, and for each scan a join probes directly ([`probed_scan`]), the ids of the filters
@@ -367,6 +373,61 @@ fn on_leading_sort(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPl
     })
 }
 
+/// Whether a scan the reader does not evaluate row by row should still evaluate its predicate in
+/// one pass, so the columns the predicate does not read decode only for the rows it keeps.
+///
+/// That is when the scan reads such a column, the predicate holds no dynamic filter (nothing says
+/// what it will keep), and the footers' statistics put the share of rows it keeps at
+/// [`SINGLE_PASS_KEEPS`] or under. Above that the pass over the predicate's columns and the
+/// selection it makes cost more than the decode they spare, as TPC-H Q1's 98% does.
+fn single_pass(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPlan>) -> bool {
+    let mut dynamic = false;
+    let _ = predicate.apply(|e| {
+        dynamic |= e.is::<DynamicFilterPhysicalExpr>();
+        Ok(TreeNodeRecursion::Continue)
+    });
+    if dynamic {
+        return false;
+    }
+    let read: HashSet<String> = collect_columns(predicate)
+        .into_iter()
+        .map(|c| c.name().to_string())
+        .collect();
+    if scan
+        .schema()
+        .fields()
+        .iter()
+        .all(|f| read.contains(f.name()))
+    {
+        return false;
+    }
+    keeps(predicate, scan).is_some_and(|k| k <= SINGLE_PASS_KEEPS)
+}
+
+/// The share of the scan's rows that `predicate` keeps, by the interval analysis `FilterExec`
+/// runs over the scan's column statistics. `None` when either has no row count.
+fn keeps(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPlan>) -> Option<f64> {
+    let ctx = StatisticsContext::new();
+    let args = StatisticsArgs::new();
+    let before = ctx
+        .compute(scan.as_ref(), &args)
+        .ok()?
+        .num_rows
+        .get_value()
+        .copied()?;
+    if before == 0 {
+        return None;
+    }
+    let filter = FilterExec::try_new(Arc::clone(predicate), Arc::clone(scan)).ok()?;
+    let after = ctx
+        .compute(&filter, &args)
+        .ok()?
+        .num_rows
+        .get_value()
+        .copied()?;
+    Some(after as f64 / before as f64)
+}
+
 /// A number, a date or time, or a boolean: a column whose rows decode at a fixed width.
 fn fixed_width(t: &DataType) -> bool {
     t.is_primitive() || matches!(t, DataType::Boolean | DataType::Null)
@@ -405,7 +466,11 @@ impl PhysicalOptimizerRule for StaticRowFilters {
                         DataSourceExec::from_data_source(config) as _
                     ));
                 }
-                let source = source.clone().with_pushdown_filters(false);
+                let source = if single_pass(&predicate, &p) {
+                    source.clone().with_single_pass_filter(true)
+                } else {
+                    source.clone().with_pushdown_filters(false)
+                };
                 let config = FileScanConfigBuilder::from(config.clone())
                     .with_source(Arc::new(source))
                     .build();

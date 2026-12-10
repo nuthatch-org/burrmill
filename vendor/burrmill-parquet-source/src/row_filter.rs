@@ -570,6 +570,7 @@ pub fn build_row_filter(
         file_schema,
         metadata,
         reorder_predicates,
+        false,
         file_metrics,
         &[],
     )
@@ -583,6 +584,7 @@ pub(crate) fn build_row_filter_with_dictionaries(
     file_schema: &SchemaRef,
     metadata: &ParquetMetaData,
     reorder_predicates: bool,
+    single_pass: bool,
     file_metrics: &ParquetFileMetrics,
     dictionaries: &[DictionaryColumn],
 ) -> Result<Option<RowFilter>> {
@@ -613,6 +615,34 @@ pub(crate) fn build_row_filter_with_dictionaries(
 
     if reorder_predicates {
         candidates.sort_unstable_by_key(|c| c.required_bytes);
+    }
+
+    // burrmill: one predicate over every pushable conjunct that does not read a dictionary
+    // column, so its columns are decoded once, for every row, and the conjuncts are evaluated
+    // together (`a AND b AND c`, which short-circuits nothing but costs one pass). The reader
+    // then decodes the scan's other columns for the rows it keeps alone. Per conjunct, each
+    // pass pays a selection over the rows the one before kept.
+    if single_pass && candidates.len() > 1 {
+        let is_dictionary = |c: &FilterCandidate| {
+            let cols = collect_columns(&c.expr);
+            cols.len() == 1
+                && cols
+                    .iter()
+                    .any(|col| dictionaries.iter().any(|d| d.name == col.name()))
+        };
+        let (separate, merged): (Vec<_>, Vec<_>) =
+            candidates.into_iter().partition(|c| is_dictionary(c));
+        candidates = separate;
+        if merged.len() > 1 {
+            let exprs: Vec<_> = merged.iter().map(|c| Arc::clone(&c.expr)).collect();
+            let all = datafusion_physical_expr::conjunction(exprs);
+            match FilterCandidateBuilder::new(all, Arc::clone(file_schema)).build(metadata)? {
+                Some(one) => candidates.push(one),
+                None => candidates.extend(merged),
+            }
+        } else {
+            candidates.extend(merged);
+        }
     }
 
     // To avoid double-counting metrics when multiple predicates are used:
@@ -676,6 +706,7 @@ pub(crate) struct RowFilterGenerator<'a> {
     physical_file_schema: &'a SchemaRef,
     file_metadata: &'a ParquetMetaData,
     reorder_predicates: bool,
+    single_pass: bool,
     file_metrics: &'a ParquetFileMetrics,
     dictionaries: &'a [DictionaryColumn],
     first_row_filter: Option<RowFilter>,
@@ -687,6 +718,7 @@ impl<'a> RowFilterGenerator<'a> {
         physical_file_schema: &'a SchemaRef,
         file_metadata: &'a ParquetMetaData,
         reorder_predicates: bool,
+        single_pass: bool,
         file_metrics: &'a ParquetFileMetrics,
         dictionaries: &'a [DictionaryColumn],
     ) -> Self {
@@ -695,6 +727,7 @@ impl<'a> RowFilterGenerator<'a> {
             physical_file_schema,
             file_metadata,
             reorder_predicates,
+            single_pass,
             file_metrics,
             dictionaries,
             first_row_filter: None,
@@ -714,6 +747,7 @@ impl<'a> RowFilterGenerator<'a> {
             self.physical_file_schema,
             self.file_metadata,
             self.reorder_predicates,
+            self.single_pass,
             self.file_metrics,
             self.dictionaries,
         ) {

@@ -1,5 +1,6 @@
 //! A Parquet scan evaluates its `WHERE` in the reader only when that filter should drop most
-//! rows before the other columns are decoded (`df/staticfilters.rs`). An unclustered equality
+//! rows before the other columns are decoded (`df/staticfilters.rs`), conjunct by conjunct, or in
+//! one pass over the predicate's columns where its statistics say it keeps half the rows or fewer. An unclustered equality
 //! or range stays on the filter above the scan. A direct join's filter stays in the reader
 //! when its build side is tiny next to the scan, or when the scan reads text the predicate
 //! does not. A join's filter that reaches the scan through another join stays when that build
@@ -138,14 +139,43 @@ fn expected(keep: impl Fn(i64, i64, i64) -> bool) -> (i64, i64) {
     (kept.len() as i64, kept.iter().sum())
 }
 
+/// Q6's shape: five conjuncts over unclustered columns, `price` read beside them. The reader
+/// does not evaluate each conjunct on its own (#433), but it evaluates them in one pass, so
+/// `price` is decoded for the rows they keep alone: `pushdown_rows_pruned` counts the rows the
+/// pass dropped, which `price` was not decoded for.
 #[test]
-fn a_q6_shaped_scan_filters_above_the_reader() {
+fn a_q6_shaped_scan_filters_in_one_pass_in_the_reader() {
     let tmp = tempfile::tempdir().unwrap();
     let e = engine(tmp.path());
     let sql = "SELECT count(*) AS c, CAST(sum(price) AS BIGINT) AS s FROM rows \
                WHERE d >= 10 AND d < 24 AND q >= 5 AND q <= 7 AND n < 15000";
     let (c, s) = expected(|n, d, q| (10..24).contains(&d) && (5..=7).contains(&q) && n < 15000);
     assert!(c > 0 && c < ROWS / 10, "{c}");
+    assert_eq!(answer(&e, sql), [format!(r#"{{"c":{c},"s":{s}}}"#)]);
+    let line = rows_scan(&e, sql);
+    let pruned = pruned_on(line.clone());
+    let pruned: f64 = match pruned.strip_suffix(" K") {
+        Some(k) => k.parse::<f64>().unwrap() * 1000.0,
+        None => pruned.parse().unwrap(),
+    };
+    // 20,000 rows less the `c` kept, to the precision `EXPLAIN` prints.
+    let dropped = (ROWS - c) as f64;
+    assert!(
+        (pruned - dropped).abs() <= dropped * 0.01,
+        "the reader dropped {pruned} of the {dropped} rows in {line}"
+    );
+}
+
+/// A predicate that keeps most rows is not worth a pass of its own over its columns: the scan is
+/// read whole and filtered above, as before.
+#[test]
+fn a_predicate_that_keeps_most_rows_filters_above_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = engine(tmp.path());
+    let sql = "SELECT count(*) AS c, CAST(sum(price) AS BIGINT) AS s FROM rows \
+               WHERE d >= 2 AND q >= 1 AND n < 19000";
+    let (c, s) = expected(|n, d, q| d >= 2 && q >= 1 && n < 19000);
+    assert!(c > ROWS * 7 / 10, "{c}");
     assert_eq!(answer(&e, sql), [format!(r#"{{"c":{c},"s":{s}}}"#)]);
     assert_eq!(pruned_in_reader(&e, sql), "0", "the reader evaluated {sql}");
 }
