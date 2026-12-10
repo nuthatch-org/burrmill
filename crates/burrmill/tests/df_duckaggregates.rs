@@ -462,3 +462,94 @@ fn a_boolean_or_null_key_of_a_query_is_duckdb_s_binder_error() {
         vec![json!({"l": 2})]
     );
 }
+
+/// distinct_aggregate_rewrite.test:211: a FILTER does not keep an aggregate's argument from being
+/// evaluated on the rows it drops, so a cast that fails on one of them fails the query, as DuckDB's
+/// does, with or without a GROUP BY.
+#[test]
+fn a_filter_does_not_hide_an_error_in_the_argument() {
+    let mut e = Engine::open_empty().unwrap();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("g", arrow::datatypes::DataType::Int32, true),
+        Field::new("value", arrow::datatypes::DataType::Utf8, true),
+        Field::new("keep", arrow::datatypes::DataType::Boolean, true),
+    ]));
+    let b = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(Int32Array::from(vec![1, 1])) as ArrayRef,
+            Arc::new(StringArray::from(vec!["bad", "1"])),
+            Arc::new(arrow::array::BooleanArray::from(vec![false, true])),
+        ],
+    )
+    .unwrap();
+    e.register_batch("t", vec![b]).unwrap();
+    for sql in [
+        "SELECT count(DISTINCT value::INTEGER) FILTER (WHERE keep) FROM t",
+        "SELECT count(value::INTEGER) FILTER (WHERE keep) FROM t",
+        "SELECT g, count(DISTINCT value::INTEGER) FILTER (WHERE keep) FROM t GROUP BY g",
+        "SELECT g, count(value::INTEGER) FILTER (WHERE keep) FROM t GROUP BY g",
+    ] {
+        match e.sql(sql) {
+            Ok(b) => panic!("{sql}: answered {b:?}"),
+            Err(err) => {
+                let err = err.to_string();
+                assert!(
+                    err.contains("Could not convert") || err.contains("not supported"),
+                    "{sql}: {err}"
+                );
+            }
+        }
+    }
+    // A cast that cannot fail is still filtered as before.
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT count(g::BIGINT) FILTER (WHERE keep) AS c FROM t"
+        ),
+        vec![json!({"c": 1})]
+    );
+}
+
+/// test_avg.test:6 and test_aggregate_types_scalar.test:101: the average of NULL is a NULL.
+#[test]
+fn avg_of_null_is_null() {
+    let e = Engine::open_empty().unwrap();
+    assert_eq!(
+        rows(&e, "SELECT AVG(3) AS a, AVG(NULL) AS n"),
+        vec![json!({"a": 3.0, "n": null})]
+    );
+    assert_eq!(
+        rows(&e, "SELECT avg(NULL) AS n FROM range(3)"),
+        vec![json!({"n": null})]
+    );
+}
+
+/// test_ordered_aggregates.test:214: the fraction of an ordered-set aggregate is named `quantile`.
+#[test]
+fn quantile_names_the_fraction_of_an_ordered_set_aggregate() {
+    let e = Engine::open_empty().unwrap();
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT percentile_cont(quantile := 0.5) WITHIN GROUP (ORDER BY i) AS m \
+             FROM generate_series(0,100) tbl(i)"
+        ),
+        vec![json!({"m": 50.0})]
+    );
+}
+
+/// new_parser_failure_0074.test:33: a FILTER on an ordered-set aggregate keeps its answer, the
+/// cast of its fraction being a constant.
+#[test]
+fn a_filter_on_percentile_cont_answers() {
+    let e = Engine::open_empty().unwrap();
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY c) FILTER (WHERE c > 1) AS m \
+             FROM (VALUES (2), (1), (3), (3)) v(c)"
+        ),
+        vec![json!({"m": 3.0})]
+    );
+}
