@@ -698,6 +698,26 @@ fn validate_precision(a: &ArrayRef) -> Result<()> {
     .map_err(|e| super::errors::overflow(e.to_string()))
 }
 
+/// DuckDB's words for a decimal result that left its type: `Out of Range Error: Overflow in
+/// multiplication of DECIMAL(18,1) ...`, whichever of the kernel and the precision check saw it.
+fn decimal_overflow(op: Option<Operator>, t: &DataType, e: DataFusionError) -> DataFusionError {
+    let (DataType::Decimal128(p, s) | DataType::Decimal256(p, s)) = t else {
+        return e;
+    };
+    let what = match op {
+        Some(Operator::Plus) => "addition",
+        Some(Operator::Minus) => "subtract",
+        Some(Operator::Multiply) => "multiplication",
+        _ => return e,
+    };
+    let text = e.to_string();
+    // DataFusion's wrapper words stay below DuckDB's first line, as `errors.rs` keeps them.
+    let text = text.strip_prefix("External error: ").unwrap_or(&text);
+    super::errors::overflow(format!(
+        "Out of Range Error: Overflow in {what} of DECIMAL({p},{s})\n{text}"
+    ))
+}
+
 /// One operand of [`decimal128`]: a column's values, or a literal's on every row.
 trait Operand: Copy {
     fn at(self, i: usize) -> i128;
@@ -926,11 +946,18 @@ impl ScalarUDFImpl for CheckedBinary {
                     (
                         Operator::Multiply,
                         DataType::Decimal128(_, s),
-                        DataType::Decimal128(p1, _),
-                        DataType::Decimal128(p2, _),
+                        DataType::Decimal128(p1, s1),
+                        DataType::Decimal128(p2, s2),
                     ) => {
-                        // Past the sum of the widths a product is an overflow, as in DuckDB.
-                        DataType::Decimal128((p1 + p2).min(Decimal128Type::MAX_PRECISION), *s)
+                        // Past the sum of the widths a product is an overflow, as in DuckDB. A
+                        // 64-bit operand times a 64-bit whole number multiplies in 64 bits there,
+                        // so that product keeps to that width as well.
+                        let max = if *p1 <= 18 && *p2 <= 18 && (*s1 == 0 || *s2 == 0) {
+                            18
+                        } else {
+                            Decimal128Type::MAX_PRECISION
+                        };
+                        DataType::Decimal128((p1 + p2).min(max), *s)
                     }
                     _ => t,
                 })
@@ -962,8 +989,9 @@ impl ScalarUDFImpl for CheckedBinary {
                     }
                     _ => numeric::neg(&arrays[0]),
                 }
-                .map_err(super::errors::arithmetic)?;
-                validate_precision(&out)?;
+                .map_err(super::errors::arithmetic)
+                .and_then(|out| validate_precision(&out).map(|()| out))
+                .map_err(|e| decimal_overflow(self.op, args.return_field.data_type(), e))?;
                 out
             }
         };
@@ -971,7 +999,7 @@ impl ScalarUDFImpl for CheckedBinary {
         let out = if out.data_type() == want {
             out
         } else {
-            let c = cast_with_options(
+            cast_with_options(
                 &out,
                 want,
                 &CastOptions {
@@ -979,9 +1007,9 @@ impl ScalarUDFImpl for CheckedBinary {
                     ..Default::default()
                 },
             )
-            .map_err(|e| super::errors::overflow(e.to_string()))?;
-            validate_precision(&c)?;
-            c
+            .map_err(|e| super::errors::overflow(e.to_string()))
+            .and_then(|c| validate_precision(&c).map(|()| c))
+            .map_err(|e| decimal_overflow(self.op, want, e))?
         };
         if all_scalar {
             Ok(ColumnarValue::Scalar(ScalarValue::try_from_array(&out, 0)?))

@@ -10349,6 +10349,13 @@ test/sql/types/decimal/decimal_overflow.test	6
 test/sql/types/decimal/decimal_overflow.test	16
 test/sql/types/decimal/decimal_overflow.test	21
 test/sql/types/decimal/decimal_overflow.test	26
+test/sql/types/decimal/decimal_overflow.test	32
+test/sql/types/decimal/decimal_overflow.test	37
+test/sql/types/decimal/decimal_overflow.test	47
+test/sql/types/decimal/decimal_overflow.test	54
+test/sql/types/decimal/decimal_overflow.test	59
+test/sql/types/decimal/decimal_overflow.test	65
+test/sql/types/decimal/decimal_overflow.test	71
 test/sql/types/decimal/decimal_overflow_table.test	5
 test/sql/types/decimal/decimal_overflow_table.test	8
 test/sql/types/decimal/decimal_overflow_table.test	12
