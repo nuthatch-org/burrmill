@@ -843,6 +843,7 @@ dependencies = [
  "arrow 59.3.3",
  "burrmill",
  "ctrlc",
+ "glob",
  "parquet",
  "rustyline",
  "tempfile",
