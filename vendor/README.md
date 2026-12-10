@@ -31,6 +31,14 @@ The change:
   struct, sharing the partition's counters.
 - `src/source.rs`: `create_morselizer` sets `partition_metrics`.
 
+Also changed, for dictionary-encoded strings (`src/row_filter.rs`, `src/opener/mod.rs`,
+`src/metrics.rs`): when the scan's reader evaluates row filters and every conjunct that reads a
+string column reads nothing else, and every column chunk of the file is dictionary-encoded, the
+opener has the reader return that column as `Dictionary(Int32, Utf8)`. Those conjuncts are
+evaluated once per dictionary entry and taken by key (`pushdown_dictionary_batches` counts the
+batches), and the projection casts the column back to its string type. Upstream's row filter
+evaluates them per row on decoded strings. A DataFusion bump must carry this over or drop it.
+
 What `EXPLAIN ANALYZE` loses: per-file rows of the parquet metrics. Counters and timings are
 summed by name when it prints, so their totals are the same. The gauges are not:
 `predicate_cache_inner_records` and `predicate_cache_records` are set per file, so a shared one
