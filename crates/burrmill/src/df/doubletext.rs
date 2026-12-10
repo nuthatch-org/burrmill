@@ -5,15 +5,21 @@
 //! A DOUBLE cast to FLOAT refuses a finite value past FLOAT's range, as DuckDB does, where Arrow answers
 //! infinity.
 //!
-//! NaN and the infinities are left to Arrow's cast, and so is FLOAT, whose exponent threshold DuckDB
-//! sets lower (`1.2e+11`) than this one.
+//! A NaN is `nan`, as DuckDB writes it. FLOAT keeps Arrow's layout, whose exponent threshold DuckDB
+//! sets lower (`1.2e+11`) than this one, except for the NaN.
 
 use std::sync::Arc;
 
 use arrow::array::{ArrayRef, AsArray, Float32Array, StringBuilder};
-use arrow::datatypes::{DataType, Float64Type};
-use datafusion_common::{Result, ScalarValue, exec_datafusion_err, plan_err};
-use datafusion_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility};
+use arrow::datatypes::{DataType, Float32Type, Float64Type};
+use datafusion_common::config::ConfigOptions;
+use datafusion_common::tree_node::{Transformed, TreeNode};
+use datafusion_common::{DFSchema, Result, ScalarValue, exec_datafusion_err, plan_err};
+use datafusion_expr::{
+    ColumnarValue, Expr, ExprSchemable, LogicalPlan, LogicalPlanBuilder, ScalarFunctionArgs,
+    ScalarUDFImpl, Signature, Volatility,
+};
+use datafusion_optimizer::analyzer::AnalyzerRule;
 
 /// The text of a finite `value` given as Rust's shortest scientific form (`-1.2345e-7`).
 fn lay_out(scientific: &str) -> String {
@@ -80,14 +86,31 @@ impl ScalarUDFImpl for DoubleToText {
     }
     fn return_type(&self, args: &[DataType]) -> Result<DataType> {
         match args[0] {
-            DataType::Float64 => Ok(self.to.clone()),
-            ref t => plan_err!("burrmill_double_to_text takes a DOUBLE, not {t}"),
+            DataType::Float64 | DataType::Float32 => Ok(self.to.clone()),
+            ref t => plan_err!("burrmill_double_to_text takes a DOUBLE or FLOAT, not {t}"),
         }
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         let scalar = matches!(args.args[0], ColumnarValue::Scalar(_));
         let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
         let mut out = StringBuilder::new();
+        if let DataType::Float32 = a.data_type() {
+            // FLOAT keeps Arrow's layout, whose exponent threshold is DuckDB's; only a NaN differs.
+            for v in arrow::compute::cast(&a, &DataType::Utf8)?.as_string::<i32>() {
+                match v {
+                    Some("NaN") => out.append_value("nan"),
+                    Some(s) => out.append_value(s),
+                    None => out.append_null(),
+                }
+            }
+            let text: ArrayRef = Arc::new(out.finish());
+            let text = arrow::compute::cast(&text, &self.to)?;
+            return Ok(if scalar {
+                ColumnarValue::Scalar(ScalarValue::try_from_array(&text, 0)?)
+            } else {
+                ColumnarValue::Array(text)
+            });
+        }
         let mut push = |v: Option<(bool, String)>| match v {
             Some((true, s)) => out.append_value(lay_out(&s)),
             Some((false, s)) => out.append_value(s),
@@ -97,6 +120,8 @@ impl ScalarUDFImpl for DoubleToText {
             push(v.map(|x| {
                 if x.is_finite() {
                     (true, format!("{x:e}"))
+                } else if x.is_nan() {
+                    (false, "nan".to_string())
                 } else {
                     (false, x.to_string())
                 }
@@ -110,6 +135,113 @@ impl ScalarUDFImpl for DoubleToText {
             )?))
         } else {
             Ok(ColumnarValue::Array(text))
+        }
+    }
+}
+
+/// `VALUES (1.5::DOUBLE), (0.5)` is a DOUBLE column, as DuckDB resolves a DOUBLE beside a DECIMAL.
+/// DataFusion's union of the two is a wide DECIMAL (`DECIMAL(30,15)`), whose value it then rounds
+/// and casts differently. Where a column of VALUES is decimal and some row is a float cast to it,
+/// every row is cast to the float type instead.
+#[derive(Debug, Default)]
+pub struct ValuesFloats;
+
+impl AnalyzerRule for ValuesFloats {
+    fn name(&self) -> &str {
+        "values_floats"
+    }
+    fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> Result<LogicalPlan> {
+        plan.transform_up(|p| {
+            let LogicalPlan::Values(v) = &p else {
+                return Ok(Transformed::no(p));
+            };
+            let empty = DFSchema::empty();
+            let mut rows = v.values.clone();
+            let mut changed = false;
+            for j in 0..v.schema.fields().len() {
+                if !matches!(
+                    v.schema.field(j).data_type(),
+                    DataType::Decimal128(..) | DataType::Decimal256(..)
+                ) {
+                    continue;
+                }
+                // The cast to the column's type is the union's; one the statement wrote stays.
+                let column = v.schema.field(j).data_type().clone();
+                let inner = |e: &Expr| match e {
+                    Expr::Cast(c) if c.field.data_type() == &column => (*c.expr).clone(),
+                    e => e.clone(),
+                };
+                let mut target = None;
+                for row in &rows {
+                    match inner(&row[j]).get_type(&empty)? {
+                        DataType::Float64 => target = Some(DataType::Float64),
+                        DataType::Float32 if target.is_none() => target = Some(DataType::Float32),
+                        _ => {}
+                    }
+                }
+                let Some(target) = target else {
+                    continue;
+                };
+                for row in &mut rows {
+                    row[j] = inner(&row[j]).cast_to(&target, &empty)?;
+                }
+                changed = true;
+            }
+            if !changed {
+                return Ok(Transformed::no(p));
+            }
+            Ok(Transformed::yes(LogicalPlanBuilder::values(rows)?.build()?))
+        })
+        .map(|t| t.data)
+    }
+}
+
+/// `burrmill_rint(x)`: a FLOAT or DOUBLE rounded to a whole number, ties to even, as DuckDB's cast to
+/// an integer rounds (`2.5::BIGINT` is 2, `1.5::BIGINT` is 2); Arrow's cast rounds ties away from
+/// zero. NaN and infinities pass through to the cast, which refuses them.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(super) struct RoundTiesEven {
+    sig: Signature,
+}
+
+impl RoundTiesEven {
+    pub(super) fn new() -> Self {
+        Self {
+            sig: Signature::any(1, Volatility::Immutable),
+        }
+    }
+}
+
+impl ScalarUDFImpl for RoundTiesEven {
+    fn name(&self) -> &str {
+        "burrmill_rint"
+    }
+    fn signature(&self) -> &Signature {
+        &self.sig
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        match args[0] {
+            DataType::Float64 | DataType::Float32 => Ok(args[0].clone()),
+            ref t => plan_err!("burrmill_rint takes a DOUBLE or FLOAT, not {t}"),
+        }
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let scalar = matches!(args.args[0], ColumnarValue::Scalar(_));
+        let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
+        let out: ArrayRef = match a.data_type() {
+            DataType::Float32 => Arc::new(
+                a.as_primitive::<Float32Type>()
+                    .unary::<_, Float32Type>(f32::round_ties_even),
+            ),
+            _ => Arc::new(
+                a.as_primitive::<Float64Type>()
+                    .unary::<_, Float64Type>(f64::round_ties_even),
+            ),
+        };
+        if scalar {
+            Ok(ColumnarValue::Scalar(ScalarValue::try_from_array(&out, 0)?))
+        } else {
+            Ok(ColumnarValue::Array(out))
         }
     }
 }
@@ -175,6 +307,12 @@ impl ScalarUDFImpl for DoubleToFloat {
 #[cfg(test)]
 mod tests {
     use super::lay_out;
+
+    #[test]
+    fn ties_round_to_even() {
+        assert_eq!(2.5f64.round_ties_even(), 2.0);
+        assert_eq!((-1.5f64).round_ties_even(), -2.0);
+    }
 
     #[test]
     fn written_as_duckdb_writes_it() {
