@@ -118,3 +118,76 @@ fn epoch_of_an_interval() {
         vec![json!({"a": 63115200.0, "b": 41925600.0, "c": 3628800.0, "d": 2066.3434})]
     );
 }
+
+fn fails(e: &Engine, sql: &str) -> String {
+    match e.sql(sql) {
+        Ok(_) => panic!("{sql} should fail"),
+        Err(err) => err.to_string(),
+    }
+}
+
+/// `round` of a DOUBLE reads the stored value: a precision past 22 keeps it, one below -308 gives
+/// 0, and 2.675 rounds down as its digits sit below the midpoint (test_round.test:26, :36,
+/// test_round_double_exact_midpoint.test:44). DataFusion's `x * 10^n / 10^n` was NaN there.
+#[test]
+fn round_of_a_double_is_exact() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT round(42.1235::DOUBLE, 1000) AS a, round(42::DOUBLE, -1000) AS b, \
+         round(2.675::DOUBLE, 2) AS c, round(0.125::DOUBLE, 2) AS d, round(-2.5::DOUBLE, 0) AS e, \
+         round(1.5e-22::DOUBLE, 22) AS f, round(1234.5::DOUBLE, -2) AS g",
+    );
+    assert_eq!(
+        got,
+        vec![
+            json!({"a": 42.1235, "b": 0.0, "c": 2.67, "d": 0.13, "e": -3.0, "f": 1e-22, "g": 1200.0})
+        ]
+    );
+}
+
+/// A negative FOR is none (overlay.test:77, :82); SIMILAR TO matches the whole text
+/// (test_similar_to.test:81); an empty delimiter splits between characters
+/// (test_split_part.test:60).
+#[test]
+fn overlay_similar_to_and_split_part_follow_duckdb() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT overlay('33333rce' placing 'resou' from 1 for -1) AS a, \
+         'aaa' SIMILAR TO '^a' AS b, 'aaa' SIMILAR TO 'a+' AS c, 'aaa' NOT SIMILAR TO 'a' AS d, \
+         split_part('a,b,c', '', 3) AS e, split_part('', '', 1) AS f",
+    );
+    assert_eq!(
+        got,
+        vec![json!({"a": "resource", "b": false, "c": true, "d": true, "e": "b", "f": ""})]
+    );
+}
+
+/// What DuckDB refuses and Burrmill answered: chained comparisons, an `array_length` dimension out
+/// of range, a NULL element in `array_distance`, `-128::TINYINT // -1`, `%c` of a byte past ASCII,
+/// `flatten` of a list of scalars and `concat_ws` of nested lists.
+#[test]
+fn refusals_duckdb_makes() {
+    let e = Engine::open_empty().unwrap();
+    assert!(fails(&e, "SELECT 1 < 2 < 3").contains("Chained comparisons are not supported"));
+    assert!(fails(&e, "SELECT array_length(ARRAY[1, 2, 3], 2)").contains("out of range"));
+    assert!(fails(&e, "SELECT array_length(ARRAY[1, 2, 3], 0)").contains("out of range"));
+    assert!(
+        fails(
+            &e,
+            "SELECT array_distance([1, NULL, 3]::FLOAT[3], [1, 2, 3]::FLOAT[3])"
+        )
+        .contains("left argument can not contain NULL values")
+    );
+    fails(&e, "SELECT (-128)::TINYINT // (-1)::TINYINT");
+    assert!(fails(&e, "SELECT printf('%c', 255)").contains("Invalid UTF8"));
+    fails(&e, "SELECT flatten(['a', 'b', 'c']::VARCHAR[3])");
+    fails(&e, "SELECT concat_ws(',', [['a', 'b'], ['c']])");
+    let got = rows(
+        &e,
+        "SELECT array_length(ARRAY[1, 2, 3], 1) AS a, (-127)::TINYINT // (-1)::TINYINT AS b, \
+         printf('%c', 65) AS c",
+    );
+    assert_eq!(got, vec![json!({"a": 3, "b": 127, "c": "A"})]);
+}

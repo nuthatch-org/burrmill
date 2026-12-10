@@ -439,10 +439,10 @@ impl MiniSession {
                 datafusion_common::config::ConfigNonZeroUsize::try_new(1).expect("one");
             // A projection is not a pool consumer, so a batch exists whole before the caller
             // caps the answer (#1650). 8,192 is DataFusion's own batch; 2,048 was DuckDB's
-            // vector and is no longer the aim. The pool charges a batch for the bytes it
-            // holds, so the larger batch is a larger reservation and a statement still
-            // stops at the budget.
-            config = config.with_batch_size(8192);
+            // vector and is no longer the aim. A scan cuts its own batch below this to fit the
+            // columns it reads (`batchrows`). The pool charges a batch for the bytes it holds, so
+            // a statement still stops at the budget.
+            config = config.with_batch_size(super::batchrows::session_rows());
         }
         // The footer caches sit outside the pool, so under a budget they take an eighth of the bound
         // rather than adding to it. Only `SegmentTable`'s reader factory consults them: this one
@@ -505,6 +505,15 @@ impl MiniSession {
             }
             scalar.insert("to_timestamp".into(), t);
         }
+        if let Some(inner) = scalar.get("round").cloned() {
+            scalar.insert("round".into(), super::duckfns::RoundDouble::udf(inner));
+        }
+        if let Some(inner) = scalar.get("overlay").cloned() {
+            scalar.insert("overlay".into(), super::duckfns::Overlay::udf(inner));
+        }
+        if let Some(inner) = scalar.get("split_part").cloned() {
+            scalar.insert("split_part".into(), super::duckfns::SplitPart::udf(inner));
+        }
         scalar.insert("div".into(), super::strict::Div::udf());
         scalar.insert(super::asof::MARKER.into(), super::asof::Marker::udf());
         for f in super::duckfns::all() {
@@ -535,10 +544,15 @@ impl MiniSession {
             let f = match f.name() {
                 "array_prepend" => super::lists::ElementAndList::udf(f, true),
                 "array_append" => super::lists::ElementAndList::udf(f, false),
+                "array_length" => super::duckfns::ArrayLength::udf(f),
                 "array_sum" => super::lists::ListSum::udf(f),
                 "array_min" | "array_max" => super::lists::ListExtreme::udf(f),
                 "array_distinct" => {
                     super::lists::Amended::udf(f, super::lists::Amend::DistinctWithoutNull)
+                }
+                "flatten" => super::lists::Amended::udf(f, super::lists::Amend::NestedOnly),
+                "array_distance" => {
+                    super::lists::Amended::udf(f, super::lists::Amend::NoNullElements)
                 }
                 "array_to_string" => {
                     super::lists::Amended::udf(f, super::lists::Amend::NullSeparatorIsComma)
@@ -636,6 +650,11 @@ impl MiniSession {
                 b.memory_bytes - b.memory_bytes / 8,
             )) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
         });
+        let other_keys = budget.filter(|b| b.spill.is_some()).map(|b| {
+            Arc::new(super::otherkeys::OtherKeys {
+                build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
+            }) as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
+        });
         Ok(Self {
             session_id: "s".into(),
             config,
@@ -675,6 +694,8 @@ impl MiniSession {
                     // Before coercion: DuckDB's text comparisons depend on what was written.
                     Arc::new(super::dialect::DuckComparisons),
                     Arc::new(super::rule::CheckedShifts::default()),
+                    // Before coercion, which would meet a DOUBLE and a DECIMAL as one wide DECIMAL.
+                    Arc::new(super::doubletext::ValuesFloats),
                     Arc::new(super::coercion::First(Arc::new(super::coercion::Coercion))),
                     // Before DuckDB's `/` and rounding casts, which it refuses or replaces.
                     Arc::new(super::strict::StrictDecimals {
@@ -699,6 +720,8 @@ impl MiniSession {
                     Arc::new(super::coercion::Again(Arc::new(
                         super::sharing::OverShared(Arc::new(super::coercion::Coercion)),
                     ))),
+                    // After the checked sums' types: a recursive term is cast to its seed's.
+                    Arc::new(super::recursivetypes::RecursiveTypes),
                     // After sharing and the checked sums' types, so the total it defines once is
                     // read where it was written and sums the groups' checked sums.
                     Arc::new(super::grouptotal::TotalOfGroups),
@@ -767,6 +790,8 @@ impl MiniSession {
                         Arc::new(super::datebounds::DateBounds),
                         Arc::new(super::sharing::PruneShared),
                     ])
+                    // Once the subqueries are joins; before the next pass prunes the columns.
+                    .chain(other_keys)
                     .map(|r| {
                         Arc::new(super::cancel::Stoppable(r))
                             as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
@@ -793,12 +818,18 @@ impl MiniSession {
                 let after_selection = r.name() == "join_selection";
                 // Before the top-k filters are pushed, so the scans get the corrected one.
                 let before_post = r.name() == "FilterPushdown(Post)";
-                before_post
+                // Before distribution, so a sorted group-by is not given a hash repartition.
+                let before_requirements = r.name() == "EnsureRequirements";
+                before_requirements
                     .then(|| {
-                        Arc::new(super::topkfilter::TopKMergeOrder)
+                        Arc::new(super::runninggroups::RunningGroups)
                             as Arc<dyn PhysicalOptimizerRule + Send + Sync>
                     })
                     .into_iter()
+                    .chain(before_post.then(|| {
+                        Arc::new(super::topkfilter::TopKMergeOrder)
+                            as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+                    }))
                     .chain(std::iter::once(r))
                     .chain(after_selection.then(|| {
                         Arc::new(super::buildside::BuildOnSmaller)
@@ -815,6 +846,8 @@ impl MiniSession {
                 Arc::new(super::joinfilters::ComputedKeyFilters),
                 // Once every filter a scan will hold has reached it.
                 Arc::new(super::staticfilters::StaticRowFilters),
+                // Before the filters are made progressive, which then order its conjuncts too.
+                Arc::new(super::dictionary::DictionaryFilters),
                 Arc::new(super::smallinputs::SmallInputs),
                 Arc::new(super::heldinput::HeldInput),
                 // After the filters a scan will hold have been chosen, so this replaces the

@@ -68,7 +68,10 @@ pub fn apply_file_schema_type_coercions(
             // Check if we need string type transformation
             if matches!(
                 dt,
-                &DataType::Utf8 | &DataType::LargeUtf8 | &DataType::Utf8View
+                &DataType::Utf8
+                    | &DataType::LargeUtf8
+                    | &DataType::Utf8View
+                    | &DataType::Dictionary(_, _)
             ) {
                 needs_string_transform = true;
             }
@@ -119,6 +122,14 @@ pub fn apply_file_schema_type_coercions(
                     }
                     (&DataType::BinaryView, DataType::Binary | DataType::LargeBinary) => {
                         return field_with_new_type(field, DataType::BinaryView);
+                    }
+                    // table schema asks for dictionary-encoded strings: have the reader keep a
+                    // dictionary-encoded column as one (`ParquetSource::with_dictionary_strings`)
+                    (
+                        DataType::Dictionary(_, value),
+                        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
+                    ) if **value == DataType::Utf8 => {
+                        return field_with_new_type(field, (*table_type).clone());
                     }
                     _ => {}
                 }

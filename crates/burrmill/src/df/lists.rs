@@ -409,6 +409,10 @@ pub enum Amend {
     /// `array_to_string(list, NULL)` joins with `,`, as DuckDB's `string_agg` does; DataFusion's
     /// is NULL.
     NullSeparatorIsComma,
+    /// `array_distance(l, r)` refuses a NULL element in either list, as DuckDB's does.
+    NoNullElements,
+    /// `flatten` of a list whose elements are not lists is no function DuckDB has.
+    NestedOnly,
 }
 
 /// A DataFusion list function with one of DuckDB's differences [`Amend`]ed, under its own names
@@ -420,6 +424,28 @@ pub struct Amended {
 }
 
 impl Amended {
+    /// [`Amend::NestedOnly`]: a `flatten` of a list that holds no lists.
+    fn check(&self, args: &[DataType]) -> Result<()> {
+        if self.amend == Amend::NestedOnly
+            && let [DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _)] =
+                args
+            && !matches!(
+                f.data_type(),
+                DataType::Null
+                    | DataType::List(_)
+                    | DataType::LargeList(_)
+                    | DataType::FixedSizeList(..)
+            )
+        {
+            return datafusion_common::plan_err!(
+                "Binder Error: No function matches the given name and argument types '{}({})'",
+                self.inner.name(),
+                args[0]
+            );
+        }
+        Ok(())
+    }
+
     pub fn udf(inner: Arc<ScalarUDF>, amend: Amend) -> Arc<ScalarUDF> {
         Arc::new(ScalarUDF::from(Self { inner, amend }))
     }
@@ -436,16 +462,25 @@ impl ScalarUDFImpl for Amended {
         self.inner.signature()
     }
     fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        self.check(args)?;
         self.inner.coerce_types(args)
     }
     fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        self.check(args)?;
         self.inner.return_type(args)
     }
     fn return_field_from_args(&self, args: ReturnFieldArgs) -> Result<FieldRef> {
+        let types: Vec<DataType> = args
+            .arg_fields
+            .iter()
+            .map(|f| f.data_type().clone())
+            .collect();
+        self.check(&types)?;
         self.inner.return_field_from_args(args)
     }
     fn invoke_with_args(&self, mut args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         match self.amend {
+            Amend::NestedOnly => self.inner.invoke_with_args(args),
             Amend::DistinctWithoutNull => match self.inner.invoke_with_args(args)? {
                 ColumnarValue::Array(a) => Ok(ColumnarValue::Array(without_nulls(&a)?)),
                 ColumnarValue::Scalar(s) => Ok(ColumnarValue::Scalar(ScalarValue::try_from_array(
@@ -453,6 +488,20 @@ impl ScalarUDFImpl for Amended {
                     0,
                 )?)),
             },
+            Amend::NoNullElements => {
+                for (a, side) in args.args.iter().zip(["left", "right"]) {
+                    let a = match a {
+                        ColumnarValue::Array(a) => Arc::clone(a),
+                        ColumnarValue::Scalar(s) => s.to_array()?,
+                    };
+                    if list_has_null_element(&a) {
+                        return datafusion_common::exec_err!(
+                            "Invalid Input Error: {side} argument can not contain NULL values"
+                        );
+                    }
+                }
+                self.inner.invoke_with_args(args)
+            }
             Amend::NullSeparatorIsComma => {
                 if let Some(sep) = args.args.get_mut(1) {
                     *sep = comma_for_null(sep)?;
@@ -461,6 +510,18 @@ impl ScalarUDFImpl for Amended {
             }
         }
     }
+}
+
+/// A list in `a`, in a row that is not NULL, holds a NULL element.
+fn list_has_null_element(a: &ArrayRef) -> bool {
+    use arrow::array::AsArray;
+    let rows: Box<dyn Iterator<Item = Option<ArrayRef>> + '_> = match a.data_type() {
+        DataType::List(_) => Box::new(a.as_list::<i32>().iter()),
+        DataType::LargeList(_) => Box::new(a.as_list::<i64>().iter()),
+        DataType::FixedSizeList(..) => Box::new(a.as_fixed_size_list().iter()),
+        _ => return false,
+    };
+    rows.flatten().any(|row| row.null_count() > 0)
 }
 
 /// `sep` with each NULL a `,`, in the type it has (`Utf8` for an untyped NULL).

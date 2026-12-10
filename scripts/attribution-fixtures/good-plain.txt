@@ -1,0 +1,4 @@
+Cut wrong answers in test/sql/types (#419)
+
+* Refuse concat of a list
+* Record the baseline

@@ -1,0 +1,1 @@
+- `test/sql/aggregate`: an ungrouped `FILTER` over a cast from text is refused where it hid the cast's error, `avg(NULL)` answers NULL, and `percentile_cont(quantile := ...)` takes DuckDB's parameter name. On DuckDB v2.0.1's sqllogictest suite: pass 13099 -> 13102, refused 7588 -> 7590, wrong 132 -> 131, error 2688 -> 2684 (#421).

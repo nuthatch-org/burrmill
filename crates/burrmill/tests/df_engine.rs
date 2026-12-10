@@ -890,6 +890,23 @@ fn modulo_by_zero_beside_a_float_is_null_and_between_exact_types_raises() {
 }
 
 #[test]
+fn floats_cast_as_duckdb_casts_them() {
+    // NaN is `nan` as text, for FLOAT and DOUBLE; a float to an integer rounds ties to even; a
+    // DOUBLE beside a DECIMAL among VALUES is a DOUBLE (test/sql/types/float, types/bignum).
+    assert_eq!(
+        value("SELECT CAST('nan' AS FLOAT)::VARCHAR AS f, CAST('nan' AS DOUBLE)::VARCHAR AS d"),
+        r#"[{"f":"nan","d":"nan"}]"#
+    );
+    assert_eq!(
+        value(
+            "SELECT x::BIGINT AS a, x::HUGEINT AS b, x::INTEGER AS c, typeof(x) AS t \
+             FROM (VALUES (0.5::DOUBLE), (1.5), (2.5), (-2.5), (2.7)) t(x)"
+        ),
+        r#"[{"a":0,"b":"0","c":0,"t":"DOUBLE"},{"a":2,"b":"2","c":2,"t":"DOUBLE"},{"a":2,"b":"2","c":2,"t":"DOUBLE"},{"a":-2,"b":"-2","c":-2,"t":"DOUBLE"},{"a":3,"b":"3","c":3,"t":"DOUBLE"}]"#
+    );
+}
+
+#[test]
 fn an_ordered_aggregate_leaves_an_unordered_list_beside_it_in_source_order() {
     // DuckDB 1.5's answers: string_agg's ORDER BY orders its own input, not list()'s.
     assert_eq!(

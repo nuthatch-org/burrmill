@@ -1,0 +1,1077 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="240" font-family="monospace" font-size="10">
+<rect width="1200" height="240" fill="#fff"/><text x="4" y="14" font-size="13">Burrmill Q1 SF10, 8 threads (gdb samples) (219 samples)</text>
+<g><title>&lt;&gt;::invoke_with_args (1, 0.5%)</title><rect x="0.0" y="220" width="5.5" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill::df::checked::apply (1, 0.5%)</title><rect x="0.0" y="204" width="5.5" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="0.0" y="188" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_malloc_default (1, 0.5%)</title><rect x="0.0" y="172" width="5.5" height="15" fill="rgb(224,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_large_palloc (1, 0.5%)</title><rect x="0.0" y="156" width="5.5" height="15" fill="rgb(240,155,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_arena_extent_alloc_large (1, 0.5%)</title><rect x="0.0" y="140" width="5.5" height="15" fill="rgb(235,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_pa_alloc (1, 0.5%)</title><rect x="0.0" y="124" width="5.5" height="15" fill="rgb(232,100,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>pac_alloc_impl (1, 0.5%)</title><rect x="0.0" y="108" width="5.5" height="15" fill="rgb(253,125,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>pac_alloc_real (1, 0.5%)</title><rect x="0.0" y="92" width="5.5" height="15" fill="rgb(215,99,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_ecache_alloc (1, 0.5%)</title><rect x="0.0" y="76" width="5.5" height="15" fill="rgb(225,169,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>extent_recycle (1, 0.5%)</title><rect x="0.0" y="60" width="5.5" height="15" fill="rgb(221,140,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>___pthread_mutex_trylock (1, 0.5%)</title><rect x="0.0" y="44" width="5.5" height="15" fill="rgb(233,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (28, 12.8%)</title><rect x="5.5" y="220" width="153.4" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="7.5" y="231">&lt;&gt;::poll_next</text>
+</g>
+<g><title>&lt;&gt;::poll_next (7, 3.2%)</title><rect x="5.5" y="204" width="38.4" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="5.5" y="188" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="5.5" y="172" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_record_batch (1, 0.5%)</title><rect x="5.5" y="156" width="5.5" height="15" fill="rgb(205,165,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="5.5" y="140" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="5.5" y="124" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_array (1, 0.5%)</title><rect x="5.5" y="108" width="5.5" height="15" fill="rgb(233,176,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_byte_view (1, 0.5%)</title><rect x="5.5" y="92" width="5.5" height="15" fill="rgb(207,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_native (1, 0.5%)</title><rect x="5.5" y="76" width="5.5" height="15" fill="rgb(243,99,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_malloc_default (1, 0.5%)</title><rect x="5.5" y="60" width="5.5" height="15" fill="rgb(224,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_large_palloc (1, 0.5%)</title><rect x="5.5" y="44" width="5.5" height="15" fill="rgb(240,155,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr::projection::Projector::project_batch (6, 2.7%)</title><rect x="11.0" y="188" width="32.9" height="15" fill="rgb(240,108,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (6, 2.7%)</title><rect x="11.0" y="172" width="32.9" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (6, 2.7%)</title><rect x="11.0" y="156" width="32.9" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (6, 2.7%)</title><rect x="11.0" y="140" width="32.9" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (6, 2.7%)</title><rect x="11.0" y="124" width="32.9" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (6, 2.7%)</title><rect x="11.0" y="108" width="32.9" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (6, 2.7%)</title><rect x="11.0" y="92" width="32.9" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (6, 2.7%)</title><rect x="11.0" y="76" width="32.9" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (6, 2.7%)</title><rect x="11.0" y="60" width="32.9" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill::df::checked::decimal128::{{closure}} (6, 2.7%)</title><rect x="11.0" y="44" width="32.9" height="15" fill="rgb(228,178,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::coop::CooperativeStream&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="43.8" y="204" width="5.5" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="43.8" y="188" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_datasource::file_stream::scan_state::ScanState::poll_scan (1, 0.5%)</title><rect x="43.8" y="172" width="5.5" height="15" fill="rgb(231,151,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::plan (1, 0.5%)</title><rect x="43.8" y="156" width="5.5" height="15" fill="rgb(250,86,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill_parquet_source::opener::ParquetOpenState::transition (1, 0.5%)</title><rect x="43.8" y="140" width="5.5" height="15" fill="rgb(215,195,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill_parquet_source::page_filter::PagePruningAccessPlanFilter::prune_plan_with_page_index_and_metrics (1, 0.5%)</title><rect x="43.8" y="124" width="5.5" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_pruning::pruning_predicate::PruningPredicate::prune (1, 0.5%)</title><rect x="43.8" y="108" width="5.5" height="15" fill="rgb(210,155,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_cast::cast::cast (1, 0.5%)</title><rect x="43.8" y="92" width="5.5" height="15" fill="rgb(235,118,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_cast::cast::cast_with_options (1, 0.5%)</title><rect x="43.8" y="76" width="5.5" height="15" fill="rgb(225,188,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::array::make_array (1, 0.5%)</title><rect x="43.8" y="60" width="5.5" height="15" fill="rgb(211,163,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;arrow_array::array::primitive_array::PrimitiveArray&lt;&gt; as core::convert::From&lt;&gt;&gt;::from (1, 0.5%)</title><rect x="43.8" y="44" width="5.5" height="15" fill="rgb(245,96,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="49.3" y="204" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="49.3" y="188" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="49.3" y="172" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::coop::CooperativeStream&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="49.3" y="156" width="5.5" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="49.3" y="140" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr_common::metrics::baseline::BaselineMetrics::record_poll (1, 0.5%)</title><rect x="49.3" y="124" width="5.5" height="15" fill="rgb(247,171,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common::utils::memory::get_record_batch_memory_size (1, 0.5%)</title><rect x="49.3" y="108" width="5.5" height="15" fill="rgb(237,131,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;arrow_array::array::primitive_array::PrimitiveArray&lt;&gt; as arrow_array::array::Array&gt;::to_data (1, 0.5%)</title><rect x="49.3" y="92" width="5.5" height="15" fill="rgb(251,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::array::primitive_array::&lt;impl core::convert::From&lt;arrow_array::array::primitive_array::PrimitiveArray&lt;&gt;&gt; fo (1, 0.5%)</title><rect x="49.3" y="76" width="5.5" height="15" fill="rgb(213,144,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_data::data::ArrayDataBuilder::build_unchecked (1, 0.5%)</title><rect x="49.3" y="60" width="5.5" height="15" fill="rgb(212,177,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_data::data::ArrayDataBuilder::build (1, 0.5%)</title><rect x="49.3" y="44" width="5.5" height="15" fill="rgb(244,134,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;&gt; (1, 0.5%)</title><rect x="54.8" y="204" width="5.5" height="15" fill="rgb(242,187,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::sync::Arc&lt;&gt;::drop_slow (1, 0.5%)</title><rect x="54.8" y="188" width="5.5" height="15" fill="rgb(236,89,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;arrow_array::array::primitive_array::PrimitiveArray&lt;&gt;&gt; (1, 0.5%)</title><rect x="54.8" y="172" width="5.5" height="15" fill="rgb(214,117,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::sync::Arc&lt;&gt;::drop_slow (1, 0.5%)</title><rect x="54.8" y="156" width="5.5" height="15" fill="rgb(236,89,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_sdallocx_default (1, 0.5%)</title><rect x="54.8" y="140" width="5.5" height="15" fill="rgb(228,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_large_dalloc (1, 0.5%)</title><rect x="54.8" y="124" width="5.5" height="15" fill="rgb(217,98,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>pac_dalloc_impl (1, 0.5%)</title><rect x="54.8" y="108" width="5.5" height="15" fill="rgb(217,152,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_extent_record (1, 0.5%)</title><rect x="54.8" y="92" width="5.5" height="15" fill="rgb(221,153,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>extent_try_coalesce_impl (1, 0.5%)</title><rect x="54.8" y="76" width="5.5" height="15" fill="rgb(210,84,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_emap_try_acquire_edata_neighbor (1, 0.5%)</title><rect x="54.8" y="60" width="5.5" height="15" fill="rgb(225,116,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>emap_try_acquire_edata_neighbor_impl (1, 0.5%)</title><rect x="54.8" y="44" width="5.5" height="15" fill="rgb(242,80,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_datasource::file_stream::scan_state::ScanState::poll_scan (15, 6.8%)</title><rect x="60.3" y="204" width="82.2" height="15" fill="rgb(231,151,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="62.3" y="215">datafusion_da</text>
+</g>
+<g><title>&lt;futures_util::stream::stream::fuse::Fuse&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (15, 6.8%)</title><rect x="60.3" y="188" width="82.2" height="15" fill="rgb(247,135,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="62.3" y="199">&lt;futures_util</text>
+</g>
+<g><title>&lt;futures_util::stream::unfold::Unfold&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (15, 6.8%)</title><rect x="60.3" y="172" width="82.2" height="15" fill="rgb(242,190,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="62.3" y="183">&lt;futures_util</text>
+</g>
+<g><title>&lt;&gt;::next (15, 6.8%)</title><rect x="60.3" y="156" width="82.2" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="62.3" y="167">&lt;&gt;::next</text>
+</g>
+<g><title>&lt;&gt;::read_records (15, 6.8%)</title><rect x="60.3" y="140" width="82.2" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="62.3" y="151">&lt;&gt;::read_reco</text>
+</g>
+<g><title>&lt;&gt;::read_records (1, 0.5%)</title><rect x="60.3" y="124" width="5.5" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (1, 0.5%)</title><rect x="60.3" y="108" width="5.5" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (1, 0.5%)</title><rect x="60.3" y="92" width="5.5" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read (1, 0.5%)</title><rect x="60.3" y="76" width="5.5" height="15" fill="rgb(224,174,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::get_batch (1, 0.5%)</title><rect x="60.3" y="60" width="5.5" height="15" fill="rgb(235,107,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_util::BitReader::get_batch (1, 0.5%)</title><rect x="60.3" y="44" width="5.5" height="15" fill="rgb(219,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::re (14, 6.4%)</title><rect x="65.8" y="124" width="76.7" height="15" fill="rgb(218,139,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="67.8" y="135">&lt;parquet::ar</text>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (14, 6.4%)</title><rect x="65.8" y="108" width="76.7" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="67.8" y="119">parquet::arr</text>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (14, 6.4%)</title><rect x="65.8" y="92" width="76.7" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="67.8" y="103">parquet::col</text>
+</g>
+<g><title>&lt;parquet::column::reader::decoder::ColumnValueDecoderImpl&lt;&gt; as parquet::column::reader::decoder::ColumnValueDecoder&gt;::re (13, 5.9%)</title><rect x="65.8" y="76" width="71.2" height="15" fill="rgb(237,175,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="67.8" y="87">&lt;parquet::c</text>
+</g>
+<g><title>&lt;parquet::encodings::decoding::DictDecoder&lt;&gt; as parquet::encodings::decoding::Decoder&lt;&gt;&gt;::get (13, 5.9%)</title><rect x="65.8" y="60" width="71.2" height="15" fill="rgb(240,112,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="67.8" y="71">&lt;parquet::e</text>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::get_batch_with_dict (13, 5.9%)</title><rect x="65.8" y="44" width="71.2" height="15" fill="rgb(244,89,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="67.8" y="55">parquet::en</text>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_new_page (1, 0.5%)</title><rect x="137.0" y="76" width="5.5" height="15" fill="rgb(214,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::file::serialized_reader::SerializedPageReader&lt;&gt; as parquet::column::page::PageReader&gt;::get_next_page (1, 0.5%)</title><rect x="137.0" y="60" width="5.5" height="15" fill="rgb(241,195,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::file::serialized_reader::SerializedPageReaderContext::read_page_header (1, 0.5%)</title><rect x="137.0" y="44" width="5.5" height="15" fill="rgb(216,117,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr::projection::Projector::project_batch (3, 1.4%)</title><rect x="142.5" y="204" width="16.4" height="15" fill="rgb(240,108,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (3, 1.4%)</title><rect x="142.5" y="188" width="16.4" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (3, 1.4%)</title><rect x="142.5" y="172" width="16.4" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (3, 1.4%)</title><rect x="142.5" y="156" width="16.4" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (3, 1.4%)</title><rect x="142.5" y="140" width="16.4" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (3, 1.4%)</title><rect x="142.5" y="124" width="16.4" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (3, 1.4%)</title><rect x="142.5" y="108" width="16.4" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (3, 1.4%)</title><rect x="142.5" y="92" width="16.4" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (3, 1.4%)</title><rect x="142.5" y="76" width="16.4" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill::df::checked::apply (3, 1.4%)</title><rect x="142.5" y="60" width="16.4" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (3, 1.4%)</title><rect x="142.5" y="44" width="16.4" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read_records (1, 0.5%)</title><rect x="158.9" y="220" width="5.5" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::re (1, 0.5%)</title><rect x="158.9" y="204" width="5.5" height="15" fill="rgb(218,139,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (1, 0.5%)</title><rect x="158.9" y="188" width="5.5" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (1, 0.5%)</title><rect x="158.9" y="172" width="5.5" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_new_page (1, 0.5%)</title><rect x="158.9" y="156" width="5.5" height="15" fill="rgb(214,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::column::reader::decoder::ColumnValueDecoderImpl&lt;&gt; as parquet::column::reader::decoder::ColumnValueDecoder&gt;::se (1, 0.5%)</title><rect x="158.9" y="140" width="5.5" height="15" fill="rgb(208,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::decoding::DictDecoder&lt;&gt;::set_dict (1, 0.5%)</title><rect x="158.9" y="124" width="5.5" height="15" fill="rgb(208,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;&gt;::reserve::do_reserve_and_handle (1, 0.5%)</title><rect x="158.9" y="108" width="5.5" height="15" fill="rgb(235,153,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;&gt;::finish_grow (1, 0.5%)</title><rect x="158.9" y="92" width="5.5" height="15" fill="rgb(217,128,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_malloc_default (1, 0.5%)</title><rect x="158.9" y="76" width="5.5" height="15" fill="rgb(224,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_large_palloc (1, 0.5%)</title><rect x="158.9" y="60" width="5.5" height="15" fill="rgb(240,155,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_arena_extent_alloc_large (1, 0.5%)</title><rect x="158.9" y="44" width="5.5" height="15" fill="rgb(235,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (10, 4.6%)</title><rect x="164.4" y="220" width="54.8" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="166.4" y="231">&lt;alloc::v</text>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (3, 1.4%)</title><rect x="164.4" y="204" width="16.4" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (3, 1.4%)</title><rect x="164.4" y="188" width="16.4" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (3, 1.4%)</title><rect x="164.4" y="172" width="16.4" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (3, 1.4%)</title><rect x="164.4" y="156" width="16.4" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (3, 1.4%)</title><rect x="164.4" y="140" width="16.4" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (3, 1.4%)</title><rect x="164.4" y="124" width="16.4" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (3, 1.4%)</title><rect x="164.4" y="108" width="16.4" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (3, 1.4%)</title><rect x="164.4" y="92" width="16.4" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (3, 1.4%)</title><rect x="164.4" y="76" width="16.4" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (3, 1.4%)</title><rect x="164.4" y="60" width="16.4" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill::df::checked::decimal128::{{closure}} (3, 1.4%)</title><rect x="164.4" y="44" width="16.4" height="15" fill="rgb(228,178,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_plan::aggregates::aggregate_hash_table::common::HashAggregateAccumulator::evaluate_acc_args (7, 3.2%)</title><rect x="180.8" y="204" width="38.4" height="15" fill="rgb(215,199,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (7, 3.2%)</title><rect x="180.8" y="188" width="38.4" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (7, 3.2%)</title><rect x="180.8" y="172" width="38.4" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (7, 3.2%)</title><rect x="180.8" y="156" width="38.4" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (7, 3.2%)</title><rect x="180.8" y="140" width="38.4" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="180.8" y="124" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="180.8" y="108" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (1, 0.5%)</title><rect x="180.8" y="92" width="5.5" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (1, 0.5%)</title><rect x="180.8" y="76" width="5.5" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="180.8" y="60" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="180.8" y="44" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (6, 2.7%)</title><rect x="186.3" y="124" width="32.9" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (6, 2.7%)</title><rect x="186.3" y="108" width="32.9" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (6, 2.7%)</title><rect x="186.3" y="92" width="32.9" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (6, 2.7%)</title><rect x="186.3" y="76" width="32.9" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill::df::checked::apply (6, 2.7%)</title><rect x="186.3" y="60" width="32.9" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (6, 2.7%)</title><rect x="186.3" y="44" width="32.9" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (9, 4.1%)</title><rect x="219.2" y="220" width="49.3" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="231">&lt;core::i</text>
+</g>
+<g><title>&lt;&gt;::evaluate (9, 4.1%)</title><rect x="219.2" y="204" width="49.3" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="215">&lt;&gt;::eval</text>
+</g>
+<g><title>core::iter::adapters::try_process (9, 4.1%)</title><rect x="219.2" y="188" width="49.3" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="199">core::it</text>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (9, 4.1%)</title><rect x="219.2" y="172" width="49.3" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="183">&lt;alloc::</text>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (9, 4.1%)</title><rect x="219.2" y="156" width="49.3" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="167">&lt;core::i</text>
+</g>
+<g><title>&lt;&gt;::evaluate (9, 4.1%)</title><rect x="219.2" y="140" width="49.3" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="151">&lt;&gt;::eval</text>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (9, 4.1%)</title><rect x="219.2" y="124" width="49.3" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="135">datafusi</text>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (9, 4.1%)</title><rect x="219.2" y="108" width="49.3" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="119">&lt;&gt;::invo</text>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (9, 4.1%)</title><rect x="219.2" y="92" width="49.3" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="103">datafusi</text>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (9, 4.1%)</title><rect x="219.2" y="76" width="49.3" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="87">&lt;&gt;::invo</text>
+</g>
+<g><title>burrmill::df::checked::apply (9, 4.1%)</title><rect x="219.2" y="60" width="49.3" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="71">burrmill</text>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (9, 4.1%)</title><rect x="219.2" y="44" width="49.3" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="221.2" y="55">&lt;alloc::</text>
+</g>
+<g><title>&lt;datafusion_physical_plan::coop::CooperativeStream&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (15, 6.8%)</title><rect x="268.5" y="220" width="82.2" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="270.5" y="231">&lt;datafusion_p</text>
+</g>
+<g><title>&lt;&gt;::poll_next (15, 6.8%)</title><rect x="268.5" y="204" width="82.2" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="270.5" y="215">&lt;&gt;::poll_next</text>
+</g>
+<g><title>datafusion_datasource::file_stream::scan_state::ScanState::poll_scan (15, 6.8%)</title><rect x="268.5" y="188" width="82.2" height="15" fill="rgb(231,151,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="270.5" y="199">datafusion_da</text>
+</g>
+<g><title>&lt;futures_util::stream::stream::fuse::Fuse&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (15, 6.8%)</title><rect x="268.5" y="172" width="82.2" height="15" fill="rgb(247,135,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="270.5" y="183">&lt;futures_util</text>
+</g>
+<g><title>&lt;futures_util::stream::unfold::Unfold&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (15, 6.8%)</title><rect x="268.5" y="156" width="82.2" height="15" fill="rgb(242,190,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="270.5" y="167">&lt;futures_util</text>
+</g>
+<g><title>&lt;&gt;::next (13, 5.9%)</title><rect x="268.5" y="140" width="71.2" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="270.5" y="151">&lt;&gt;::next</text>
+</g>
+<g><title>&lt;&gt;::read_records (13, 5.9%)</title><rect x="268.5" y="124" width="71.2" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="270.5" y="135">&lt;&gt;::read_re</text>
+</g>
+<g><title>&lt;&gt;::read_records (7, 3.2%)</title><rect x="268.5" y="108" width="38.4" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (7, 3.2%)</title><rect x="268.5" y="92" width="38.4" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (7, 3.2%)</title><rect x="268.5" y="76" width="38.4" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read (7, 3.2%)</title><rect x="268.5" y="60" width="38.4" height="15" fill="rgb(224,174,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::fold (5, 2.3%)</title><rect x="268.5" y="44" width="27.4" height="15" fill="rgb(222,103,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::get_batch (2, 0.9%)</title><rect x="295.9" y="44" width="11.0" height="15" fill="rgb(235,107,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::re (6, 2.7%)</title><rect x="306.8" y="108" width="32.9" height="15" fill="rgb(218,139,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (6, 2.7%)</title><rect x="306.8" y="92" width="32.9" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;&gt;::finish_grow (1, 0.5%)</title><rect x="306.8" y="76" width="5.5" height="15" fill="rgb(217,128,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_malloc_default (1, 0.5%)</title><rect x="306.8" y="60" width="5.5" height="15" fill="rgb(224,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_te_event_trigger (1, 0.5%)</title><rect x="306.8" y="44" width="5.5" height="15" fill="rgb(226,157,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (5, 2.3%)</title><rect x="312.3" y="76" width="27.4" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::column::reader::decoder::ColumnValueDecoderImpl&lt;&gt; as parquet::column::reader::decoder::ColumnValueDecoder&gt;::re (4, 1.8%)</title><rect x="312.3" y="60" width="21.9" height="15" fill="rgb(237,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms (4, 1.8%)</title><rect x="312.3" y="44" width="21.9" height="15" fill="rgb(208,149,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_new_page (1, 0.5%)</title><rect x="334.2" y="60" width="5.5" height="15" fill="rgb(214,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;core::option::Option&lt;&gt;&gt; (1, 0.5%)</title><rect x="334.2" y="44" width="5.5" height="15" fill="rgb(246,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill_parquet_source::decoder_projection::DecoderProjection::map (2, 0.9%)</title><rect x="339.7" y="140" width="11.0" height="15" fill="rgb(242,104,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr::projection::Projector::project_batch (2, 0.9%)</title><rect x="339.7" y="124" width="11.0" height="15" fill="rgb(240,108,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (2, 0.9%)</title><rect x="339.7" y="108" width="11.0" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (2, 0.9%)</title><rect x="339.7" y="92" width="11.0" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (1, 0.5%)</title><rect x="339.7" y="76" width="5.5" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (1, 0.5%)</title><rect x="339.7" y="60" width="5.5" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr::expressions::column::Column::bounds_check (1, 0.5%)</title><rect x="339.7" y="44" width="5.5" height="15" fill="rgb(242,199,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;&gt;::reserve::do_reserve_and_handle (1, 0.5%)</title><rect x="345.2" y="76" width="5.5" height="15" fill="rgb(235,153,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;&gt;::finish_grow (1, 0.5%)</title><rect x="345.2" y="60" width="5.5" height="15" fill="rgb(217,128,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>do_rallocx (1, 0.5%)</title><rect x="345.2" y="44" width="5.5" height="15" fill="rgb(215,114,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (24, 11.0%)</title><rect x="350.7" y="220" width="131.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="352.7" y="231">&lt;datafusion_physical_</text>
+</g>
+<g><title>&lt;&gt;::poll_next (23, 10.5%)</title><rect x="350.7" y="204" width="126.0" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="352.7" y="215">&lt;&gt;::poll_next</text>
+</g>
+<g><title>&lt;&gt;::poll_next (22, 10.0%)</title><rect x="350.7" y="188" width="120.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="352.7" y="199">&lt;&gt;::poll_next</text>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (22, 10.0%)</title><rect x="350.7" y="172" width="120.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="352.7" y="183">&lt;datafusion_physical</text>
+</g>
+<g><title>&lt;&gt;::poll_next (22, 10.0%)</title><rect x="350.7" y="156" width="120.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="352.7" y="167">&lt;&gt;::poll_next</text>
+</g>
+<g><title>&lt;&gt;::evaluate (2, 0.9%)</title><rect x="350.7" y="140" width="11.0" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr_common::datum::apply_cmp (2, 0.9%)</title><rect x="350.7" y="124" width="11.0" height="15" fill="rgb(237,199,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_ord::cmp::lt_eq (2, 0.9%)</title><rect x="350.7" y="108" width="11.0" height="15" fill="rgb(230,86,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_ord::cmp::compare_op (2, 0.9%)</title><rect x="350.7" y="92" width="11.0" height="15" fill="rgb(221,142,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_ord::cmp::compare_op::{{closure}} (2, 0.9%)</title><rect x="350.7" y="76" width="11.0" height="15" fill="rgb(213,142,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_ord::cmp::apply (2, 0.9%)</title><rect x="350.7" y="60" width="11.0" height="15" fill="rgb(226,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_ord::cmp::apply_op (2, 0.9%)</title><rect x="350.7" y="44" width="11.0" height="15" fill="rgb(237,181,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (4, 1.8%)</title><rect x="361.6" y="140" width="21.9" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (4, 1.8%)</title><rect x="361.6" y="124" width="21.9" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="361.6" y="108" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::coop::CooperativeStream&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="361.6" y="92" width="5.5" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="361.6" y="76" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_datasource::file_stream::scan_state::ScanState::poll_scan (1, 0.5%)</title><rect x="361.6" y="60" width="5.5" height="15" fill="rgb(231,151,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::stream::fuse::Fuse&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="361.6" y="44" width="5.5" height="15" fill="rgb(247,135,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;T as futures_util::fns::FnMut1&lt;&gt;&gt;::call_mut (3, 1.4%)</title><rect x="367.1" y="108" width="16.4" height="15" fill="rgb(224,114,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (3, 1.4%)</title><rect x="367.1" y="92" width="16.4" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (3, 1.4%)</title><rect x="367.1" y="76" width="16.4" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (3, 1.4%)</title><rect x="367.1" y="60" width="16.4" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::array::byte_view_array::GenericByteViewArray&lt;&gt;::gc_with_max_buffer_size (3, 1.4%)</title><rect x="367.1" y="44" width="16.4" height="15" fill="rgb(229,130,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_record_batch (16, 7.3%)</title><rect x="383.6" y="140" width="87.7" height="15" fill="rgb(205,165,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="385.6" y="151">arrow_select::</text>
+</g>
+<g><title>core::iter::adapters::try_process (16, 7.3%)</title><rect x="383.6" y="124" width="87.7" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="385.6" y="135">core::iter::ad</text>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (16, 7.3%)</title><rect x="383.6" y="108" width="87.7" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="385.6" y="119">&lt;alloc::vec::V</text>
+</g>
+<g><title>arrow_select::filter::filter_array (16, 7.3%)</title><rect x="383.6" y="92" width="87.7" height="15" fill="rgb(233,176,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="385.6" y="103">arrow_select::</text>
+</g>
+<g><title>arrow_select::filter::filter_byte_view (5, 2.3%)</title><rect x="383.6" y="76" width="27.4" height="15" fill="rgb(207,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_native (5, 2.3%)</title><rect x="383.6" y="60" width="27.4" height="15" fill="rgb(243,99,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__memcpy_avx_unaligned_erms (5, 2.3%)</title><rect x="383.6" y="44" width="27.4" height="15" fill="rgb(205,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_primitive (11, 5.0%)</title><rect x="411.0" y="76" width="60.3" height="15" fill="rgb(248,162,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="413.0" y="87">arrow_sele</text>
+</g>
+<g><title>arrow_select::filter::filter_native (11, 5.0%)</title><rect x="411.0" y="60" width="60.3" height="15" fill="rgb(243,99,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="413.0" y="71">arrow_sele</text>
+</g>
+<g><title>__memcpy_avx_unaligned_erms (11, 5.0%)</title><rect x="411.0" y="44" width="60.3" height="15" fill="rgb(205,132,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="413.0" y="55">__memcpy_a</text>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="471.2" y="188" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="471.2" y="172" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="471.2" y="156" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::coop::CooperativeStream&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="471.2" y="140" width="5.5" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="471.2" y="124" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_datasource::file_stream::scan_state::ScanState::poll_scan (1, 0.5%)</title><rect x="471.2" y="108" width="5.5" height="15" fill="rgb(231,151,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::stream::fuse::Fuse&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="471.2" y="92" width="5.5" height="15" fill="rgb(247,135,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::unfold::Unfold&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="471.2" y="76" width="5.5" height="15" fill="rgb(242,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::get_byte_ranges::{{closure}} (1, 0.5%)</title><rect x="471.2" y="60" width="5.5" height="15" fill="rgb(217,127,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_sdallocx (1, 0.5%)</title><rect x="471.2" y="44" width="5.5" height="15" fill="rgb(208,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="476.7" y="204" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="476.7" y="188" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::coop::CooperativeStream&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="476.7" y="172" width="5.5" height="15" fill="rgb(248,90,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="476.7" y="156" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_datasource::file_stream::scan_state::ScanState::poll_scan (1, 0.5%)</title><rect x="476.7" y="140" width="5.5" height="15" fill="rgb(231,151,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::stream::fuse::Fuse&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="476.7" y="124" width="5.5" height="15" fill="rgb(247,135,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::unfold::Unfold&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="476.7" y="108" width="5.5" height="15" fill="rgb(242,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::next (1, 0.5%)</title><rect x="476.7" y="92" width="5.5" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read_records (1, 0.5%)</title><rect x="476.7" y="76" width="5.5" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::re (1, 0.5%)</title><rect x="476.7" y="60" width="5.5" height="15" fill="rgb(218,139,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (1, 0.5%)</title><rect x="476.7" y="44" width="5.5" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::future::future::map::Map&lt;&gt; as core::future::future::Future&gt;::poll (1, 0.5%)</title><rect x="482.2" y="220" width="5.5" height="15" fill="rgb(248,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common_runtime::trace_utils::trace_future::{{closure}} (1, 0.5%)</title><rect x="482.2" y="204" width="5.5" height="15" fill="rgb(242,92,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="482.2" y="188" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="482.2" y="172" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="482.2" y="156" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="482.2" y="140" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;T as futures_util::fns::FnMut1&lt;&gt;&gt;::call_mut (1, 0.5%)</title><rect x="482.2" y="124" width="5.5" height="15" fill="rgb(224,114,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="482.2" y="108" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="482.2" y="92" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (1, 0.5%)</title><rect x="482.2" y="76" width="5.5" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::array::byte_view_array::GenericByteViewArray&lt;&gt;::gc_with_max_buffer_size (1, 0.5%)</title><rect x="482.2" y="60" width="5.5" height="15" fill="rgb(229,130,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::array::byte_view_array::GenericByteViewArray&lt;&gt;::new_unchecked (1, 0.5%)</title><rect x="482.2" y="44" width="5.5" height="15" fill="rgb(243,160,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::stream::fuse::Fuse&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (31, 14.2%)</title><rect x="487.7" y="220" width="169.9" height="15" fill="rgb(247,135,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="489.7" y="231">&lt;futures_util::stream::strea</text>
+</g>
+<g><title>&lt;futures_util::stream::unfold::Unfold&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (31, 14.2%)</title><rect x="487.7" y="204" width="169.9" height="15" fill="rgb(242,190,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="489.7" y="215">&lt;futures_util::stream::unfol</text>
+</g>
+<g><title>&lt;&gt;::next (31, 14.2%)</title><rect x="487.7" y="188" width="169.9" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="489.7" y="199">&lt;&gt;::next</text>
+</g>
+<g><title>&lt;&gt;::read_records (19, 8.7%)</title><rect x="487.7" y="172" width="104.1" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="489.7" y="183">&lt;&gt;::read_records</text>
+</g>
+<g><title>&lt;&gt;::read_records (2, 0.9%)</title><rect x="487.7" y="156" width="11.0" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (2, 0.9%)</title><rect x="487.7" y="140" width="11.0" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (2, 0.9%)</title><rect x="487.7" y="124" width="11.0" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read (2, 0.9%)</title><rect x="487.7" y="108" width="11.0" height="15" fill="rgb(224,174,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::get_batch (2, 0.9%)</title><rect x="487.7" y="92" width="11.0" height="15" fill="rgb(235,107,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::reload (2, 0.9%)</title><rect x="487.7" y="76" width="11.0" height="15" fill="rgb(243,114,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_util::BitReader::get_aligned (2, 0.9%)</title><rect x="487.7" y="60" width="11.0" height="15" fill="rgb(217,133,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__memcpy_avx_unaligned_erms (2, 0.9%)</title><rect x="487.7" y="44" width="11.0" height="15" fill="rgb(205,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::re (17, 7.8%)</title><rect x="498.6" y="156" width="93.2" height="15" fill="rgb(218,139,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="500.6" y="167">&lt;parquet::arrow</text>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (17, 7.8%)</title><rect x="498.6" y="140" width="93.2" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="500.6" y="151">parquet::arrow:</text>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (17, 7.8%)</title><rect x="498.6" y="124" width="93.2" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="500.6" y="135">parquet::column</text>
+</g>
+<g><title>&lt;parquet::column::reader::decoder::ColumnValueDecoderImpl&lt;&gt; as parquet::column::reader::decoder::ColumnValueDecoder&gt;::re (4, 1.8%)</title><rect x="498.6" y="108" width="21.9" height="15" fill="rgb(237,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::encodings::decoding::DictDecoder&lt;&gt; as parquet::encodings::decoding::Decoder&lt;&gt;&gt;::get (4, 1.8%)</title><rect x="498.6" y="92" width="21.9" height="15" fill="rgb(240,112,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::get_batch_with_dict (4, 1.8%)</title><rect x="498.6" y="76" width="21.9" height="15" fill="rgb(244,89,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_util::BitReader::get_batch (4, 1.8%)</title><rect x="498.6" y="60" width="21.9" height="15" fill="rgb(219,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_pack::unpack32::unpack (4, 1.8%)</title><rect x="498.6" y="44" width="21.9" height="15" fill="rgb(208,130,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_new_page (13, 5.9%)</title><rect x="520.5" y="108" width="71.2" height="15" fill="rgb(214,124,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="522.5" y="119">parquet::co</text>
+</g>
+<g><title>&lt;parquet::file::serialized_reader::SerializedPageReader&lt;&gt; as parquet::column::page::PageReader&gt;::get_next_page (13, 5.9%)</title><rect x="520.5" y="92" width="71.2" height="15" fill="rgb(241,195,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="522.5" y="103">&lt;parquet::f</text>
+</g>
+<g><title>&lt;&gt;::get_bytes (1, 0.5%)</title><rect x="520.5" y="76" width="5.5" height="15" fill="rgb(235,126,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::in_memory_row_group::ColumnChunkData::get (1, 0.5%)</title><rect x="520.5" y="60" width="5.5" height="15" fill="rgb(221,152,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>bytes::bytes::shared_clone (1, 0.5%)</title><rect x="520.5" y="44" width="5.5" height="15" fill="rgb(254,188,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::file::serialized_reader::decode_page (12, 5.5%)</title><rect x="526.0" y="76" width="65.8" height="15" fill="rgb(205,142,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="528.0" y="87">parquet::f</text>
+</g>
+<g><title>&lt;&gt;::decompress (12, 5.5%)</title><rect x="526.0" y="60" width="65.8" height="15" fill="rgb(212,80,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="528.0" y="71">&lt;&gt;::decomp</text>
+</g>
+<g><title>__memset_avx2_unaligned_erms (1, 0.5%)</title><rect x="526.0" y="44" width="5.5" height="15" fill="rgb(208,149,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>snap::decompress::Decoder::decompress (11, 5.0%)</title><rect x="531.5" y="44" width="60.3" height="15" fill="rgb(251,107,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="533.5" y="55">snap::deco</text>
+</g>
+<g><title>parquet::arrow::arrow_reader::consume_record_batch (12, 5.5%)</title><rect x="591.8" y="172" width="65.8" height="15" fill="rgb(251,137,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="183">parquet::a</text>
+</g>
+<g><title>&lt;&gt;::consume_batch (12, 5.5%)</title><rect x="591.8" y="156" width="65.8" height="15" fill="rgb(219,120,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="167">&lt;&gt;::consum</text>
+</g>
+<g><title>core::iter::adapters::try_process (12, 5.5%)</title><rect x="591.8" y="140" width="65.8" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="151">core::iter</text>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (12, 5.5%)</title><rect x="591.8" y="124" width="65.8" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="135">&lt;alloc::ve</text>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (12, 5.5%)</title><rect x="591.8" y="108" width="65.8" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="119">&lt;core::ite</text>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::co (12, 5.5%)</title><rect x="591.8" y="92" width="65.8" height="15" fill="rgb(222,125,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="103">&lt;parquet::</text>
+</g>
+<g><title>parquet::arrow::array_reader::primitive_array::coerce_array (12, 5.5%)</title><rect x="591.8" y="76" width="65.8" height="15" fill="rgb(208,99,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="87">parquet::a</text>
+</g>
+<g><title>parquet::arrow::array_reader::primitive_array::coerce_i64 (12, 5.5%)</title><rect x="591.8" y="60" width="65.8" height="15" fill="rgb(215,141,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="71">parquet::a</text>
+</g>
+<g><title>arrow_array::array::primitive_array::PrimitiveArray&lt;&gt;::unary (12, 5.5%)</title><rect x="591.8" y="44" width="65.8" height="15" fill="rgb(210,173,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="593.8" y="55">arrow_arra</text>
+</g>
+<g><title>&lt;futures_util::stream::unfold::Unfold&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="657.5" y="220" width="5.5" height="15" fill="rgb(242,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::next (1, 0.5%)</title><rect x="657.5" y="204" width="5.5" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read_records (1, 0.5%)</title><rect x="657.5" y="188" width="5.5" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::re (1, 0.5%)</title><rect x="657.5" y="172" width="5.5" height="15" fill="rgb(218,139,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (1, 0.5%)</title><rect x="657.5" y="156" width="5.5" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (1, 0.5%)</title><rect x="657.5" y="140" width="5.5" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_new_page (1, 0.5%)</title><rect x="657.5" y="124" width="5.5" height="15" fill="rgb(214,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::column::reader::decoder::ColumnValueDecoderImpl&lt;&gt; as parquet::column::reader::decoder::ColumnValueDecoder&gt;::se (1, 0.5%)</title><rect x="657.5" y="108" width="5.5" height="15" fill="rgb(208,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::encodings::decoding::DictDecoder&lt;&gt; as parquet::encodings::decoding::Decoder&lt;&gt;&gt;::set_data (1, 0.5%)</title><rect x="657.5" y="92" width="5.5" height="15" fill="rgb(220,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>bytes::bytes::shared_drop (1, 0.5%)</title><rect x="657.5" y="76" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_sdallocx_default (1, 0.5%)</title><rect x="657.5" y="60" width="5.5" height="15" fill="rgb(228,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_large_dalloc (1, 0.5%)</title><rect x="657.5" y="44" width="5.5" height="15" fill="rgb(217,98,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__GI___clone3 (2, 0.9%)</title><rect x="663.0" y="220" width="11.0" height="15" fill="rgb(248,154,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>start_thread (2, 0.9%)</title><rect x="663.0" y="204" width="11.0" height="15" fill="rgb(208,112,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::new::thread_start (2, 0.9%)</title><rect x="663.0" y="188" width="11.0" height="15" fill="rgb(229,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ops::function::FnOnce::call_once{{vtable.shim}} (2, 0.9%)</title><rect x="663.0" y="172" width="11.0" height="15" fill="rgb(228,92,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>std::sys::backtrace::__rust_begin_short_backtrace (2, 0.9%)</title><rect x="663.0" y="156" width="11.0" height="15" fill="rgb(225,150,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill_bench::tpch::dir_bytes (1, 0.5%)</title><rect x="663.0" y="140" width="5.5" height="15" fill="rgb(211,160,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::next (1, 0.5%)</title><rect x="663.0" y="124" width="5.5" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::next (1, 0.5%)</title><rect x="663.0" y="108" width="5.5" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::next (1, 0.5%)</title><rect x="663.0" y="92" width="5.5" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__GI___readdir64 (1, 0.5%)</title><rect x="663.0" y="76" width="5.5" height="15" fill="rgb(208,107,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__readdir64_unlocked (1, 0.5%)</title><rect x="663.0" y="60" width="5.5" height="15" fill="rgb(228,134,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__GI___getdents64 (1, 0.5%)</title><rect x="663.0" y="44" width="5.5" height="15" fill="rgb(244,84,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::blocking::pool::Inner::run (1, 0.5%)</title><rect x="668.5" y="140" width="5.5" height="15" fill="rgb(212,183,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::wait_optional_timeout (1, 0.5%)</title><rect x="668.5" y="124" width="5.5" height="15" fill="rgb(253,87,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::lock_contended (1, 0.5%)</title><rect x="668.5" y="108" width="5.5" height="15" fill="rgb(254,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::array::primitive_array::PrimitiveArray&lt;&gt;::unary (1, 0.5%)</title><rect x="674.0" y="220" width="5.5" height="15" fill="rgb(210,173,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_malloc_default (1, 0.5%)</title><rect x="674.0" y="204" width="5.5" height="15" fill="rgb(224,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_large_palloc (1, 0.5%)</title><rect x="674.0" y="188" width="5.5" height="15" fill="rgb(240,155,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_arena_extent_alloc_large (1, 0.5%)</title><rect x="674.0" y="172" width="5.5" height="15" fill="rgb(235,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_pa_alloc (1, 0.5%)</title><rect x="674.0" y="156" width="5.5" height="15" fill="rgb(232,100,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>pac_alloc_impl (1, 0.5%)</title><rect x="674.0" y="140" width="5.5" height="15" fill="rgb(253,125,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>pac_alloc_real (1, 0.5%)</title><rect x="674.0" y="124" width="5.5" height="15" fill="rgb(215,99,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_ecache_alloc (1, 0.5%)</title><rect x="674.0" y="108" width="5.5" height="15" fill="rgb(225,169,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>extent_recycle (1, 0.5%)</title><rect x="674.0" y="92" width="5.5" height="15" fill="rgb(221,140,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>extent_split_impl.isra (1, 0.5%)</title><rect x="674.0" y="76" width="5.5" height="15" fill="rgb(238,189,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_edata_cache_get (1, 0.5%)</title><rect x="674.0" y="60" width="5.5" height="15" fill="rgb(231,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_edata_avail_remove (1, 0.5%)</title><rect x="674.0" y="44" width="5.5" height="15" fill="rgb(249,162,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (4, 1.8%)</title><rect x="679.5" y="220" width="21.9" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (4, 1.8%)</title><rect x="679.5" y="204" width="21.9" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_plan::aggregates::aggregate_hash_table::common::HashAggregateAccumulator::evaluate_acc_args (4, 1.8%)</title><rect x="679.5" y="188" width="21.9" height="15" fill="rgb(215,199,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (4, 1.8%)</title><rect x="679.5" y="172" width="21.9" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (4, 1.8%)</title><rect x="679.5" y="156" width="21.9" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (4, 1.8%)</title><rect x="679.5" y="140" width="21.9" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (4, 1.8%)</title><rect x="679.5" y="124" width="21.9" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="679.5" y="108" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="679.5" y="92" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::return_field (1, 0.5%)</title><rect x="679.5" y="76" width="5.5" height="15" fill="rgb(224,153,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::clone (1, 0.5%)</title><rect x="679.5" y="60" width="5.5" height="15" fill="rgb(212,181,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__memcpy_avx_unaligned_erms (1, 0.5%)</title><rect x="679.5" y="44" width="5.5" height="15" fill="rgb(205,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (3, 1.4%)</title><rect x="684.9" y="108" width="16.4" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (3, 1.4%)</title><rect x="684.9" y="92" width="16.4" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_expr::udf::ScalarUDF::invoke_with_args (3, 1.4%)</title><rect x="684.9" y="76" width="16.4" height="15" fill="rgb(232,106,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::invoke_with_args (3, 1.4%)</title><rect x="684.9" y="60" width="16.4" height="15" fill="rgb(251,121,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>burrmill::df::checked::decimal128::{{closure}} (3, 1.4%)</title><rect x="684.9" y="44" width="16.4" height="15" fill="rgb(228,178,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_datasource::file_stream::scan_state::ScanState::poll_scan (7, 3.2%)</title><rect x="701.4" y="220" width="38.4" height="15" fill="rgb(231,151,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::stream::fuse::Fuse&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (7, 3.2%)</title><rect x="701.4" y="204" width="38.4" height="15" fill="rgb(247,135,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::stream::unfold::Unfold&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (7, 3.2%)</title><rect x="701.4" y="188" width="38.4" height="15" fill="rgb(242,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::next (7, 3.2%)</title><rect x="701.4" y="172" width="38.4" height="15" fill="rgb(207,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read_records (7, 3.2%)</title><rect x="701.4" y="156" width="38.4" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read_records (4, 1.8%)</title><rect x="701.4" y="140" width="21.9" height="15" fill="rgb(248,138,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (4, 1.8%)</title><rect x="701.4" y="124" width="21.9" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (4, 1.8%)</title><rect x="701.4" y="108" width="21.9" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::read (3, 1.4%)</title><rect x="701.4" y="92" width="16.4" height="15" fill="rgb(224,174,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::get_batch (3, 1.4%)</title><rect x="701.4" y="76" width="16.4" height="15" fill="rgb(235,107,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::reload (2, 0.9%)</title><rect x="701.4" y="60" width="11.0" height="15" fill="rgb(243,114,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_util::BitReader::get_aligned (1, 0.5%)</title><rect x="701.4" y="44" width="5.5" height="15" fill="rgb(217,133,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_util::BitReader::get_vlq_int (1, 0.5%)</title><rect x="706.8" y="44" width="5.5" height="15" fill="rgb(242,101,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_util::BitReader::get_batch (1, 0.5%)</title><rect x="712.3" y="60" width="5.5" height="15" fill="rgb(219,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_pack::unpack32::unpack (1, 0.5%)</title><rect x="712.3" y="44" width="5.5" height="15" fill="rgb(208,130,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_new_page (1, 0.5%)</title><rect x="717.8" y="92" width="5.5" height="15" fill="rgb(214,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::file::serialized_reader::SerializedPageReader&lt;&gt; as parquet::column::page::PageReader&gt;::get_next_page (1, 0.5%)</title><rect x="717.8" y="76" width="5.5" height="15" fill="rgb(241,195,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::file::serialized_reader::SerializedPageReaderContext::read_page_header (1, 0.5%)</title><rect x="717.8" y="60" width="5.5" height="15" fill="rgb(216,117,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::basic::Encoding as parquet::parquet_thrift::ReadThrift&lt;&gt;&gt;::read_thrift (1, 0.5%)</title><rect x="717.8" y="44" width="5.5" height="15" fill="rgb(249,128,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader&lt;&gt; as parquet::arrow::array_reader::ArrayReader&gt;::re (3, 1.4%)</title><rect x="723.3" y="140" width="16.4" height="15" fill="rgb(218,139,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::record_reader::GenericRecordReader&lt;&gt;::read_records (3, 1.4%)</title><rect x="723.3" y="124" width="16.4" height="15" fill="rgb(245,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_records_with_reservation (3, 1.4%)</title><rect x="723.3" y="108" width="16.4" height="15" fill="rgb(242,148,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::column::reader::decoder::ColumnValueDecoderImpl&lt;&gt; as parquet::column::reader::decoder::ColumnValueDecoder&gt;::re (1, 0.5%)</title><rect x="723.3" y="92" width="5.5" height="15" fill="rgb(237,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::encodings::decoding::DictDecoder&lt;&gt; as parquet::encodings::decoding::Decoder&lt;&gt;&gt;::get (1, 0.5%)</title><rect x="723.3" y="76" width="5.5" height="15" fill="rgb(240,112,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::get_batch_with_dict (1, 0.5%)</title><rect x="723.3" y="60" width="5.5" height="15" fill="rgb(244,89,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::util::bit_util::BitReader::get_batch (1, 0.5%)</title><rect x="723.3" y="44" width="5.5" height="15" fill="rgb(219,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::column::reader::GenericColumnReader&lt;&gt;::read_new_page (2, 0.9%)</title><rect x="728.8" y="92" width="11.0" height="15" fill="rgb(214,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::column::reader::decoder::ColumnValueDecoderImpl&lt;&gt; as parquet::column::reader::decoder::ColumnValueDecoder&gt;::se (2, 0.9%)</title><rect x="728.8" y="76" width="11.0" height="15" fill="rgb(208,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;parquet::encodings::decoding::DictDecoder&lt;&gt; as parquet::encodings::decoding::Decoder&lt;&gt;&gt;::set_data (1, 0.5%)</title><rect x="728.8" y="60" width="5.5" height="15" fill="rgb(220,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::rle::RleDecoder::set_data (1, 0.5%)</title><rect x="728.8" y="44" width="5.5" height="15" fill="rgb(225,109,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::encodings::decoding::DictDecoder&lt;&gt;::set_dict (1, 0.5%)</title><rect x="734.2" y="60" width="5.5" height="15" fill="rgb(208,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms (1, 0.5%)</title><rect x="734.2" y="44" width="5.5" height="15" fill="rgb(208,149,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::push_decoder::reader_builder::RowGroupReaderBuilder::try_build (1, 0.5%)</title><rect x="739.7" y="220" width="5.5" height="15" fill="rgb(247,85,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::array_reader::builder::ArrayReaderBuilder::build_reader (1, 0.5%)</title><rect x="739.7" y="204" width="5.5" height="15" fill="rgb(252,179,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::arrow::array_reader::builder::ArrayReaderBuilder::build_reader (1, 0.5%)</title><rect x="739.7" y="188" width="5.5" height="15" fill="rgb(252,179,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::column_chunks (1, 0.5%)</title><rect x="739.7" y="172" width="5.5" height="15" fill="rgb(224,185,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::file::serialized_reader::SerializedPageReader&lt;&gt;::new (1, 0.5%)</title><rect x="739.7" y="156" width="5.5" height="15" fill="rgb(211,177,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>parquet::compression::create_codec (1, 0.5%)</title><rect x="739.7" y="140" width="5.5" height="15" fill="rgb(253,192,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_malloc_default (1, 0.5%)</title><rect x="739.7" y="124" width="5.5" height="15" fill="rgb(224,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_te_event_trigger (1, 0.5%)</title><rect x="739.7" y="108" width="5.5" height="15" fill="rgb(226,157,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tcache_gc_event (1, 0.5%)</title><rect x="739.7" y="92" width="5.5" height="15" fill="rgb(232,140,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tcache_try_gc_bin (1, 0.5%)</title><rect x="739.7" y="76" width="5.5" height="15" fill="rgb(211,155,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_tcache_bin_flush_small (1, 0.5%)</title><rect x="739.7" y="60" width="5.5" height="15" fill="rgb(207,192,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>_rjem_je_arena_ptr_array_flush (1, 0.5%)</title><rect x="739.7" y="44" width="5.5" height="15" fill="rgb(222,180,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>start_thread (2, 0.9%)</title><rect x="745.2" y="220" width="11.0" height="15" fill="rgb(208,112,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::new::thread_start (2, 0.9%)</title><rect x="745.2" y="204" width="11.0" height="15" fill="rgb(229,124,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ops::function::FnOnce::call_once{{vtable.shim}} (2, 0.9%)</title><rect x="745.2" y="188" width="11.0" height="15" fill="rgb(228,92,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>std::sys::backtrace::__rust_begin_short_backtrace (2, 0.9%)</title><rect x="745.2" y="172" width="11.0" height="15" fill="rgb(225,150,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::blocking::pool::Inner::run (2, 0.9%)</title><rect x="745.2" y="156" width="11.0" height="15" fill="rgb(212,183,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::task::harness::Harness&lt;&gt;::poll (2, 0.9%)</title><rect x="745.2" y="140" width="11.0" height="15" fill="rgb(242,112,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::task::core::Core&lt;&gt;::poll (2, 0.9%)</title><rect x="745.2" y="124" width="11.0" height="15" fill="rgb(244,140,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;tokio::runtime::blocking::task::BlockingTask&lt;&gt; as core::future::future::Future&gt;::poll (2, 0.9%)</title><rect x="745.2" y="108" width="11.0" height="15" fill="rgb(250,83,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (2, 0.9%)</title><rect x="745.2" y="92" width="11.0" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::vec::in_place_collect::&lt;impl alloc::vec::spec_from_iter::SpecFromIter&lt;&gt; for alloc::vec::Vec&lt;&gt;&gt;::from_iter (2, 0.9%)</title><rect x="745.2" y="76" width="11.0" height="15" fill="rgb(234,131,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>object_store::local::read_range (2, 0.9%)</title><rect x="745.2" y="60" width="11.0" height="15" fill="rgb(235,93,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms (2, 0.9%)</title><rect x="745.2" y="44" width="11.0" height="15" fill="rgb(208,149,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::context::runtime::enter_runtime (5, 2.3%)</title><rect x="756.2" y="220" width="27.4" height="15" fill="rgb(251,161,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::context::scoped::Scoped&lt;&gt;::set (5, 2.3%)</title><rect x="756.2" y="204" width="27.4" height="15" fill="rgb(249,125,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::Context::run (5, 2.3%)</title><rect x="756.2" y="188" width="27.4" height="15" fill="rgb(245,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::Context::run_task (5, 2.3%)</title><rect x="756.2" y="172" width="27.4" height="15" fill="rgb(215,103,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::task::raw::poll (5, 2.3%)</title><rect x="756.2" y="156" width="27.4" height="15" fill="rgb(249,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::future::future::map::Map&lt;&gt; as core::future::future::Future&gt;::poll (5, 2.3%)</title><rect x="756.2" y="140" width="27.4" height="15" fill="rgb(248,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common_runtime::trace_utils::trace_future::{{closure}} (5, 2.3%)</title><rect x="756.2" y="124" width="27.4" height="15" fill="rgb(242,92,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (5, 2.3%)</title><rect x="756.2" y="108" width="27.4" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (5, 2.3%)</title><rect x="756.2" y="92" width="27.4" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_plan::aggregates::aggregate_hash_table::partial_table::&lt;impl datafusion_physical_plan::aggregates::a (5, 2.3%)</title><rect x="756.2" y="76" width="27.4" height="15" fill="rgb(220,91,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::update_batch (4, 1.8%)</title><rect x="756.2" y="60" width="21.9" height="15" fill="rgb(244,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_functions_aggregate_common::aggregate::groups_accumulator::accumulate::accumulate_indices (4, 1.8%)</title><rect x="756.2" y="44" width="21.9" height="15" fill="rgb(218,156,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="778.1" y="60" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="778.1" y="44" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::context::scoped::Scoped&lt;&gt;::set (10, 4.6%)</title><rect x="783.6" y="220" width="54.8" height="15" fill="rgb(249,125,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="231">tokio::ru</text>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::Context::run (10, 4.6%)</title><rect x="783.6" y="204" width="54.8" height="15" fill="rgb(245,122,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="215">tokio::ru</text>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::Context::run_task (10, 4.6%)</title><rect x="783.6" y="188" width="54.8" height="15" fill="rgb(215,103,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="199">tokio::ru</text>
+</g>
+<g><title>tokio::runtime::task::raw::poll (10, 4.6%)</title><rect x="783.6" y="172" width="54.8" height="15" fill="rgb(249,175,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="183">tokio::ru</text>
+</g>
+<g><title>&lt;futures_util::future::future::map::Map&lt;&gt; as core::future::future::Future&gt;::poll (10, 4.6%)</title><rect x="783.6" y="156" width="54.8" height="15" fill="rgb(248,110,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="167">&lt;futures_</text>
+</g>
+<g><title>datafusion_common_runtime::trace_utils::trace_future::{{closure}} (10, 4.6%)</title><rect x="783.6" y="140" width="54.8" height="15" fill="rgb(242,92,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="151">datafusio</text>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (10, 4.6%)</title><rect x="783.6" y="124" width="54.8" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="135">&lt;datafusi</text>
+</g>
+<g><title>&lt;&gt;::poll_next (10, 4.6%)</title><rect x="783.6" y="108" width="54.8" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="785.6" y="119">&lt;&gt;::poll_</text>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="783.6" y="92" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="783.6" y="76" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (1, 0.5%)</title><rect x="783.6" y="60" width="5.5" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_select::filter::filter_record_batch (1, 0.5%)</title><rect x="783.6" y="44" width="5.5" height="15" fill="rgb(205,165,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_plan::aggregates::aggregate_hash_table::partial_table::&lt;impl datafusion_physical_plan::aggregates::a (9, 4.1%)</title><rect x="789.0" y="92" width="49.3" height="15" fill="rgb(220,91,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="791.0" y="103">datafusi</text>
+</g>
+<g><title>&lt;datafusion_physical_plan::aggregates::group_values::multi_group_by::GroupValuesColumn&lt;&gt; as datafusion_physical_plan::ag (9, 4.1%)</title><rect x="789.0" y="76" width="49.3" height="15" fill="rgb(237,174,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="791.0" y="87">&lt;datafus</text>
+</g>
+<g><title>&lt;datafusion_physical_plan::aggregates::group_values::multi_group_by::bytes_view::ByteViewGroupValueBuilder&lt;&gt; as datafusi (3, 1.4%)</title><rect x="789.0" y="60" width="16.4" height="15" fill="rgb(222,130,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_plan::aggregates::group_values::multi_group_by::bytes_view::ByteViewGroupValueBuilder&lt;&gt;::vectorized_ (3, 1.4%)</title><rect x="789.0" y="44" width="16.4" height="15" fill="rgb(254,181,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common::hash_utils::hash_single_array (6, 2.7%)</title><rect x="805.5" y="60" width="32.9" height="15" fill="rgb(219,87,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common::hash_utils::hash_generic_byte_view_array (6, 2.7%)</title><rect x="805.5" y="44" width="32.9" height="15" fill="rgb(219,190,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::Context::run_task (3, 1.4%)</title><rect x="838.4" y="220" width="16.4" height="15" fill="rgb(215,103,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::task::raw::poll (3, 1.4%)</title><rect x="838.4" y="204" width="16.4" height="15" fill="rgb(249,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::future::future::map::Map&lt;&gt; as core::future::future::Future&gt;::poll (3, 1.4%)</title><rect x="838.4" y="188" width="16.4" height="15" fill="rgb(248,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common_runtime::trace_utils::trace_future::{{closure}} (3, 1.4%)</title><rect x="838.4" y="172" width="16.4" height="15" fill="rgb(242,92,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (3, 1.4%)</title><rect x="838.4" y="156" width="16.4" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (3, 1.4%)</title><rect x="838.4" y="140" width="16.4" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (3, 1.4%)</title><rect x="838.4" y="124" width="16.4" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (3, 1.4%)</title><rect x="838.4" y="108" width="16.4" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (2, 0.9%)</title><rect x="838.4" y="92" width="11.0" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (2, 0.9%)</title><rect x="838.4" y="76" width="11.0" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::evaluate (1, 0.5%)</title><rect x="838.4" y="60" width="5.5" height="15" fill="rgb(245,111,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr::expressions::column::Column::bounds_check (1, 0.5%)</title><rect x="838.4" y="44" width="5.5" height="15" fill="rgb(242,199,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_expr_common::datum::apply_cmp (1, 0.5%)</title><rect x="843.8" y="60" width="5.5" height="15" fill="rgb(237,199,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common::utils::normalize_float_zero (1, 0.5%)</title><rect x="843.8" y="44" width="5.5" height="15" fill="rgb(238,166,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;T as futures_util::fns::FnMut1&lt;&gt;&gt;::call_mut (1, 0.5%)</title><rect x="849.3" y="92" width="5.5" height="15" fill="rgb(224,114,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;&gt; (1, 0.5%)</title><rect x="849.3" y="76" width="5.5" height="15" fill="rgb(242,187,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::sync::Arc&lt;&gt;::drop_slow (1, 0.5%)</title><rect x="849.3" y="60" width="5.5" height="15" fill="rgb(236,89,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;arrow_array::array::byte_view_array::GenericByteViewArray&lt;&gt;&gt; (1, 0.5%)</title><rect x="849.3" y="44" width="5.5" height="15" fill="rgb(251,132,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::run (59, 26.9%)</title><rect x="854.8" y="220" width="323.3" height="15" fill="rgb(215,90,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="231">tokio::runtime::scheduler::multi_thread::worker::run</text>
+</g>
+<g><title>tokio::runtime::context::runtime::enter_runtime (59, 26.9%)</title><rect x="854.8" y="204" width="323.3" height="15" fill="rgb(251,161,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="215">tokio::runtime::context::runtime::enter_runtime</text>
+</g>
+<g><title>tokio::runtime::context::scoped::Scoped&lt;&gt;::set (59, 26.9%)</title><rect x="854.8" y="188" width="323.3" height="15" fill="rgb(249,125,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="199">tokio::runtime::context::scoped::Scoped&lt;&gt;::set</text>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::Context::run (59, 26.9%)</title><rect x="854.8" y="172" width="323.3" height="15" fill="rgb(245,122,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="183">tokio::runtime::scheduler::multi_thread::worker::Cont</text>
+</g>
+<g><title>tokio::runtime::scheduler::multi_thread::worker::Context::run_task (59, 26.9%)</title><rect x="854.8" y="156" width="323.3" height="15" fill="rgb(215,103,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="167">tokio::runtime::scheduler::multi_thread::worker::Cont</text>
+</g>
+<g><title>tokio::runtime::task::raw::poll (59, 26.9%)</title><rect x="854.8" y="140" width="323.3" height="15" fill="rgb(249,175,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="151">tokio::runtime::task::raw::poll</text>
+</g>
+<g><title>&lt;futures_util::future::future::map::Map&lt;&gt; as core::future::future::Future&gt;::poll (59, 26.9%)</title><rect x="854.8" y="124" width="323.3" height="15" fill="rgb(248,110,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="135">&lt;futures_util::future::future::map::Map&lt;&gt; as core::fu</text>
+</g>
+<g><title>datafusion_common_runtime::trace_utils::trace_future::{{closure}} (59, 26.9%)</title><rect x="854.8" y="108" width="323.3" height="15" fill="rgb(242,92,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="119">datafusion_common_runtime::trace_utils::trace_future:</text>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (59, 26.9%)</title><rect x="854.8" y="92" width="323.3" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="103">&lt;datafusion_physical_plan::stream::RecordBatchStreamA</text>
+</g>
+<g><title>&lt;&gt;::poll_next (59, 26.9%)</title><rect x="854.8" y="76" width="323.3" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="87">&lt;&gt;::poll_next</text>
+</g>
+<g><title>datafusion_physical_plan::aggregates::aggregate_hash_table::partial_table::&lt;impl datafusion_physical_plan::aggregates::a (59, 26.9%)</title><rect x="854.8" y="60" width="323.3" height="15" fill="rgb(220,91,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="71">datafusion_physical_plan::aggregates::aggregate_hash_</text>
+</g>
+<g><title>&lt;burrmill::df::checked::Groups&lt;&gt; as datafusion_expr_common::groups_accumulator::GroupsAccumulator&gt;::update_batch (40, 18.3%)</title><rect x="854.8" y="44" width="219.2" height="15" fill="rgb(250,164,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="856.8" y="55">&lt;burrmill::df::checked::Groups&lt;&gt; as </text>
+</g>
+<g><title>&lt;datafusion_physical_plan::aggregates::group_values::multi_group_by::GroupValuesColumn&lt;&gt; as datafusion_physical_plan::ag (19, 8.7%)</title><rect x="1074.0" y="44" width="104.1" height="15" fill="rgb(237,174,40)" stroke="#fff" stroke-width="0.5"/>
+<text x="1076.0" y="55">&lt;datafusion_physi</text>
+</g>
+<g><title>tokio::runtime::task::raw::poll (4, 1.8%)</title><rect x="1178.1" y="220" width="21.9" height="15" fill="rgb(249,175,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;futures_util::future::future::map::Map&lt;&gt; as core::future::future::Future&gt;::poll (4, 1.8%)</title><rect x="1178.1" y="204" width="21.9" height="15" fill="rgb(248,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_common_runtime::trace_utils::trace_future::{{closure}} (4, 1.8%)</title><rect x="1178.1" y="188" width="21.9" height="15" fill="rgb(242,92,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (4, 1.8%)</title><rect x="1178.1" y="172" width="21.9" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (4, 1.8%)</title><rect x="1178.1" y="156" width="21.9" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (2, 0.9%)</title><rect x="1178.1" y="140" width="11.0" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (2, 0.9%)</title><rect x="1178.1" y="124" width="11.0" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;&gt;::poll_next (2, 0.9%)</title><rect x="1178.1" y="108" width="11.0" height="15" fill="rgb(230,168,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="1178.1" y="92" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;datafusion_physical_plan::stream::RecordBatchStreamAdapter&lt;&gt; as futures_core::stream::Stream&gt;::poll_next (1, 0.5%)</title><rect x="1178.1" y="76" width="5.5" height="15" fill="rgb(236,110,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;T as futures_util::fns::FnMut1&lt;&gt;&gt;::call_mut (1, 0.5%)</title><rect x="1178.1" y="60" width="5.5" height="15" fill="rgb(224,114,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::record_batch::RecordBatch::try_new_with_options (1, 0.5%)</title><rect x="1178.1" y="44" width="5.5" height="15" fill="rgb(244,105,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>arrow_array::record_batch::RecordBatch::project (1, 0.5%)</title><rect x="1183.6" y="92" width="5.5" height="15" fill="rgb(238,140,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="1183.6" y="76" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="1183.6" y="60" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (1, 0.5%)</title><rect x="1183.6" y="44" width="5.5" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_plan::aggregates::aggregate_hash_table::partial_table::&lt;impl datafusion_physical_plan::aggregates::a (2, 0.9%)</title><rect x="1189.0" y="140" width="11.0" height="15" fill="rgb(220,91,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="1189.0" y="124" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="1189.0" y="108" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>datafusion_physical_plan::aggregates::aggregate_hash_table::common::HashAggregateAccumulator::evaluate_acc_args (1, 0.5%)</title><rect x="1189.0" y="92" width="5.5" height="15" fill="rgb(215,199,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::iter::adapters::try_process (1, 0.5%)</title><rect x="1189.0" y="76" width="5.5" height="15" fill="rgb(244,122,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as alloc::vec::spec_from_iter::SpecFromIter&lt;&gt;&gt;::from_iter (1, 0.5%)</title><rect x="1189.0" y="60" width="5.5" height="15" fill="rgb(245,197,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;core::iter::adapters::map::Map&lt;&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold (1, 0.5%)</title><rect x="1189.0" y="44" width="5.5" height="15" fill="rgb(251,164,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;&gt; (1, 0.5%)</title><rect x="1194.5" y="124" width="5.5" height="15" fill="rgb(242,187,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>&lt;alloc::vec::Vec&lt;&gt; as core::ops::drop::Drop&gt;::drop (1, 0.5%)</title><rect x="1194.5" y="108" width="5.5" height="15" fill="rgb(249,156,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;alloc::vec::Vec&lt;alloc::sync::Arc&lt;&gt;&gt;&gt; (1, 0.5%)</title><rect x="1194.5" y="92" width="5.5" height="15" fill="rgb(208,192,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>alloc::sync::Arc&lt;&gt;::drop_slow (1, 0.5%)</title><rect x="1194.5" y="76" width="5.5" height="15" fill="rgb(236,89,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;arrow_array::array::primitive_array::PrimitiveArray&lt;&gt;&gt; (1, 0.5%)</title><rect x="1194.5" y="60" width="5.5" height="15" fill="rgb(214,117,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+<g><title>core::ptr::drop_in_place&lt;&gt; (1, 0.5%)</title><rect x="1194.5" y="44" width="5.5" height="15" fill="rgb(242,187,40)" stroke="#fff" stroke-width="0.5"/>
+</g>
+</svg>

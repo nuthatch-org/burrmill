@@ -710,3 +710,29 @@ fn an_unfiltered_side_with_text_probes_a_filtered_fixed_width_one() {
     );
     assert_eq!(one(&e, all).0, ords.len().to_string());
 }
+
+/// The footers' ranges, not a guess, say how many rows a range keeps: a fiftieth of `lines`' `c`
+/// (about 800 of 40K rows) against 10K orders, enough to build on `lines`, collected (#433).
+#[test]
+fn a_range_the_footers_bound_decides_the_build_side() {
+    let Q12 {
+        _tmp,
+        e,
+        lines,
+        ords,
+    } = q12_fixture();
+    let sql = "SELECT count(*), coalesce(sum(o.v % 1000), 0) FROM ords o JOIN lines l \
+               ON o.k = l.k WHERE l.c >= 1000 AND l.c < 1050";
+    assert_eq!(build_side(&e, sql), "lines", "{sql}");
+    assert!(
+        plan(&e, sql).contains("HashJoinExec: mode=CollectLeft"),
+        "{sql}"
+    );
+    let rows: Vec<i64> = lines
+        .iter()
+        .filter(|l| (1000..1050).contains(&l[4]))
+        .map(|l| ords[l[0] as usize].1 % 1000)
+        .collect();
+    let want = (rows.len().to_string(), rows.iter().sum::<i64>().to_string());
+    assert_eq!(one(&e, sql), want, "{sql}");
+}

@@ -94,6 +94,16 @@ pub(crate) fn parse_statements_until(
             ));
         }
     }
+    for s in &parsed {
+        if let DfStatement::Statement(s) = s
+            && crate::walk::walk(s.as_ref(), &mut Chained).is_break()
+        {
+            return Err(BurrmillError::Parse(
+                "Parser Error: Chained comparisons are not supported, use AND to combine comparisons"
+                    .into(),
+            ));
+        }
+    }
     let mut parsed: Vec<DfStatement> = parsed.into_iter().collect();
     for s in &mut parsed {
         if let DfStatement::Statement(s) = s {
@@ -483,6 +493,40 @@ impl sq::Visitor for OrderedRecursion {
     }
 }
 
+/// An unparenthesised comparison read as an operand of another: `1 < 2 < 3`. DuckDB's grammar
+/// does not chain them and refuses at the parse.
+struct Chained;
+
+impl Chained {
+    fn comparison(op: &BinaryOperator) -> bool {
+        matches!(
+            op,
+            BinaryOperator::Eq
+                | BinaryOperator::NotEq
+                | BinaryOperator::Lt
+                | BinaryOperator::LtEq
+                | BinaryOperator::Gt
+                | BinaryOperator::GtEq
+        )
+    }
+}
+
+impl sq::Visitor for Chained {
+    type Break = ();
+
+    fn pre_visit_expr(&mut self, e: &SqlExpr) -> ControlFlow<()> {
+        if let SqlExpr::BinaryOp { left, op, right } = e
+            && Self::comparison(op)
+            && [left, right]
+                .iter()
+                .any(|x| matches!(x.as_ref(), SqlExpr::BinaryOp { op, .. } if Self::comparison(op)))
+        {
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    }
+}
+
 struct HasAsof;
 
 impl HasAsof {
@@ -650,6 +694,7 @@ const NOT_BARE_LABELS: &[&str] = &[
     "at",
     "asof",
     "positional",
+    "window",
 ];
 
 /// DuckDB's dialect with `IS [NOT] DISTINCT FROM` bound as DuckDB binds it. sqlparser reads its
@@ -1570,6 +1615,30 @@ fn typeof_literal(f: &mut sq::Function) {
     }
 }
 
+/// `IGNORE NULLS` or `RESPECT NULLS` on a call that does not take it, in DuckDB's words: only the
+/// value functions of a window do.
+fn null_treatment_refusal(f: &sq::Function) -> Option<String> {
+    let given = f.null_treatment.is_some()
+        || matches!(&f.args, sq::FunctionArguments::List(l)
+            if l.clauses.iter().any(|c| matches!(c, sq::FunctionArgumentClause::IgnoreOrRespectNulls(_))));
+    if !given {
+        return None;
+    }
+    if f.over.is_none() {
+        return Some(
+            "Parser Error: RESPECT/IGNORE NULLS is not supported for non-window functions".into(),
+        );
+    }
+    let name = f.name.to_string().to_ascii_lowercase();
+    let takes = matches!(
+        name.as_str(),
+        "first_value" | "last_value" | "first" | "last" | "nth_value" | "lead" | "lag" | "fill"
+    );
+    (!takes).then(|| {
+        "Binder Error: RESPECT/IGNORE NULLS is not supported for windowed aggregates".into()
+    })
+}
+
 fn rename_function(f: &mut sq::Function) {
     let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
         return;
@@ -2303,6 +2372,107 @@ fn tuple_cmp(a: &[SqlExpr], b: &[SqlExpr], op: &BinaryOperator) -> SqlExpr {
     let eq = binop(a[0].clone(), Eq, b[0].clone());
     let tail = tuple_cmp(&a[1..], &b[1..], op);
     binop(head, Or, SqlExpr::Nested(Box::new(binop(eq, And, tail))))
+}
+
+/// The elements of a written row, `(a, b)` or `row(a, b)`, of two or more.
+fn row_elements(e: &SqlExpr) -> Option<Vec<SqlExpr>> {
+    let v = match e {
+        SqlExpr::Tuple(v) => v.clone(),
+        SqlExpr::Function(f) if f.name.to_string().eq_ignore_ascii_case("row") => {
+            let sq::FunctionArguments::List(l) = &f.args else {
+                return None;
+            };
+            l.args
+                .iter()
+                .map(|a| match a {
+                    sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(x)) => Some(x.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+        _ => return None,
+    };
+    (v.len() >= 2).then_some(v)
+}
+
+/// `(a, b) op ANY (subquery)` and `op ALL`, `IN` and `NOT IN` among them, over a subquery of as many
+/// columns as the row has, as DuckDB answers them: the row compared with each of the subquery's
+/// rows (equality column by column, the others in order), ANY true if any comparison is, ALL false
+/// if any is, and otherwise NULL if any comparison is NULL. DataFusion takes the subquery for one
+/// column and refuses it. A subquery whose columns cannot be counted here is left alone.
+fn row_quantified(
+    left: &SqlExpr,
+    op: &BinaryOperator,
+    sub: &sq::Query,
+    any: bool,
+    negated: bool,
+) -> Option<SqlExpr> {
+    use BinaryOperator::*;
+    let a = row_elements(left)?;
+    let sq::SetExpr::Select(sel) = sub.body.as_ref() else {
+        return None;
+    };
+    let wild = |i: &sq::SelectItem| {
+        matches!(
+            i,
+            sq::SelectItem::Wildcard(_) | sq::SelectItem::QualifiedWildcard(..)
+        )
+    };
+    let counted = match sel.projection.as_slice() {
+        [one] if wild(one) => true,
+        items => items.len() == a.len() && !items.iter().any(wild),
+    };
+    if !counted {
+        return None;
+    }
+    let cols: Vec<String> = (1..=a.len()).map(|i| format!("__bm_c{i}")).collect();
+    let b: Vec<SqlExpr> = cols
+        .iter()
+        .map(|c| SqlExpr::Identifier(sq::Ident::new(c.as_str())))
+        .collect();
+    let p = match op {
+        Eq | NotEq => {
+            let eq = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| binop(x.clone(), Eq, y.clone()))
+                .reduce(|l, r| binop(l, And, r))?;
+            if matches!(op, Eq) {
+                eq
+            } else {
+                SqlExpr::UnaryOp {
+                    op: sq::UnaryOperator::Not,
+                    expr: Box::new(SqlExpr::Nested(Box::new(eq))),
+                }
+            }
+        }
+        Gt | Lt | GtEq | LtEq => tuple_cmp(&a, &b, op),
+        _ => return None,
+    };
+    // A true comparison decides ANY, and a false one ALL.
+    let (decisive, hit, miss) = if any {
+        (format!("({p})"), "true", "false")
+    } else {
+        (format!("NOT ({p})"), "false", "true")
+    };
+    let sql = format!(
+        "(SELECT CASE WHEN count(*) FILTER (WHERE {decisive}) > 0 THEN {hit} \
+         WHEN count(*) FILTER (WHERE ({p}) IS NULL) > 0 THEN NULL ELSE {miss} END \
+         FROM ({sub}) AS __bm_row({cols}))",
+        cols = cols.join(", "),
+    );
+    let mut e = sqlparser::parser::Parser::new(&Duck)
+        .try_with_sql(&sql)
+        .ok()?
+        .parse_expr()
+        .ok()?;
+    if negated {
+        e = SqlExpr::UnaryOp {
+            op: sq::UnaryOperator::Not,
+            expr: Box::new(e),
+        };
+    }
+    Some(SqlExpr::Nested(Box::new(e)))
 }
 
 /// A `NATURAL JOIN` whose sides have columns named alike but for case, refused: DuckDB joins on
@@ -3222,6 +3392,30 @@ impl VisitorMut for Rewriter {
         if let SqlExpr::Lambda(l) = e {
             self.lambda.truncate(self.lambda.len() - l.params.len());
         }
+        if let SqlExpr::Function(f) = e
+            && f.over.is_some()
+            && f.name.to_string().eq_ignore_ascii_case("bit_xor")
+        {
+            // Over a frame with no value DuckDB's bit_xor is NULL; DataFusion's is 0.
+            let mut count = f.clone();
+            count.name = sq::ObjectName::from(vec![sq::Ident::new("count")]);
+            count.filter = f.filter.clone();
+            let some = binop(
+                SqlExpr::Function(count),
+                BinaryOperator::Gt,
+                SqlExpr::Value(sq::Value::Number("0".into(), false).into()),
+            );
+            *e = SqlExpr::Case {
+                case_token: sq::helpers::attached_token::AttachedToken::empty(),
+                end_token: sq::helpers::attached_token::AttachedToken::empty(),
+                operand: None,
+                conditions: vec![sq::CaseWhen {
+                    condition: some,
+                    result: e.clone(),
+                }],
+                else_result: None,
+            };
+        }
         ControlFlow::Continue(())
     }
 
@@ -3401,6 +3595,13 @@ impl VisitorMut for Rewriter {
             null_separator(f);
         }
         if let SqlExpr::Function(f) = e {
+            if let Some(sq::WindowType::NamedWindow(n)) = &f.over
+                && let Some(scope) = self.windows.last()
+                && let Err(why) = super::namedwindow::exists(n, scope)
+            {
+                self.binder = Some(why);
+                return ControlFlow::Break(());
+            }
             if let Some(sq::WindowType::WindowSpec(w)) = f.over.as_mut() {
                 if let Some(scope) = self.windows.last()
                     && let Err(why) = super::namedwindow::merge(w, scope)
@@ -3423,6 +3624,10 @@ impl VisitorMut for Rewriter {
                 }
             }
             nulls_last(&mut f.within_group);
+            if let Some(why) = null_treatment_refusal(f) {
+                self.binder = Some(why);
+                return ControlFlow::Break(());
+            }
             parameter_names(f);
             rename_function(f);
             // sqlparser's DuckDB dialect reads `f(flag = 'true')` as a named argument; DuckDB, in an
@@ -3513,6 +3718,45 @@ impl VisitorMut for Rewriter {
                     format: None,
                 };
                 *e = call("power", vec![double(left), double(right)]);
+            }
+            // DuckDB's SIMILAR TO is a match of the whole text, and DataFusion's is a search.
+            SqlExpr::SimilarTo {
+                negated,
+                expr,
+                pattern,
+                escape_char: None,
+                ..
+            } => {
+                let text = |t: &str| SqlExpr::Value(sq::Value::SingleQuotedString(t.into()).into());
+                let whole = match pattern.as_ref() {
+                    SqlExpr::Value(v) => match &v.value {
+                        sq::Value::SingleQuotedString(p) => text(&format!("^(?:{p})$")),
+                        _ => return ControlFlow::Continue(()),
+                    },
+                    p => binop(
+                        binop(text("^(?:"), BinaryOperator::StringConcat, p.clone()),
+                        BinaryOperator::StringConcat,
+                        text(")$"),
+                    ),
+                };
+                let kind = if *negated {
+                    BinaryOperator::PGRegexNotMatch
+                } else {
+                    BinaryOperator::PGRegexMatch
+                };
+                *e = binop(*expr.clone(), kind, whole);
+            }
+            // As a call, the planner reaches the session's `overlay`, which reads a negative FOR as
+            // DuckDB does, and not the planner's own.
+            SqlExpr::Overlay {
+                expr,
+                overlay_what,
+                overlay_from,
+                overlay_for,
+            } => {
+                let mut args = vec![*expr.clone(), *overlay_what.clone(), *overlay_from.clone()];
+                args.extend(overlay_for.as_deref().cloned());
+                *e = call("overlay", args);
             }
             SqlExpr::BinaryOp {
                 left,
@@ -3622,6 +3866,39 @@ impl VisitorMut for Rewriter {
                 right,
             } if !matches!(right.as_ref(), SqlExpr::Subquery(_)) => {
                 if let Some(q) = quantified(left, compare_op, right, false) {
+                    *e = q;
+                }
+            }
+            SqlExpr::InSubquery {
+                expr,
+                subquery,
+                negated,
+            } => {
+                if let Some(q) = row_quantified(expr, &BinaryOperator::Eq, subquery, true, *negated)
+                {
+                    *e = q;
+                }
+            }
+            SqlExpr::AnyOp {
+                left,
+                compare_op,
+                right,
+                ..
+            } if matches!(right.as_ref(), SqlExpr::Subquery(_)) => {
+                if let SqlExpr::Subquery(sub) = right.as_ref()
+                    && let Some(q) = row_quantified(left, compare_op, sub, true, false)
+                {
+                    *e = q;
+                }
+            }
+            SqlExpr::AllOp {
+                left,
+                compare_op,
+                right,
+            } if matches!(right.as_ref(), SqlExpr::Subquery(_)) => {
+                if let SqlExpr::Subquery(sub) = right.as_ref()
+                    && let Some(q) = row_quantified(left, compare_op, sub, false, false)
+                {
                     *e = q;
                 }
             }
@@ -3762,6 +4039,11 @@ impl ScalarUDFImpl for IntDiv {
         let wide = matches!(a, DataType::Decimal128(..))
             || matches!(b, DataType::Decimal128(..))
             || (mixed && matches!(duck_union(a, b), Some(DataType::Decimal128(..))));
+        // Two of one narrow signed type give that type, whose range the quotient can leave:
+        // -128 // -1 is past a TINYINT.
+        if a == b && matches!(a, DataType::Int8 | DataType::Int16 | DataType::Int32) {
+            return Ok(vec![a.clone(), b.clone()]);
+        }
         let t = if wide {
             DataType::Decimal128(38, 0)
         } else if unsigned(a) && unsigned(b) && !(a.is_null() && b.is_null()) {
@@ -3782,6 +4064,33 @@ impl ScalarUDFImpl for IntDiv {
         let arrays = ColumnarValue::values_to_arrays(&args.args)?;
         let (a, b) = (&arrays[0], &arrays[1]);
         let n = a.len();
+        if let narrow @ (DataType::Int8 | DataType::Int16 | DataType::Int32) = a.data_type() {
+            // Divide in BIGINT and fit the quotient back to the type.
+            let mut wide = args.clone();
+            wide.args = vec![
+                ColumnarValue::Array(arrow::compute::cast(a, &DataType::Int64)?),
+                ColumnarValue::Array(arrow::compute::cast(b, &DataType::Int64)?),
+            ];
+            let ColumnarValue::Array(q) = self.invoke_with_args(wide)? else {
+                return exec_err!("burrmill_intdiv: expected an array");
+            };
+            let q = arrow::compute::cast_with_options(
+                &q,
+                narrow,
+                &arrow::compute::CastOptions {
+                    safe: false,
+                    ..Default::default()
+                },
+            )
+            .map_err(|_| {
+                super::errors::overflow("Overflow in division of the type's smallest value by -1")
+            })?;
+            return Ok(if scalar {
+                ColumnarValue::Scalar(datafusion_common::ScalarValue::try_from_array(&q, 0)?)
+            } else {
+                ColumnarValue::Array(q)
+            });
+        }
         let out: ArrayRef = match a.data_type() {
             DataType::Float64 => {
                 let (a, b) = (
@@ -4153,6 +4462,8 @@ impl AnalyzerRule for DuckSemantics {
                         e.transform_up(|e| {
                             let t = divide_as_double(e, &schema)?;
                             let t = t.transform_data(|e| modulo_by_zero(e, &schema))?;
+                            let t = t.transform_data(|e| concat_of_lists(e, &schema))?;
+                            let t = t.transform_data(|e| struct_cast_case(e, &schema))?;
                             let t = t.transform_data(|e| timestamp_as_duckdb(e, &schema))?;
                             let t = t.transform_data(|e| {
                                 round_before_int_cast(e, &schema, &self.round)
@@ -4222,6 +4533,7 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
                 | "try"
                 | "burrmill_hugeint"
                 | "burrmill_intdiv"
+                | "concat"
         ),
         // `round_before_int_cast`, `timestamp_as_text`, `case_nullability`, `hugeint_null_test`.
         Expr::Cast(_) | Expr::TryCast(_) | Expr::Case(_) | Expr::IsNull(_) | Expr::IsNotNull(_) => {
@@ -4590,6 +4902,63 @@ fn modulo_by_zero(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
         Operator::Modulo,
         Box::new(divisor),
     ))))
+}
+
+/// A cast of a STRUCT to field names that match the source's only apart from case is refused.
+/// DuckDB matches names case-insensitively (`{'a': [1]}::STRUCT(A INT[])` is `{'A': [1]}`);
+/// Arrow matches them exactly and fills a field it does not find with NULL, so the value was lost.
+fn struct_cast_case(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::Cast(c) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    let (DataType::Struct(to), DataType::Struct(from)) =
+        (&c.field.data_type(), c.expr.get_type(schema)?)
+    else {
+        return Ok(Transformed::no(e));
+    };
+    let differs = to.iter().any(|t| {
+        !from.iter().any(|f| f.name() == t.name())
+            && from.iter().any(|f| f.name().eq_ignore_ascii_case(t.name()))
+    });
+    if differs {
+        return plan_err!(
+            "casting a STRUCT to field names that differ from its own in case is not supported here"
+        );
+    }
+    Ok(Transformed::no(e))
+}
+
+/// `concat` of a list is refused. DataFusion's `concat` writes each argument as text and joins
+/// them (`concat([42], [43])` was `[42][43]`), where DuckDB's joins the lists (`[42, 43]`) and
+/// leaves a NULL list out; `list_concat` and `||` join lists.
+fn concat_of_lists(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::ScalarFunction(f) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    if f.func.name() != "concat" {
+        return Ok(Transformed::no(e));
+    }
+    for a in &f.args {
+        // Coercion has cast a list to text by now; what was written is under the cast.
+        let a = match a {
+            Expr::Cast(c) => c.expr.as_ref(),
+            a => a,
+        };
+        let list = matches!(
+            a.get_type(schema)?,
+            DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(..)
+        );
+        if list && f.args.len() == 1 {
+            // The one list is the answer, as DuckDB's `concat([42])` is `[42]`.
+            return Ok(Transformed::yes(a.clone()));
+        }
+        if list {
+            return plan_err!(
+                "concat of a list is not supported here; list_concat or || joins lists"
+            );
+        }
+    }
+    Ok(Transformed::no(e))
 }
 
 fn divide_as_double(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {

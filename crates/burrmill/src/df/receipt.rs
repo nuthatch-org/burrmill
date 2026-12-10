@@ -161,7 +161,7 @@ pub(super) struct Inputs {
 }
 
 /// A table read from a CSV or JSON file, and how a receipt names that file.
-pub(super) type TextInput = (Arc<dyn TableProvider>, String);
+pub(super) type TextInput = (Arc<dyn TableProvider>, Vec<String>);
 
 /// Every table `plan` reads, through views and subqueries; `text` are the tables read from CSV and
 /// JSON files. A table of any other kind is refused: a receipt that left an input out would verify
@@ -189,7 +189,7 @@ pub(super) async fn inputs_of(plan: &LogicalPlan, text: &[TextInput]) -> Result<
             .iter()
             .find(|(t, _)| std::ptr::addr_eq(Arc::as_ptr(t), Arc::as_ptr(&p)));
         if let Some((_, input)) = read {
-            out.named.push(input.clone());
+            out.named.extend(input.iter().cloned());
         } else if let Some(t) = p.downcast_ref::<SegmentTable>() {
             let (url, located) = t.located();
             out.files

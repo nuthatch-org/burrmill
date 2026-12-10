@@ -32,11 +32,14 @@ use datafusion_physical_expr::expressions::{CastExpr, Column};
 use datafusion_physical_expr::{
     EquivalenceProperties, LexOrdering, PhysicalExpr, PhysicalSortExpr,
 };
+use datafusion_physical_plan::aggregates::AggregateExec;
 use datafusion_physical_plan::async_func::AsyncFuncExec;
 use datafusion_physical_plan::filter::FilterExec;
 use datafusion_physical_plan::joins::{
     CrossJoinExec, HashJoinExec, NestedLoopJoinExec, PiecewiseMergeJoinExec, SortMergeJoinExec,
 };
+use datafusion_physical_plan::metrics::MetricsSet;
+use datafusion_physical_plan::projection::ProjectionExec;
 use datafusion_physical_plan::repartition::RepartitionExec;
 use datafusion_physical_plan::sorts::sort::SortExec;
 use datafusion_physical_plan::stream::RecordBatchStreamAdapter;
@@ -47,11 +50,14 @@ use datafusion_physical_plan::{
 use datafusion_session::PhysicalOptimizerRule;
 use futures::StreamExt;
 
+use super::opmetrics::{Meter, Probe};
+
 #[derive(Debug)]
 pub(super) struct CompactViewsExec {
     inner: Arc<dyn ExecutionPlan>,
     /// Every sliced column is copied too, not only the views.
     held: bool,
+    meter: Meter,
 }
 
 impl DisplayAs for CompactViewsExec {
@@ -87,7 +93,11 @@ impl ExecutionPlan for CompactViewsExec {
         Ok(Arc::new(Self {
             inner: children.pop().expect("one child"),
             held: self.held,
+            meter: Meter::default(),
         }))
+    }
+    fn metrics(&self) -> Option<MetricsSet> {
+        self.meter.snapshot()
     }
     fn execute(
         &self,
@@ -97,27 +107,96 @@ impl ExecutionPlan for CompactViewsExec {
         let stream = self.inner.execute(partition, ctx)?;
         let schema = stream.schema();
         let held = self.held;
-        let compacted = stream.map(move |item| item.and_then(|b| compact(b, held)));
+        let probe = self.meter.probe(partition);
+        let compacted = stream.map(move |item| {
+            item.and_then(|b| {
+                probe.read(&b);
+                let _t = probe.elapsed.timer();
+                let out = compact(b, held, &probe)?;
+                probe.put(&out);
+                Ok(out)
+            })
+        });
         Ok(Box::pin(RecordBatchStreamAdapter::new(schema, compacted)))
     }
 }
 
-fn compact(batch: RecordBatch, held: bool) -> Result<RecordBatch> {
+/// A view column holding no more than twice the bytes its rows reference needs no copy: the pool
+/// charges it at most twice what a copy would hold, and the copy costs a pass over every row. A
+/// coalescer's 1 MiB buffer holding a few KB, and a batch that shares a page with the others, are
+/// far over the bound and are copied.
+fn already_compact(buffers: &[arrow::buffer::Buffer], used: usize) -> bool {
+    let held: usize = buffers.iter().map(|b| b.capacity()).sum();
+    held <= used.saturating_mul(2)
+}
+
+/// `c` with its non-inline bytes in buffers of their own, unless it already holds close to only them.
+pub(super) fn gc_view(c: &ArrayRef) -> Option<ArrayRef> {
+    match c.data_type() {
+        DataType::Utf8View => {
+            let v = c.as_string_view();
+            Some(
+                if already_compact(v.data_buffers(), v.total_buffer_bytes_used()) {
+                    Arc::clone(c)
+                } else {
+                    Arc::new(v.gc())
+                },
+            )
+        }
+        DataType::BinaryView => {
+            let v = c.as_binary_view();
+            Some(
+                if already_compact(v.data_buffers(), v.total_buffer_bytes_used()) {
+                    Arc::clone(c)
+                } else {
+                    Arc::new(v.gc())
+                },
+            )
+        }
+        _ => None,
+    }
+}
+
+/// Whether a view column's data buffers are not the ones `before` had, so `gc` copied them.
+fn copied_views(before: &ArrayRef, after: &ArrayRef) -> bool {
+    let first = |a: &ArrayRef| match a.data_type() {
+        DataType::Utf8View => a
+            .as_string_view()
+            .data_buffers()
+            .first()
+            .map(|b| b.as_ptr()),
+        _ => a
+            .as_binary_view()
+            .data_buffers()
+            .first()
+            .map(|b| b.as_ptr()),
+    };
+    first(after).is_some() && first(after) != first(before)
+}
+
+fn compact(batch: RecordBatch, held: bool, probe: &Probe) -> Result<RecordBatch> {
     let columns = batch
         .columns()
         .iter()
         .map(|c| {
-            Ok(match c.data_type() {
-                DataType::Utf8View => Arc::new(c.as_string_view().gc()) as ArrayRef,
-                DataType::BinaryView => Arc::new(c.as_binary_view().gc()),
-                _ if held && c.to_data().get_slice_memory_size()? < c.get_array_memory_size() => {
+            let out = match gc_view(c) {
+                Some(out) => out,
+                None if held
+                    && c.to_data().get_slice_memory_size()? < c.get_array_memory_size() =>
+                {
                     let data = c.to_data();
                     let mut copy = MutableArrayData::new(vec![&data], false, c.len());
                     copy.try_extend(0, 0, c.len())?;
-                    make_array(copy.freeze())
+                    let out = make_array(copy.freeze());
+                    probe.copied([out.as_ref()]);
+                    return Ok(out);
                 }
-                _ => Arc::clone(c),
-            })
+                None => return Ok(Arc::clone(c)),
+            };
+            if copied_views(c, &out) {
+                probe.copied([out.as_ref()]);
+            }
+            Ok(out)
         })
         .collect::<Result<Vec<_>>>()?;
     rebuilt(&batch, batch.schema(), columns)
@@ -159,6 +238,7 @@ fn bloats(p: &Arc<dyn ExecutionPlan>) -> bool {
 struct CastViewsExec {
     inner: Arc<dyn ExecutionPlan>,
     props: Arc<PlanProperties>,
+    meter: Meter,
 }
 
 impl DisplayAs for CastViewsExec {
@@ -190,7 +270,11 @@ impl ExecutionPlan for CastViewsExec {
         Ok(Arc::new(Self {
             inner: children.pop().expect("one child"),
             props: Arc::clone(&self.props),
+            meter: Meter::default(),
         }))
+    }
+    fn metrics(&self) -> Option<MetricsSet> {
+        self.meter.snapshot()
     }
     fn execute(
         &self,
@@ -200,18 +284,27 @@ impl ExecutionPlan for CastViewsExec {
         let stream = self.inner.execute(partition, ctx)?;
         let schema = self.schema();
         let target = Arc::clone(&schema);
+        let probe = self.meter.probe(partition);
         let cast = stream.map(move |item| {
             item.and_then(|batch| {
+                probe.read(&batch);
+                let _t = probe.elapsed.timer();
                 let columns = batch
                     .columns()
                     .iter()
                     .zip(target.fields())
                     .map(|(c, f)| match c.data_type() == f.data_type() {
                         true => Ok(Arc::clone(c)),
-                        false => arrow::compute::cast(c, f.data_type()),
+                        false => {
+                            let out = arrow::compute::cast(c, f.data_type())?;
+                            probe.copied([out.as_ref()]);
+                            Ok(out)
+                        }
                     })
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                rebuilt(&batch, Arc::clone(&target), columns)
+                    .collect::<std::result::Result<Vec<_>, arrow::error::ArrowError>>()?;
+                let out = rebuilt(&batch, Arc::clone(&target), columns)?;
+                probe.put(&out);
+                Ok(out)
             })
         });
         Ok(Box::pin(RecordBatchStreamAdapter::new(schema, cast)))
@@ -283,11 +376,13 @@ fn over_offsets(p: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
     let offsets = Arc::new(CastViewsExec {
         inner: child,
         props: Arc::new(props),
+        meter: Meter::default(),
     });
     let views = Arc::clone(p.properties());
     Ok(Arc::new(CastViewsExec {
         inner: with_keys_as_planned(p, offsets)?,
         props: views,
+        meter: Meter::default(),
     }))
 }
 
@@ -302,11 +397,12 @@ impl PhysicalOptimizerRule for CompactViews {
         plan: Arc<dyn ExecutionPlan>,
         _config: &ConfigOptions,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        plan.transform_up(|p| {
+        let compacted = plan.transform_up(|p| {
             if let Some(j) = p.downcast_ref::<CrossJoinExec>() {
                 let left = Arc::new(CompactViewsExec {
                     inner: Arc::clone(j.left()),
                     held: true,
+                    meter: Meter::default(),
                 });
                 let right = Arc::clone(j.right());
                 return replace_children_if_necessary(p, vec![left, right]).map(Transformed::yes);
@@ -320,9 +416,15 @@ impl PhysicalOptimizerRule for CompactViews {
             Ok(Transformed::yes(Arc::new(CompactViewsExec {
                 inner: p,
                 held: false,
+                meter: Meter::default(),
             }) as Arc<dyn ExecutionPlan>))
-        })
-        .map(|t| t.data)
+        })?;
+        // Over what is compacted, drop the compaction an operator that keeps nothing of its input
+        // would only have copied.
+        compacted
+            .data
+            .transform_up(|p| strip_children(p).map(Transformed::yes))
+            .map(|t| t.data)
     }
 
     fn name(&self) -> &str {
@@ -332,6 +434,65 @@ impl PhysicalOptimizerRule for CompactViews {
     fn schema_check(&self) -> bool {
         true
     }
+}
+
+/// Whether `p` finishes with each input batch before it asks for the next, so that the buffers the
+/// batch points into are not held, or charged, beyond it. A filter's output is compacted above it
+/// when it holds views, and an aggregate copies its group keys and the values its accumulators keep;
+/// an array aggregate, an ordered one and any function not listed keep the input arrays or the rows'
+/// order, so they stay as they were.
+fn streams_input(p: &Arc<dyn ExecutionPlan>) -> bool {
+    if p.downcast_ref::<FilterExec>().is_some()
+        || p.downcast_ref::<super::progressive::ProgressiveFilterExec>()
+            .is_some()
+    {
+        return true;
+    }
+    let Some(a) = p.downcast_ref::<AggregateExec>() else {
+        return false;
+    };
+    a.aggr_expr().iter().all(|f| {
+        f.order_bys().is_empty()
+            && matches!(
+                f.fun().name(),
+                "count" | "sum" | "avg" | "min" | "max" | "checked_sum" | "checked_avg"
+            )
+    })
+}
+
+/// `child` without the [`CompactViewsExec`] over it, looking through projections and a scan's cancel
+/// check, which hand their input's buffers on unchanged.
+fn strip(child: &Arc<dyn ExecutionPlan>) -> Result<Option<Arc<dyn ExecutionPlan>>> {
+    if let Some(c) = child.downcast_ref::<CompactViewsExec>() {
+        return Ok((!c.held).then(|| Arc::clone(&c.inner)));
+    }
+    // A segment scan is `CancelExec` over the scan, and the compaction went between them.
+    if child.downcast_ref::<ProjectionExec>().is_some()
+        || child.downcast_ref::<super::cancel::CancelExec>().is_some()
+    {
+        let Some(inner) = strip(child.children()[0])? else {
+            return Ok(None);
+        };
+        return replace_children_if_necessary(Arc::clone(child), vec![inner]).map(Some);
+    }
+    Ok(None)
+}
+
+fn strip_children(p: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
+    if !streams_input(&p) {
+        return Ok(p);
+    }
+    let children: Vec<_> = p.children().into_iter().map(strip).collect::<Result<_>>()?;
+    if children.iter().all(Option::is_none) {
+        return Ok(p);
+    }
+    let new = p
+        .children()
+        .into_iter()
+        .zip(children)
+        .map(|(old, new)| new.unwrap_or_else(|| Arc::clone(old)))
+        .collect();
+    replace_children_if_necessary(p, new)
 }
 
 /// `e` over its input cast to offsets, with each view column it reads inside a function cast back to
@@ -414,4 +575,36 @@ fn with_keys_as_planned(
         }
     }
     replace_children_if_necessary(p, vec![child])
+}
+
+#[cfg(test)]
+mod tests {
+    use arrow::array::StringViewArray;
+
+    use super::*;
+
+    #[test]
+    fn a_view_column_is_copied_only_when_its_buffers_hold_over_twice_its_rows() {
+        let long = |i: usize| format!("{i:040}");
+        let all: Vec<String> = (0..1000).map(long).collect();
+        let full = StringViewArray::from_iter_values(all.iter());
+        let full: ArrayRef = Arc::new(full);
+        let same = gc_view(&full).unwrap();
+        assert_eq!(
+            same.to_data().buffers()[1].as_ptr(),
+            full.to_data().buffers()[1].as_ptr()
+        );
+
+        // Ten rows of a thousand keep the thousand's buffers.
+        let few: ArrayRef = Arc::new(full.as_string_view().slice(0, 10));
+        let copied = gc_view(&few).unwrap();
+        assert_ne!(
+            copied.as_string_view().data_buffers()[0].as_ptr(),
+            few.as_string_view().data_buffers()[0].as_ptr()
+        );
+        assert!(copied.as_string_view().data_buffers()[0].capacity() < 1000);
+        assert!(
+            gc_view(&(Arc::new(arrow::array::Int32Array::from(vec![1])) as ArrayRef)).is_none()
+        );
+    }
 }

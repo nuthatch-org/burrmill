@@ -16,9 +16,20 @@ pub(crate) fn scope(select: &mut sq::Select) -> Result<Scope, String> {
         if scope.iter().any(|(k, _)| *k == key) {
             return Err(format!("window \"{}\" is already defined", def.0.value));
         }
-        if let sq::NamedWindowExpr::WindowSpec(spec) = &mut def.1 {
-            merge(spec, &scope)?;
-            scope.push((key, spec.clone()));
+        match &mut def.1 {
+            sq::NamedWindowExpr::WindowSpec(spec) => {
+                merge(spec, &scope)?;
+                scope.push((key, spec.clone()));
+            }
+            // `WINDOW a AS b` is `b` under another name.
+            sq::NamedWindowExpr::NamedWindow(base) => {
+                let Some((_, spec)) = scope.iter().find(|(k, _)| *k == base.value.to_lowercase())
+                else {
+                    return Err(format!("window \"{}\" does not exist", base.value));
+                };
+                let spec = spec.clone();
+                scope.push((key, spec));
+            }
         }
     }
     Ok(scope)
@@ -57,4 +68,13 @@ pub(crate) fn merge(spec: &mut sq::WindowSpec, scope: &Scope) -> Result<(), Stri
         spec.order_by = base.order_by.clone();
     }
     Ok(())
+}
+
+/// `OVER w` where this `SELECT` names no `w`: a window is scoped to the `SELECT` that defines it,
+/// so an outer one is not visible inside a subquery.
+pub(crate) fn exists(name: &sq::Ident, scope: &Scope) -> Result<(), String> {
+    match scope.iter().any(|(k, _)| *k == name.value.to_lowercase()) {
+        true => Ok(()),
+        false => Err(format!("window \"{}\" does not exist", name.value)),
+    }
 }

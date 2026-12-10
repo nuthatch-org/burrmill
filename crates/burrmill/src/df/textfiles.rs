@@ -7,7 +7,7 @@
 //! on the report beside the table.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arrow::datatypes::SchemaRef;
@@ -47,8 +47,8 @@ pub(super) struct TextTable {
     pub name: String,
     pub schema: SchemaRef,
     pub batches: Vec<RecordBatch>,
-    /// `<format>:<sha256>:<bytes>` of the file, as a receipt names a Parquet file by its content.
-    pub input: String,
+    /// `<format>:<sha256>:<bytes>` of each file, as a receipt names a Parquet file by its content.
+    pub inputs: Vec<String>,
     /// Bytes of Arrow the table holds.
     pub held: u64,
 }
@@ -127,9 +127,48 @@ pub(super) fn read(
         name: name.to_string(),
         schema,
         batches,
-        input,
+        inputs: vec![input],
         held,
     })
+}
+
+/// The table `name` over every file in `paths`, in order, read as one: each file must read to the
+/// same columns, and the memory `memory` is shared among them. A receipt names each file.
+pub(super) fn read_many(
+    paths: &[PathBuf],
+    name: &str,
+    format: TextFormat,
+    memory: Option<u64>,
+    threads: usize,
+) -> Result<TextTable> {
+    let mut left = memory;
+    let mut all: Option<TextTable> = None;
+    for path in paths {
+        let t = read(path, name, format, left, threads)?;
+        left = left.map(|m| m.saturating_sub(t.held));
+        match all.as_mut() {
+            None => all = Some(t),
+            Some(a) => {
+                if a.schema.fields().len() != t.schema.fields().len()
+                    || a.schema
+                        .fields()
+                        .iter()
+                        .zip(t.schema.fields())
+                        .any(|(x, y)| x.name() != y.name() || x.data_type() != y.data_type())
+                {
+                    return Err(BurrmillError::Substrate(format!(
+                        "{}: its columns differ from those of {}, which {name} is read from first",
+                        path.display(),
+                        paths[0].display()
+                    )));
+                }
+                a.batches.extend(t.batches);
+                a.inputs.extend(t.inputs);
+                a.held += t.held;
+            }
+        }
+    }
+    all.ok_or_else(|| BurrmillError::Config(format!("{name}: no files")))
 }
 
 fn refused(path: &Path, e: IngestError) -> BurrmillError {
@@ -187,7 +226,7 @@ impl super::Engine {
             let provider: Arc<dyn TableProvider> =
                 Arc::new(MemTable::try_new(t.schema, vec![t.batches]).map_err(super::df_err)?);
             self.session.register_table(&t.name, Arc::clone(&provider));
-            self.text_inputs.push((provider, t.input));
+            self.text_inputs.push((provider, t.inputs));
         }
         self.session
             .build_information_schema(|n| n.ends_with("__raw"))

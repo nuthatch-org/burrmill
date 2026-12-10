@@ -1142,7 +1142,7 @@ pub(super) fn few_rows(p: &Arc<dyn ExecutionPlan>) -> bool {
 }
 
 /// An operator that answers as many rows as its one input or fewer.
-fn passes_rows(p: &Arc<dyn ExecutionPlan>) -> bool {
+pub(super) fn passes_rows(p: &Arc<dyn ExecutionPlan>) -> bool {
     use datafusion_physical_plan::coalesce_partitions::CoalescePartitionsExec;
     use datafusion_physical_plan::filter::FilterExec;
     use datafusion_physical_plan::projection::ProjectionExec;
