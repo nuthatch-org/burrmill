@@ -1,1 +1,0 @@
-- A semi or anti join on a key with a `<>` beside it, as TPC-H Q21's `EXISTS` and `NOT EXISTS` are, joins each key's smallest and largest value instead of every row when the key is in order in the files, the build side is too large for a hash join and a spill directory is set. Q21 at SF10 no longer sorts and spills for it.
