@@ -85,6 +85,7 @@ mod havinggroups;
 mod host;
 mod intervals;
 mod joinedgroups;
+mod joinedpredicates;
 mod joinfilters;
 mod lastnonnull;
 mod lists;

@@ -790,6 +790,8 @@ impl MiniSession {
                         // Once the filters are down and the joins are joins, so it can tell a
                         // filtered dimension; the next pass pushes projections into its semi join.
                         Arc::new(super::transitivekeys::TransitiveKeys),
+                        // Once the joins are joins; the next pass pushes its projections down.
+                        Arc::new(super::joinedpredicates::JoinedPredicates),
                         Arc::new(super::bound::BoundValues(Arc::clone(&limits))),
                         // Once the constants are folded, which leaves the timestamp it reads.
                         Arc::new(super::datebounds::DateBounds),
