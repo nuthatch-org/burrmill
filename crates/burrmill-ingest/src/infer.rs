@@ -204,9 +204,19 @@ impl ColumnTally {
         }
         // A cell votes only for a mark it can be read under alone: `1,5` and `1.234,56` say comma,
         // `1.234` and `1,234` say nothing, and `items 1,2,3` is not a number at all.
-        let fixed = classify_fixed(cell);
         let point = parse_number(cell, Locale::Point);
-        let comma = parse_number(cell, Locale::Comma);
+        // A cell that reads as a number under the point is none of a boolean, timestamp or date,
+        // which need a letter, a `-` or `:`, or two points.
+        let fixed = if point.is_some() {
+            None
+        } else {
+            classify_fixed(cell)
+        };
+        let comma = if comma_may_read(cell) {
+            parse_number(cell, Locale::Comma)
+        } else {
+            None
+        };
         match (point.is_some(), comma.is_some()) {
             (true, true) => self.votes.ambiguous += 1,
             (true, false) => self.votes.point += 1,
@@ -902,6 +912,53 @@ fn classify_fixed(cell: &str) -> Option<Kind> {
     None
 }
 
+/// False where `cell` cannot read as a number under the comma locale. A cell with no comma reads
+/// there only as an integer grouped by points, so its last group, after its last point, is of
+/// three digits; `17.00` and `33078.94` are not, and need not be parsed to say so.
+#[inline]
+fn comma_may_read(cell: &str) -> bool {
+    let b = cell.as_bytes();
+    if b.contains(&b',') {
+        return true;
+    }
+    match b.iter().rposition(|&c| c == b'.') {
+        Some(dot) => b.len() - dot - 1 == 3,
+        None => true,
+    }
+}
+
+/// A number's digits as they are read: in a `u64` for the first 18, which every cell of an ordinary
+/// column fits in, and in an `i128` only past them, as `i128` multiplication is the dearer.
+#[derive(Default)]
+struct Digits {
+    n: usize,
+    small: u64,
+    wide: i128,
+}
+
+impl Digits {
+    #[inline(always)]
+    fn push(&mut self, d: u8) {
+        if self.n < 18 {
+            self.small = self.small * 10 + u64::from(d);
+        } else {
+            if self.n == 18 {
+                self.wide = i128::from(self.small);
+            }
+            self.wide = self.wide * 10 + i128::from(d);
+        }
+        self.n += 1;
+    }
+
+    fn value(&self) -> i128 {
+        if self.n <= 18 {
+            i128::from(self.small)
+        } else {
+            self.wide
+        }
+    }
+}
+
 /// The number `cell` reads as under `locale`, without allocating: `parse_number_reference` is the
 /// same rule written plainly.
 fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
@@ -918,7 +975,7 @@ fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
     if !s.first()?.is_ascii_digit() {
         return None;
     }
-    let mut unscaled: i128 = 0;
+    let mut acc = Digits::default();
     let mut digits = 0usize;
     let mut i = 0;
     // Digits since the last grouping mark, and whether the groups so far are of three.
@@ -931,7 +988,7 @@ fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
             if digits > 38 {
                 return None;
             }
-            unscaled = unscaled * 10 + i128::from(c - b'0');
+            acc.push(c - b'0');
             run += 1;
         } else if c == group {
             let fits = if grouped {
@@ -966,10 +1023,11 @@ fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
             if digits > 38 {
                 return None;
             }
-            unscaled = unscaled * 10 + i128::from(c - b'0');
+            acc.push(c - b'0');
             scale += 1;
         }
     }
+    let mut unscaled = acc.value();
     if neg {
         unscaled = -unscaled;
     }
@@ -995,7 +1053,10 @@ fn parse_date(cell: &str) -> Option<i32> {
     if let Some(days) = parse_iso_date(cell) {
         return Some(days);
     }
-    // DD.MM.YYYY, the form Bulgarian exports use.
+    // DD.MM.YYYY, the form Bulgarian exports use: two dots, which `33078.94` and `1.5` lack.
+    if cell.bytes().filter(|&b| b == b'.').count() != 2 {
+        return None;
+    }
     let mut parts = cell.split('.');
     let d: i32 = parts.next()?.parse().ok()?;
     let m: i32 = parts.next()?.parse().ok()?;
@@ -1262,6 +1323,72 @@ mod tests {
                     "{cell:?} under {locale:?}"
                 );
             }
+        }
+    }
+
+    fn key(k: Kind) -> String {
+        match k {
+            Kind::Empty => "empty".into(),
+            Kind::Bool(v) => format!("bool {v}"),
+            Kind::Int(v) => format!("int {v}"),
+            Kind::Decimal { unscaled, scale } => format!("dec {unscaled} {scale}"),
+            Kind::Date(v) => format!("date {v}"),
+            Kind::Timestamp(v) => format!("ts {v}"),
+            Kind::Text => "text".into(),
+        }
+    }
+
+    #[test]
+    fn a_cell_with_a_mark_reads_as_it_did_before_the_shortcuts() {
+        let alphabet = [
+            "1", "0", "9", ".", ",", "-", ":", "T", " ", "x", "123", "2024",
+        ];
+        let mut cells = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..5 {
+            let mut next = Vec::new();
+            for s in &frontier {
+                for a in alphabet {
+                    next.push(format!("{s}{a}"));
+                }
+            }
+            cells.extend(next.iter().cloned());
+            frontier = next;
+        }
+        for c in [
+            "17.00",
+            "33078.94",
+            "1.234",
+            "12.345.678",
+            "01.02.2024",
+            "1.1.2024",
+            "31.12.2024",
+            "2024-01-01 10:00:00.123",
+            "2024-01-01T10:00:00.5",
+            "1,5",
+            "1.234,56",
+            "1,234.56",
+            "true",
+            "No",
+            "-0.5",
+            "+1.250",
+        ] {
+            cells.push(c.to_string());
+        }
+        for cell in &cells {
+            let cell = trim(cell);
+            if cell.is_empty() || !cell.bytes().any(|b| b == b'.' || b == b',') {
+                continue;
+            }
+            let fixed = classify_fixed(cell);
+            let point = fixed
+                .or(parse_number(cell, Locale::Point))
+                .unwrap_or(Kind::Text);
+            let comma = fixed
+                .or(parse_number(cell, Locale::Comma))
+                .unwrap_or(Kind::Text);
+            let (p, c) = ColumnTally::default().observe(cell);
+            assert_eq!((key(p), key(c)), (key(point), key(comma)), "{cell:?}");
         }
     }
 }
