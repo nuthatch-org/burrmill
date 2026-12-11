@@ -234,7 +234,7 @@ fn a_malformed_or_oversized_file_is_refused_with_where() {
     assert_eq!(code, 1);
     assert!(
         err.contains(
-            "bad.csv: refused at row 2, column 3 (c): 2 fields where the widest row has 3"
+            "bad.csv: refused at row 2, column 3 (c): 2 fields where the other rows have 3"
         ),
         "{err}"
     );
@@ -600,5 +600,57 @@ fn json_on_stdout_ends_with_a_newline_and_a_file_does_not() {
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "[{\"id\":0},{\"id\":1}]"
+    );
+}
+
+#[test]
+fn an_all_text_csv_has_a_header_unless_said_not_to() {
+    let t = tempfile::tempdir().unwrap();
+    let csv = text(t.path(), "people.csv", "name,city\nann,sofia\nbob,varna\n");
+    let (code, out, err) = burrmill(&["q", "SELECT name FROM people", &csv]);
+    assert_eq!((code, out.as_str()), (0, "name\nann\nbob\n"), "{err}");
+    let (code, out, _) = burrmill(&["q", "SELECT * FROM people", &csv, "--no-header"]);
+    assert_eq!(code, 0);
+    assert_eq!(out, "column_1,column_2\nname,city\nann,sofia\nbob,varna\n");
+
+    let spaced = text(t.path(), "spaced.csv", "full name,city\nann,sofia\n");
+    let (code, out, _) = burrmill(&["q", "SELECT * FROM spaced", &spaced]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "column_1,column_2\nfull name,city\nann,sofia\n")
+    );
+    let (code, out, _) = burrmill(&["q", "SELECT * FROM spaced", &spaced, "--header"]);
+    assert_eq!((code, out.as_str()), (0, "full name,city\nann,sofia\n"));
+}
+
+#[test]
+fn a_bad_cell_in_a_short_csv_and_a_long_row_are_refused_at_their_row() {
+    let t = tempfile::tempdir().unwrap();
+    let bad = text(
+        t.path(),
+        "badtype.csv",
+        "who,amount\nann,10\nbob,5\ncy,3\ndee,x\n",
+    );
+    let (code, _, err) = burrmill(&["q", "SELECT * FROM badtype", &bad]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("refused at row 4, column 2 (amount): not a INTEGER"),
+        "{err}"
+    );
+    let mut long = String::from("who,amount\n");
+    for i in 1..=100 {
+        long.push_str(&if i == 50 {
+            format!("p{i},{i},extra\n")
+        } else {
+            format!("p{i},{i}\n")
+        });
+    }
+    let long = text(t.path(), "long100.csv", &long);
+    let (code, _, err) = burrmill(&["q", "SELECT COUNT(*) FROM long100", &long]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("long100.csv: refused at row 50, column 3 (column_3): 3 fields where the other rows have 2")
+            && !err.contains("more"),
+        "{err}"
     );
 }

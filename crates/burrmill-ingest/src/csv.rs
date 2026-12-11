@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use arrow::array::RecordBatch;
 
+use crate::Header;
 use crate::budget::{Budget, BudgetUse};
 use crate::error::Result;
 use crate::infer::{self, BatchBuilder, Cells, ColumnTally, Issues, Plan};
@@ -384,6 +385,8 @@ struct Counted {
     start: usize,
     walked: Walked,
     width: usize,
+    /// How many rows have each width.
+    widths: Vec<(usize, u64)>,
     /// The chunk's first non-blank row, which is not in `tallies`: the file's may be its header.
     first: Option<Vec<String>>,
     tallies: Vec<ColumnTally>,
@@ -397,6 +400,7 @@ struct Guess<'a> {
     plan: Plan,
     header: bool,
     width: usize,
+    expected: usize,
     /// Rows and each column's bytes per byte of text, for a builder's capacity.
     rows_per_byte: f64,
     bytes_per_byte: Vec<f64>,
@@ -413,6 +417,8 @@ fn count(
     guess: Option<&Guess>,
 ) -> (usize, std::result::Result<Counted, Failed>) {
     let mut width = 0;
+    let mut widths: Vec<(usize, u64)> = Vec::new();
+    let mut last = 0;
     let mut first = None;
     let mut tallies = Vec::new();
     let guess = guess.filter(|g| g.held.load(Ordering::Relaxed) <= g.room);
@@ -424,6 +430,16 @@ fn count(
     let walked = p.chunk(start, stop, clock, |row, at| {
         let Some(at) = at else { return };
         width = width.max(row.len());
+        if widths.get(last).is_none_or(|w| w.0 != row.len()) {
+            last = widths
+                .iter()
+                .position(|w| w.0 == row.len())
+                .unwrap_or_else(|| {
+                    widths.push((row.len(), 0));
+                    widths.len() - 1
+                });
+        }
+        widths[last].1 += 1;
         if at == 0 {
             first = Some((0..row.len()).map(|i| row.cell(i).to_string()).collect());
             if let Some(b) = &mut builder {
@@ -448,6 +464,7 @@ fn count(
         start,
         walked,
         width,
+        widths,
         first,
         tallies,
         built,
@@ -455,10 +472,33 @@ fn count(
     (start, counted)
 }
 
+/// The width a row should have: a header's, else the width most rows have, the smaller where two
+/// tie. A row of another width is ragged.
+fn common_width<'a>(
+    header: Option<&Vec<String>>,
+    chunks: impl Iterator<Item = &'a [(usize, u64)]>,
+) -> usize {
+    if let Some(h) = header {
+        return h.len();
+    }
+    let mut all: Vec<(usize, u64)> = Vec::new();
+    for w in chunks.flatten() {
+        match all.iter_mut().find(|a| a.0 == w.0) {
+            Some(a) => a.1 += w.1,
+            None => all.push(*w),
+        }
+    }
+    all.iter()
+        .max_by_key(|(w, n)| (*n, std::cmp::Reverse(*w)))
+        .map_or(0, |a| a.0)
+}
+
 /// The text as one CSV table under `dialect`. `memory` is what is held already, the text.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
     text: &str,
     dialect: Dialect,
+    header: Header,
     budget: &Budget,
     memory: u64,
     bytes_read: u64,
@@ -468,6 +508,7 @@ pub(crate) fn read(
     read_in(
         text,
         dialect,
+        header,
         budget,
         memory,
         bytes_read,
@@ -484,9 +525,14 @@ fn settle(
     rows: u64,
     width: usize,
     locale: crate::sniff::Locale,
+    mode: Header,
 ) -> (bool, Vec<String>, Vec<ColumnTally>) {
     rest.resize_with(width, ColumnTally::default);
-    let header = first.is_some_and(|f| infer::is_header(f, &rest, rows - 1, locale));
+    let header = match mode {
+        Header::Yes => first.is_some(),
+        Header::No => false,
+        Header::Auto => first.is_some_and(|f| infer::is_header(f, &rest, rows - 1, locale)),
+    };
     if !header && let Some(row) = first {
         infer::tally_row(&mut rest, row);
     }
@@ -498,6 +544,7 @@ fn settle(
 fn read_in(
     text: &str,
     dialect: Dialect,
+    mode: Header,
     budget: &Budget,
     memory: u64,
     bytes_read: u64,
@@ -537,14 +584,22 @@ fn read_in(
             c.walked.rows,
             c.width,
             dialect.locale,
+            mode,
         );
         let rows = c.walked.rows - u64::from(header);
-        let plan = Plan::new(names, &tallies, rows, dialect.locale, None).widened();
+        let expected = common_width(
+            c.first.as_ref().filter(|_| header),
+            std::iter::once(c.widths.as_slice()),
+        );
+        let plan = Plan::new(names, &tallies, rows, dialect.locale, None)
+            .widened()
+            .expecting(expected);
         let len = c.walked.end.max(1) as f64;
         Guess {
             plan,
             header,
             width: c.width,
+            expected,
             rows_per_byte: rows as f64 / len,
             bytes_per_byte: tallies.iter().map(|t| t.bytes as f64 / len).collect(),
             held: &held,
@@ -604,16 +659,20 @@ fn read_in(
             }
         }
     }
-    let (header, names, tallies) = settle(first.as_ref(), rest, rows, width, dialect.locale);
+    let (header, names, tallies) = settle(first.as_ref(), rest, rows, width, dialect.locale, mode);
     let data_rows = rows - u64::from(header);
     if data_rows > budget.max_rows {
         return Err(budget.breach("max_rows", budget.max_rows, data_rows));
     }
-    let plan = Plan::new(names, &tallies, data_rows, dialect.locale, None);
+    let expected = common_width(
+        first.as_ref().filter(|_| header),
+        chunks.iter().map(|c| c.widths.as_slice()),
+    );
+    let plan = Plan::new(names, &tallies, data_rows, dialect.locale, None).expecting(expected);
     // What was built under the guess stands where the guess was the file's plan.
-    let guessed_right = guess
-        .as_ref()
-        .is_some_and(|g| g.header == header && g.width == width && g.plan.reads_as(&plan));
+    let guessed_right = guess.as_ref().is_some_and(|g| {
+        g.header == header && g.width == width && g.expected == expected && g.plan.reads_as(&plan)
+    });
     if !guessed_right {
         for c in &mut chunks {
             c.built = None;
@@ -745,6 +804,7 @@ mod tests {
         let (batches, mut report) = read_in(
             text,
             dialect,
+            Header::Auto,
             &budget,
             text.len() as u64,
             text.len() as u64,
@@ -775,6 +835,9 @@ mod tests {
         "a,b\n1,\"open\n2,3\n4,5",
         "a,b\n1,\"x\"y\n2, \"z\" \n",
         "just,names\nalso,text\n",
+        "who,amount\nann,10\nbob,5,9\ncy,3\nann,7\n",
+        "1,2\n3,4,5\n6,7\n8,9\n10,11,12,13\n",
+        "who,amount\nann,10\nbob,5\ncy,3\ndee,x\n",
         "1,2\n3,4\n",
         "h\n",
         "",

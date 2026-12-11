@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
-//!                [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
+//!                [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
 //! burrmill verify RECEIPT [NAME=]PATH... [--threads N] [--memory BYTES]
 //! burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--threads N] [--memory BYTES]
 //! ```
@@ -28,13 +28,15 @@ mod shell;
 
 const USAGE: &str = "usage:
   burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
-                 [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
-  burrmill verify RECEIPT [NAME=]PATH... [--threads N] [--memory BYTES]
-  burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--threads N] [--memory BYTES]
+                 [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
+  burrmill verify RECEIPT [NAME=]PATH... [--header | --no-header] [--threads N] [--memory BYTES]
+  burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--header | --no-header]
+                 [--threads N] [--memory BYTES]
                  a shell over the tables; .help in it lists its commands
 
 A PATH is a Parquet file or directory, a nest, or a .csv, .json, .ndjson or .jsonl file.
-CSV and JSON are read into memory, out of --memory.";
+CSV and JSON are read into memory, out of --memory. A CSV's header is found from the file;
+--header and --no-header say it has one or has none.";
 
 #[derive(Debug, Default)]
 struct Args {
@@ -48,6 +50,8 @@ struct Args {
     out: Option<PathBuf>,
     threads: Option<usize>,
     memory: Option<usize>,
+    /// `--header` or `--no-header`: whether a CSV's first row is its header; unset to decide.
+    header: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -71,6 +75,8 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--strict" => a.strict = true,
+            "--header" => a.header = Some(true),
+            "--no-header" => a.header = Some(false),
             "--deterministic" => a.deterministic = true,
             "--receipt" => a.receipt = Some(value(&mut it, x)?.into()),
             "--out" | "-o" => a.out = Some(value(&mut it, x)?.into()),
@@ -270,9 +276,12 @@ fn budget(a: &Args) -> Budget {
 }
 
 fn engine(a: &Args) -> Result<Engine, String> {
-    let e = tables(Engine::builder().budget(budget(a)), &a.paths)?
-        .open()
-        .map_err(|e| e.to_string())?;
+    let e = tables(
+        Engine::builder().budget(budget(a)).csv_header(a.header),
+        &a.paths,
+    )?
+    .open()
+    .map_err(|e| e.to_string())?;
     e.set_strict_decimals(a.strict);
     e.set_deterministic(a.deterministic);
     Ok(e)
@@ -390,6 +399,8 @@ fn parse_shell(argv: &[String]) -> Result<Args, String> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--strict" => a.strict = true,
+            "--header" => a.header = Some(true),
+            "--no-header" => a.header = Some(false),
             "--deterministic" => a.deterministic = true,
             "--threads" => a.threads = Some(value(&mut it, x)?.parse().map_err(|_| "--threads N")?),
             "--memory" => {

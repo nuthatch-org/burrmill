@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
-use burrmill_ingest::{BudgetBreach, FormatHint, IngestError, Issue, Table};
+use burrmill_ingest::{BudgetBreach, FormatHint, Header, IngestError, Issue, Table};
 use datafusion_catalog::{MemTable, TableProvider};
 use sha2::{Digest, Sha256};
 
@@ -61,6 +61,7 @@ pub(super) fn read(
     format: TextFormat,
     memory: Option<u64>,
     threads: usize,
+    header: Option<bool>,
 ) -> Result<TextTable> {
     let shown = path.display();
     let io = |e: std::io::Error| BurrmillError::Substrate(format!("{shown}: {e}"));
@@ -100,7 +101,13 @@ pub(super) fn read(
     let (sha, table) = std::thread::scope(|s| {
         let hasher = (threads > 1).then(|| s.spawn(|| Sha256::digest(&raw)));
         let parsers = if hasher.is_some() { threads - 1 } else { 1 };
-        let table = burrmill_ingest::ingest_parallel(&raw, format.hint(), &budget, parsers);
+        let header = match header {
+            None => Header::Auto,
+            Some(true) => Header::Yes,
+            Some(false) => Header::No,
+        };
+        let table =
+            burrmill_ingest::ingest_parallel_with(&raw, format.hint(), &budget, parsers, header);
         let sha = match hasher {
             Some(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             None => Sha256::digest(&raw),
@@ -140,11 +147,12 @@ pub(super) fn read_many(
     format: TextFormat,
     memory: Option<u64>,
     threads: usize,
+    header: Option<bool>,
 ) -> Result<TextTable> {
     let mut left = memory;
     let mut all: Option<TextTable> = None;
     for path in paths {
-        let t = read(path, name, format, left, threads)?;
+        let t = read(path, name, format, left, threads, header)?;
         left = left.map(|m| m.saturating_sub(t.held));
         match all.as_mut() {
             None => all = Some(t),
@@ -179,7 +187,7 @@ fn refused(path: &Path, e: IngestError) -> BurrmillError {
     }
 }
 
-/// Refused at the first row the reader flagged: a short row, a quote never closed, or a cell its
+/// Refused at the first row the reader flagged: a short or long row, a quote never closed, or a cell its
 /// column's type does not read. Rows count from 1 after the header.
 fn clean(path: &Path, table: &Table) -> Result<()> {
     let report = table.report();
@@ -196,7 +204,7 @@ fn clean(path: &Path, table: &Table) -> Result<()> {
     };
     let why = match (&first.reason, column) {
         (Issue::Ragged { expected, got }, _) => {
-            format!("{got} fields where the widest row has {expected}")
+            format!("{got} fields where the other rows have {expected}")
         }
         (Issue::UnclosedQuote, _) => "a quote that is not closed".to_string(),
         (Issue::TypeMismatch, Some(i)) => format!(

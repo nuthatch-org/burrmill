@@ -99,8 +99,8 @@ as JSON (an array of objects, or one object after another), by the tab's reader,
 typed as the tab types it. Such a file is held in memory, out of `--memory`, a JSON file up to
 1 GiB. A CSV is read on `--threads`, a batch every 4 MiB: a 1 GB CSV reads in 1.4 to 1.9 s on 8
 threads at the default `--memory`, where DuckDB 2.0.1's `read_csv` takes 0.8 to 1.1 s, on a busy
-machine ([docs/bench/csv-ingest.md](docs/bench/csv-ingest.md)). A short row, a quote never closed, a cell
-its column's type does not read, or JSON that does not parse is refused at its row (from 1, after the header) or line, and column. A receipt names the file
+machine ([docs/bench/csv-ingest.md](docs/bench/csv-ingest.md)). A short or long row, a quote never closed, a cell
+its column's type does not read, or JSON that does not parse is refused at its row (from 1, after the header) or line, and column. A CSV's first row is its header when a column under it is not text, or when every cell in it is a plain identifier (letters, digits and `_`, no repeats) over text; `--header` and `--no-header` say which, as DuckDB's `header=` does. A receipt names the file
 by its bytes, as it does a Parquet file. Directories are still read for Parquet only. The browser tab's reader refuses a Parquet file with a
 list or map column; `burrmill` over a Parquet file reads such columns.
 

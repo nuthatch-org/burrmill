@@ -127,7 +127,11 @@ impl Tally {
         let n = self.non_empty as f64;
         let (bools, ints, decs, dates, stamps) =
             (self.bools, self.ints, self.decs, self.dates, self.stamps);
-        let ok = |matched: u64| matched as f64 / n >= TYPE_CONFIDENCE;
+        // A single cell that does not read keeps the type when two or more do: a short file's bad
+        // cell is then refused at its row, as a long file's is (#569).
+        let ok = |matched: u64| {
+            matched as f64 / n >= TYPE_CONFIDENCE || (matched >= 2 && self.non_empty - matched == 1)
+        };
 
         if ok(bools) && ints == 0 && decs == 0 {
             return (InferredType::Boolean, bools);
@@ -248,9 +252,11 @@ pub(crate) fn tally_row(tallies: &mut Vec<ColumnTally>, row: &impl Cells) {
     }
 }
 
-/// Names over a column that is not text. Text over text (`Ivan,Petrov` / `Maria,Ivanova`) cannot
-/// be told from data, and a value taken as a name would leave in the schema. `rest` is every row
-/// after the first, of which there are `rows_after`.
+/// Names over a column that is not text, or text over text where every first-row cell is a valid
+/// identifier and none repeats (#569). Text over text cannot be told from data by its shape
+/// (`Ivan,Petrov` / `Maria,Ivanova` is read as a header, which `--no-header` overrides); a name
+/// that is not an identifier (`Ivan Petrov`, `a@b.c`) keeps the first row as data. `rest` is every
+/// row after the first, of which there are `rows_after`.
 pub(crate) fn is_header(
     first: &[String],
     rest: &[ColumnTally],
@@ -263,12 +269,33 @@ pub(crate) fn is_header(
     if !first.iter().all(|c| c.is_empty() || is_name(c, locale)) {
         return false;
     }
-    first.iter().enumerate().any(|(i, cell)| {
-        !cell.is_empty()
-            && rest
-                .get(i)
-                .is_some_and(|t| !matches!(t.under(locale).choose().0, InferredType::Text))
-    })
+    let typed = |t: &ColumnTally| !matches!(t.under(locale).choose().0, InferredType::Text);
+    let under_a_name = first
+        .iter()
+        .enumerate()
+        .any(|(i, cell)| !cell.is_empty() && rest.get(i).is_some_and(typed));
+    under_a_name || (!rest.iter().any(typed) && all_identifiers(first))
+}
+
+/// Every cell a letter or `_` and then letters, digits or `_`, and no two the same ignoring case.
+fn all_identifiers(first: &[String]) -> bool {
+    let ident = |c: &str| {
+        let mut chars = c.chars();
+        chars.next().is_some_and(|f| f.is_alphabetic() || f == '_')
+            && chars.all(|c| c.is_alphanumeric() || c == '_')
+    };
+    let mut seen: Vec<String> = Vec::with_capacity(first.len());
+    for cell in first {
+        if !ident(cell) {
+            return false;
+        }
+        let lower = cell.to_lowercase();
+        if seen.contains(&lower) {
+            return false;
+        }
+        seen.push(lower);
+    }
+    !first.is_empty()
 }
 
 fn is_name(cell: &str, locale: Locale) -> bool {
@@ -317,6 +344,9 @@ pub(crate) struct Plan {
     pub schema: SchemaRef,
     /// The file's decimal mark, as the report gives it.
     pub locale: Locale,
+    /// The width a CSV row should have, the most common: a row of another is ragged. Without a
+    /// say it is the number of columns.
+    expected: usize,
 }
 
 impl Plan {
@@ -370,13 +400,21 @@ impl Plan {
             });
             locales.push(column_locale.unwrap_or(locale));
         }
+        let names_len = names.len();
         Self {
             names,
             schema: schema(&columns),
             columns,
             locales,
             locale,
+            expected: names_len,
         }
+    }
+
+    /// As this, with rows of `width` fields expected, though a wider row may widen the table.
+    pub fn expecting(mut self, width: usize) -> Self {
+        self.expected = width;
+        self
     }
 
     /// As this, with every decimal at precision 38: a batch built under it holds the same values
@@ -747,9 +785,9 @@ impl<'a> BatchBuilder<'a> {
             };
             let reason = if !fits {
                 Issue::TypeMismatch
-            } else if i == len && self.ragged {
+            } else if self.ragged && len != self.plan.expected && i == len.min(self.plan.expected) {
                 Issue::Ragged {
-                    expected: self.plan.columns.len(),
+                    expected: self.plan.expected,
                     got: len,
                 }
             } else {
