@@ -2,7 +2,7 @@
 # CI fails if any directory's wrong count rises or its pass count falls; regenerate with
 # docs/bench/sqllogictest.sh --update.
 directory	pass	refused	wrong	error	skipped
-aggregate	887	916	1	67	1657
+aggregate	888	916	1	66	1657
 alter	170	16	0	2	1448
 attach	2	4	0	0	1657
 binder	155	29	19	74	175
@@ -15,7 +15,7 @@ constraints	112	0	0	0	830
 copy	219	611	0	92	6205
 copy_database	0	0	0	0	169
 create	20	2	0	1	154
-cte	344	161	0	28	986
+cte	346	160	0	27	986
 delete	63	1	0	0	337
 detailed_profiler	8	1	0	0	5
 error	60	8	10	35	50
@@ -40,12 +40,12 @@ order	103	25	1	16	214
 ordinality	4	6	0	0	16
 overflow	94	14	2	62	13
 parallelism	31	5	1	1	131
-parser	224	178	1	146	584
+parser	225	177	1	146	584
 peg_parser	62	13	2	64	477
 pg_catalog	5	19	0	24	99
 pivot	98	145	0	56	64
 pragma	17	10	0	2	1028
-prepared	22	0	0	1	666
+prepared	23	0	0	0	666
 profiling	0	0	0	0	42
 progress	1	0	0	0	60
 projection	136	22	8	103	54
@@ -56,7 +56,7 @@ select	17	4	2	30	53
 serialization	25	6	0	2	20
 setops	159	18	3	11	195
 settings	15	39	0	7	638
-show_select	22	22	0	37	71
+show_select	31	12	1	37	71
 sql_export	453	310	3	38	1649
 storage	53	28	0	3	6740
 storage_version	0	0	0	0	19
@@ -68,7 +68,7 @@ tpcds	0	0	0	0	50
 tpch	0	0	0	0	51
 transactions	41	2	0	0	1194
 trigger	50	0	0	0	1639
-types	2757	1430	23	784	3431
+types	2757	1431	23	783	3431
 unnest	2	0	0	0	0
 update	85	4	0	0	564
 upsert	80	1	0	6	497
