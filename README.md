@@ -81,6 +81,8 @@ is `my`. `NAME=PATH` picks the name yourself. The same answer, from Parquet, wit
 `verify` prints `verified: ` and the statement. Write a Parquet file's path with a directory part
 (`./my.parquet`, not `my.parquet`).
 
+Coming from DuckDB? [docs/coming-from-duckdb.md](docs/coming-from-duckdb.md) lists what changes.
+
 More forms:
 
     burrmill q "SELECT who, SUM(amount) FROM trades GROUP BY who" data/ --receipt r.json
