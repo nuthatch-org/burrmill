@@ -2395,19 +2395,37 @@ fn row_elements(e: &SqlExpr) -> Option<Vec<SqlExpr>> {
     (v.len() >= 2).then_some(v)
 }
 
-/// `(a, b) op ANY (subquery)` and `op ALL`, `IN` and `NOT IN` among them, over a subquery of as many
-/// columns as the row has, as DuckDB answers them: the row compared with each of the subquery's
-/// rows (equality column by column, the others in order), ANY true if any comparison is, ALL false
-/// if any is, and otherwise NULL if any comparison is NULL. DataFusion takes the subquery for one
-/// column and refuses it. A subquery whose columns cannot be counted here is left alone.
-fn row_quantified(
+/// `a op b` for two rows of the same width: equality column by column, the others in order.
+fn row_predicate(a: &[SqlExpr], op: &BinaryOperator, b: &[SqlExpr]) -> Option<SqlExpr> {
+    use BinaryOperator::*;
+    Some(match op {
+        Eq | NotEq => {
+            let eq = a
+                .iter()
+                .zip(b)
+                .map(|(x, y)| binop(x.clone(), Eq, y.clone()))
+                .reduce(|l, r| binop(l, And, r))?;
+            if matches!(op, Eq) {
+                eq
+            } else {
+                SqlExpr::UnaryOp {
+                    op: sq::UnaryOperator::Not,
+                    expr: Box::new(SqlExpr::Nested(Box::new(eq))),
+                }
+            }
+        }
+        Gt | Lt | GtEq | LtEq => tuple_cmp(a, b, op),
+        _ => return None,
+    })
+}
+
+/// The names `__bm_c1..` a subquery of as many columns as the row has is given, and the
+/// comparison of the row with a row of those columns, for [`row_quantified`] and [`row_filter`].
+fn row_comparison(
     left: &SqlExpr,
     op: &BinaryOperator,
     sub: &sq::Query,
-    any: bool,
-    negated: bool,
-) -> Option<SqlExpr> {
-    use BinaryOperator::*;
+) -> Option<(Vec<String>, SqlExpr)> {
     let a = row_elements(left)?;
     let sq::SetExpr::Select(sel) = sub.body.as_ref() else {
         return None;
@@ -2430,25 +2448,209 @@ fn row_quantified(
         .iter()
         .map(|c| SqlExpr::Identifier(sq::Ident::new(c.as_str())))
         .collect();
-    let p = match op {
-        Eq | NotEq => {
-            let eq = a
-                .iter()
-                .zip(&b)
-                .map(|(x, y)| binop(x.clone(), Eq, y.clone()))
-                .reduce(|l, r| binop(l, And, r))?;
-            if matches!(op, Eq) {
-                eq
+    let p = row_predicate(&a, op, &b)?;
+    Some((cols, p))
+}
+
+/// A row `IN`, `ANY` or `ALL` over a subquery that is a condition of its own in a `WHERE`, with the
+/// row's columns on the left: `EXISTS` of the subquery's rows that compare true (ANY, IN), or
+/// `NOT EXISTS` of those that do not compare true (ALL, NOT IN). Where only true keeps a row, that
+/// is the three-valued answer, NULLs on either side included, and the planner makes it a semi or
+/// anti join. The scalar subquery [`row_quantified`] makes reads the row's columns from outside,
+/// which the physical planner cannot run.
+fn row_filter(e: &mut SqlExpr) {
+    match e {
+        SqlExpr::BinaryOp {
+            left,
+            op: BinaryOperator::And,
+            right,
+        } => {
+            row_filter(left);
+            row_filter(right);
+        }
+        SqlExpr::Nested(inner) => row_filter(inner),
+        SqlExpr::InSubquery {
+            expr,
+            subquery,
+            negated,
+        } => {
+            let op = if *negated {
+                BinaryOperator::NotEq
             } else {
-                SqlExpr::UnaryOp {
-                    op: sq::UnaryOperator::Not,
-                    expr: Box::new(SqlExpr::Nested(Box::new(eq))),
-                }
+                BinaryOperator::Eq
+            };
+            if let Some(q) = row_exists(expr, &op, subquery, !*negated) {
+                *e = q;
             }
         }
-        Gt | Lt | GtEq | LtEq => tuple_cmp(&a, &b, op),
-        _ => return None,
+        SqlExpr::AnyOp {
+            left,
+            compare_op,
+            right,
+            ..
+        } => {
+            if let SqlExpr::Subquery(sub) = right.as_ref()
+                && let Some(q) = row_exists(left, compare_op, sub, true)
+            {
+                *e = q;
+            }
+        }
+        SqlExpr::AllOp {
+            left,
+            compare_op,
+            right,
+        } => {
+            if let SqlExpr::Subquery(sub) = right.as_ref()
+                && let Some(q) = row_exists(left, compare_op, sub, false)
+            {
+                *e = q;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn row_exists(left: &SqlExpr, op: &BinaryOperator, sub: &sq::Query, any: bool) -> Option<SqlExpr> {
+    let (cols, p) = row_comparison(left, op, sub)?;
+    let wrapped = if any {
+        format!(
+            "EXISTS (SELECT 1 FROM ({sub}) AS __bm_row({cols}) WHERE {p})",
+            cols = cols.join(", ")
+        )
+    } else {
+        format!(
+            "NOT EXISTS (SELECT 1 FROM ({sub}) AS __bm_row({cols}) WHERE ({p}) IS NOT TRUE)",
+            cols = cols.join(", ")
+        )
     };
+    let parse = |sql: &str| {
+        sqlparser::parser::Parser::new(&Duck)
+            .try_with_sql(sql)
+            .ok()?
+            .parse_expr()
+            .ok()
+    };
+    // A subquery that reads the outer query's columns has them out of reach inside a derived
+    // table, so where it only selects columns, the comparison goes into its own WHERE.
+    if let Some(pushed) = pushed_into(left, op, sub, any) {
+        return parse(&pushed);
+    }
+    parse(&wrapped)
+}
+
+/// `EXISTS (SELECT 1 FROM ... WHERE <its own> AND <row compares>)` for a subquery that is a plain
+/// SELECT of columns, or the `NOT EXISTS` of the rows that do not compare true.
+fn pushed_into(left: &SqlExpr, op: &BinaryOperator, sub: &sq::Query, any: bool) -> Option<String> {
+    let a = row_elements(left)?;
+    let sq::SetExpr::Select(sel) = sub.body.as_ref() else {
+        return None;
+    };
+    let plain = sub.with.is_none()
+        && sub.order_by.is_none()
+        && sub.limit_clause.is_none()
+        && sub.fetch.is_none()
+        && sub.locks.is_empty()
+        && sel.distinct.is_none()
+        && sel.top.is_none()
+        && sel.into.is_none()
+        && sel.having.is_none()
+        && sel.qualify.is_none()
+        && sel.named_window.is_empty()
+        && matches!(&sel.group_by, sq::GroupByExpr::Expressions(g, m) if g.is_empty() && m.is_empty());
+    if !plain || sel.projection.len() != a.len() {
+        return None;
+    }
+    // The row now sits inside the subquery's scope, where a bare name or a qualifier its FROM
+    // also has would bind to the subquery's own column: only qualified outer names are safe.
+    let inside: Vec<String> = sel
+        .from
+        .iter()
+        .flat_map(|t| std::iter::once(&t.relation).chain(t.joins.iter().map(|j| &j.relation)))
+        .map(|r| match r {
+            sq::TableFactor::Table {
+                alias: Some(al), ..
+            }
+            | sq::TableFactor::Derived {
+                alias: Some(al), ..
+            } => Some(al.name.value.to_lowercase()),
+            sq::TableFactor::Table {
+                name, alias: None, ..
+            } => match name.0.last() {
+                Some(sq::ObjectNamePart::Identifier(i)) => Some(i.value.to_lowercase()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let mut safe = true;
+    for x in &a {
+        let _ = sq::visit_expressions(x, |e: &SqlExpr| {
+            match e {
+                SqlExpr::Value(_) => {}
+                SqlExpr::CompoundIdentifier(parts)
+                    if parts.len() >= 2 && !inside.contains(&parts[0].value.to_lowercase()) => {}
+                SqlExpr::BinaryOp { .. }
+                | SqlExpr::Nested(_)
+                | SqlExpr::Cast { .. }
+                | SqlExpr::UnaryOp { .. } => {}
+                _ => safe = false,
+            }
+            ControlFlow::<()>::Continue(())
+        });
+    }
+    if !safe {
+        return None;
+    }
+    // Columns and constants only: a call might be an aggregate, which the WHERE cannot hold.
+    let b = sel
+        .projection
+        .iter()
+        .map(|i| match i {
+            sq::SelectItem::UnnamedExpr(x) | sq::SelectItem::ExprWithAlias { expr: x, .. }
+                if matches!(
+                    x,
+                    SqlExpr::Identifier(_) | SqlExpr::CompoundIdentifier(_) | SqlExpr::Value(_)
+                ) =>
+            {
+                Some(x.clone())
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let p = row_predicate(&a, op, &b)?;
+    let mut inner = sel.as_ref().clone();
+    inner.projection = vec![sq::SelectItem::UnnamedExpr(SqlExpr::Value(
+        sq::Value::Number("1".into(), false).into(),
+    ))];
+    let cond = sqlparser::parser::Parser::new(&Duck)
+        .try_with_sql(&if any {
+            format!("({p})")
+        } else {
+            format!("(({p}) IS NOT TRUE)")
+        })
+        .ok()?
+        .parse_expr()
+        .ok()?;
+    inner.selection = Some(match inner.selection.take() {
+        Some(w) => binop(SqlExpr::Nested(Box::new(w)), BinaryOperator::And, cond),
+        None => cond,
+    });
+    Some(format!("{}EXISTS ({inner})", if any { "" } else { "NOT " }))
+}
+
+/// `(a, b) op ANY (subquery)` and `op ALL`, `IN` and `NOT IN` among them, over a subquery of as many
+/// columns as the row has, as DuckDB answers them: the row compared with each of the subquery's
+/// rows (equality column by column, the others in order), ANY true if any comparison is, ALL false
+/// if any is, and otherwise NULL if any comparison is NULL. DataFusion takes the subquery for one
+/// column and refuses it. A subquery whose columns cannot be counted here is left alone.
+fn row_quantified(
+    left: &SqlExpr,
+    op: &BinaryOperator,
+    sub: &sq::Query,
+    any: bool,
+    negated: bool,
+) -> Option<SqlExpr> {
+    let (cols, p) = row_comparison(left, op, sub)?;
     // A true comparison decides ANY, and a false one ALL.
     let (decisive, hit, miss) = if any {
         (format!("({p})"), "true", "false")
@@ -3412,6 +3614,9 @@ impl VisitorMut for Rewriter {
 
     fn pre_visit_select(&mut self, s: &mut sq::Select) -> ControlFlow<()> {
         self.counts.enter_select(s);
+        if let Some(w) = s.selection.as_mut() {
+            row_filter(w);
+        }
         match super::namedwindow::scope(s) {
             Ok(scope) => self.windows.push(scope),
             Err(why) => {
