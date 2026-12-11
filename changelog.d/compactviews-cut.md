@@ -1,1 +1,0 @@
-- The DataFusion path no longer compacts string views under a filter or a `count`/`sum`/`avg`/`min`/`max` aggregate, since those keep no batches. `CompactViewsExec` nodes across the 22 TPC-H plans go from 84 to 40 (`docs/bench/compactviews-cut.md`).
