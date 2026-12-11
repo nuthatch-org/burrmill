@@ -64,6 +64,8 @@ pub(super) struct DictionaryConjunct {
     /// `inner` over a batch of that column alone.
     local: Arc<dyn PhysicalExpr>,
     local_schema: SchemaRef,
+    /// Whether the answer can be null, as `inner` said over the strings.
+    nullable: bool,
 }
 
 impl DictionaryConjunct {
@@ -89,7 +91,13 @@ impl DictionaryConjunct {
             inner,
             local,
             local_schema,
+            nullable: true,
         })
+    }
+
+    fn with_nullable(mut self, nullable: bool) -> Self {
+        self.nullable = nullable;
+        self
     }
 
     fn on(&self, values: ArrayRef) -> Result<ArrayRef> {
@@ -124,7 +132,7 @@ impl PhysicalExpr for DictionaryConjunct {
         Ok(Arc::new(Field::new(
             "dictionary_conjunct",
             DataType::Boolean,
-            true,
+            self.nullable,
         )))
     }
 
@@ -168,7 +176,9 @@ impl PhysicalExpr for DictionaryConjunct {
         self: Arc<Self>,
         mut children: Vec<Arc<dyn PhysicalExpr>>,
     ) -> Result<Arc<dyn PhysicalExpr>> {
-        Ok(Arc::new(Self::new(children.pop().expect("one child"))?))
+        Ok(Arc::new(
+            Self::new(children.pop().expect("one child"))?.with_nullable(self.nullable),
+        ))
     }
 
     fn fmt_sql(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -379,7 +389,10 @@ fn rewrite_projection(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn E
         .map(|e| {
             Ok(if reads(&e.expr).iter().any(|i| columns.contains(i)) {
                 ProjectionExpr::new(
-                    Arc::new(DictionaryConjunct::new(Arc::clone(&e.expr))?) as _,
+                    Arc::new(
+                        DictionaryConjunct::new(Arc::clone(&e.expr))?
+                            .with_nullable(e.expr.nullable(&schema)?),
+                    ) as _,
                     e.alias.clone(),
                 )
             } else {
