@@ -1,0 +1,1 @@
+- CLI: `burrmill --version` / `-V` prints `burrmill X.Y.Z, datafusion N` (a receipt's `engine`); `--help` / `-h` print usage to stdout and exit 0; `--format json` to stdout ends with a newline. (#571, #572, #573)

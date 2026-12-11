@@ -62,7 +62,7 @@ mod buildside;
 mod cardinality;
 mod deterministic;
 mod receipt;
-pub use receipt::Receipt;
+pub use receipt::{Receipt, engine_version};
 mod datebounds;
 mod dictionary;
 mod distinct;

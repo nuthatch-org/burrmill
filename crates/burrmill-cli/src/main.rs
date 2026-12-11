@@ -352,6 +352,9 @@ fn run(a: &Args) -> Result<(), String> {
         None => {
             let mut out = std::io::BufWriter::new(std::io::stdout());
             write(a.format, &batches, &mut out)?;
+            if a.format == Format::Json && !batches.is_empty() {
+                out.write_all(b"\n").map_err(|x| x.to_string())?;
+            }
             out.flush().map_err(|x| x.to_string())
         }
     }
@@ -444,6 +447,10 @@ fn run_shell(a: &Args) -> ExitCode {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|x| x == "--version" || x == "-V") {
+        println!("{}", burrmill::engine_version());
+        return ExitCode::SUCCESS;
+    }
     let help = argv.iter().any(|x| x == "-h" || x == "--help");
     if !help && !matches!(command(&argv), Some("q" | "verify")) {
         return match parse_shell(&argv) {
@@ -457,6 +464,10 @@ fn main() -> ExitCode {
     let a = match parse(&argv) {
         Ok(a) => a,
         Err(m) => {
+            if m.is_empty() && help {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
             if !m.is_empty() {
                 eprintln!("burrmill: {m}");
             }

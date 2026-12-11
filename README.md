@@ -50,6 +50,9 @@ from the Releases page; on Windows that is the way. To build from source instead
     git clone https://github.com/nuthatch-org/burrmill && cd burrmill
     cargo install --path crates/burrmill-cli
 
+Either way, `burrmill --version` checks it is installed: it prints `burrmill X.Y.Z, datafusion N`, the
+same string a receipt records as its `engine`.
+
 **Over Parquet, CSV and JSON files:** `burrmill` is worth
 having for three things datafusion-cli and DuckDB do not do: `--strict` decimals, `--deterministic`
 answers, and `--receipt` for an answer anyone holding the same files can re-check with
@@ -109,7 +112,13 @@ Ctrl-C cancels the statement running and returns to the prompt; at the prompt it
 and Ctrl-D leaves. With stdin not a terminal, `burrmill data/ < script.sql` runs the script with no
 prompt, prints each answer, carries on past an error and exits 1 if there was one.
 
-**As a library:** `cargo add burrmill --features datafusion`, then
+**As a library:** the crates.io release is old (0.1.0), so depend on the release tag. In `Cargo.toml`:
+
+```toml
+burrmill = { git = "https://github.com/nuthatch-org/burrmill", tag = "v0.5.7", features = ["datafusion"] }
+```
+
+then
 
 ```rust
 use std::path::Path;
