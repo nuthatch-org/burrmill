@@ -143,10 +143,13 @@ pub(super) fn read(
 pub(super) static RANGE_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A file at least this long is read in ranges, each on a thread of its own.
+#[cfg(unix)]
 const RANGE_READ_MIN: u64 = 16 << 20;
 /// At most this many ranges: past it the threads contend for the page cache and the buffer's faults.
+#[cfg(unix)]
 const RANGE_THREADS: usize = 4;
 /// No range is shorter than this.
+#[cfg(unix)]
 const RANGE_MIN: u64 = 4 << 20;
 
 /// The `len` bytes of `file` read as ranges on up to `threads` threads, each into its own part of
