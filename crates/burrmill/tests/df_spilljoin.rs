@@ -189,7 +189,7 @@ fn another_value_of_the_key_joins_the_keys_smallest_and_largest() {
     let odd = 3 * (KEYS / 2);
     let budget = 32 << 20;
     assert!(std::fs::metadata(&file).unwrap().len() > budget as u64);
-    let e = engine_on(&file, budget, Some(&spill), 1);
+    let e = engine(&file, budget, Some(&spill));
     // The files are in key order, so the `<>` is put to each key's smallest and largest supplier.
     for sql in [EXISTS, NOT_EXISTS] {
         let p = plan(&e, sql);
@@ -242,7 +242,7 @@ fn a_join_building_on_groups_keeps_its_hash_join() {
         .parquet(&outer, "u")
         .budget(Budget {
             memory_bytes: 32 << 20,
-            threads: 1,
+            threads: 2,
             spill: Some((spill, 4 << 30)),
         })
         .open()

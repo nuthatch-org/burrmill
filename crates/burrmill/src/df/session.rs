@@ -363,11 +363,16 @@ impl MemoryPool for LendingSpillPool {
         // at least as large as a starting sort's merge reservation, on a reservation
         // still under that, may use what is actually free. A narrow sort's next 32 KiB
         // batch stays on the ordinary path and cannot nibble the reserve.
-        if borrows
-            && additional > available
-            && r.size() < REPLAY_BATCH
-            && additional >= REPLAY_BATCH
-        {
+        //
+        // The batches after the first are asked of a reservation that holds the one before, and
+        // may be narrow (a replay's rows are few columns). A refusal fails the statement with the
+        // other spillers holding the rest (tpq 098), so a reservation already holding something
+        // may reach into the reserve up to an eighth of it, and no further: a sixteenth of a pool
+        // is more than eight such reservations, and the loans above still stop short of it.
+        let replay_start = r.size() < REPLAY_BATCH && additional >= REPLAY_BATCH;
+        let replay_next = r.size() > 0
+            && r.size() + additional <= REPLAY_BATCH.min(self.pool_size / SPILL_RESERVE / 8);
+        if borrows && additional > available && (replay_start || replay_next) {
             available = self
                 .pool_size
                 .saturating_sub(s.spillable.saturating_add(s.unspillable));
@@ -1802,6 +1807,45 @@ mod lending_pool {
             "the table itself should be at the reserve wall"
         );
         table.new_empty().try_grow(batch).unwrap();
+    }
+
+    #[test]
+    fn a_replay_reads_a_small_batch_while_the_other_spillers_hold_the_pool() {
+        // Two partitions' final aggregates over 800,000 keys at 28 MB, with a repartition between
+        // them: one aggregate has spilled and replays; the others hold the pool to the reserve's
+        // wall. The replay's batch is narrower than a sort's merge reservation, and was refused
+        // (tpq 098).
+        let pool_size = 24 << 20;
+        let p = pool(pool_size);
+        let table = spiller(&p, "FinalHashAggregateStream[0]");
+        let other = spiller(&p, "FinalHashAggregateStream[1]");
+        let repartitions: Vec<_> = (0..4)
+            .map(|i| spiller(&p, &format!("RepartitionExec[{i}]")))
+            .collect();
+        table.try_grow(2 << 20).unwrap();
+        // The other aggregate borrows first, leaving a share free; the repartitions, which do not
+        // borrow, then fill that to the reserve's wall.
+        for r in [&other].into_iter().chain(&repartitions) {
+            while r.try_grow(64 << 10).is_ok() {}
+        }
+        // The table is spilled: its reservation is empty and its replay reads on a fresh one.
+        table.shrink(2 << 20);
+        // What it freed goes to the others at once, as the next batches they ask for.
+        for r in [&other].into_iter().chain(&repartitions) {
+            while r.try_grow(64 << 10).is_ok() {}
+        }
+        let replay = table.new_empty();
+        // Each batch is narrower than a sort's merge reservation. The first comes as a spiller
+        // holding nothing; the later are asked of one that holds the first.
+        let batch = 64 << 10;
+        assert!(batch < REPLAY_BATCH);
+        replay.try_grow(batch).unwrap();
+        for i in 0..8 {
+            replay
+                .try_grow(batch)
+                .unwrap_or_else(|e| panic!("batch {i}: {e}"));
+            replay.shrink(batch);
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- A replay's later small batches (a spiller's reservation under a sixteenth of the pool) may reach a bounded part of the reserve instead of being refused when other spillers hold the pool; df_spilljoin's two single-thread tests run on two threads again (#581).
