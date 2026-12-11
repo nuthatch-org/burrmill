@@ -654,3 +654,30 @@ fn a_bad_cell_in_a_short_csv_and_a_long_row_are_refused_at_their_row() {
         "{err}"
     );
 }
+
+#[test]
+fn refusals_say_what_to_do_instead() {
+    let t = tempfile::tempdir().unwrap();
+    let csv = text(t.path(), "big.csv", "a\n9223372036854775807\n1\n");
+    let (code, _, err) = burrmill(&["q", "SELECT a + 1 FROM big", &csv]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("overflow, refused"), "{err}");
+    assert!(err.contains("HUGEINT"), "{err}");
+
+    let (code, _, err) = burrmill(&["q", "SELECT [1, 2] AS l FROM big", &csv, "--format", "csv"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("--format json, parquet or arrow"), "{err}");
+}
+
+#[test]
+fn a_parquet_path_without_a_directory_part_opens() {
+    let t = tempfile::tempdir().unwrap();
+    write(&t.path().join("my.parquet"), 0, 3);
+    let o = Command::new(env!("CARGO_BIN_EXE_burrmill"))
+        .current_dir(t.path())
+        .args(["q", "SELECT COUNT(*) FROM my", "my.parquet"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stdout).contains('3'));
+}

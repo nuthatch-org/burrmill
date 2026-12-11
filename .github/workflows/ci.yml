@@ -342,3 +342,15 @@ jobs:
           cache-dependency-path: demo/package-lock.json
       - name: engine and browser tests
         run: yatr demo-test
+
+  # The README's first steps, as a stranger runs them: install.sh fetches the latest release,
+  # then scripts/quickstart.sh runs the CSV, Parquet, receipt and refusal steps against it.
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the latest release
+        run: sh install.sh
+      - name: README quickstart
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/quickstart.sh
