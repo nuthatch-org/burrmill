@@ -80,7 +80,7 @@ fn every_format_writes_what_it_reads() {
     let (_, json, _) = burrmill(&["q", sql, d.to_str().unwrap(), "--format", "json"]);
     assert_eq!(
         json,
-        r#"[{"id":0,"k":null},{"id":1,"k":"k1"},{"id":2,"k":"k2"}]"#
+        "[{\"id\":0,\"k\":null},{\"id\":1,\"k\":\"k1\"},{\"id\":2,\"k\":\"k2\"}]\n"
     );
     for (format, read) in [("parquet", true), ("arrow", false)] {
         let out = t.path().join(format!("out.{format}"));
@@ -146,7 +146,6 @@ fn strict_decimals_and_bad_arguments_are_refused() {
     assert!(err.contains("div("), "{err}");
     let (code, out, _) = burrmill(&["q", "SELECT 1 / 2 AS h", d.to_str().unwrap()]);
     assert_eq!((code, out.as_str()), (0, "h\n0.5\n"));
-    assert_eq!(burrmill(&["--help"]).0, 2);
     assert_eq!(
         burrmill(&["q", "SELECT 1", d.to_str().unwrap(), "--format", "xml"]).0,
         2
@@ -539,5 +538,67 @@ fn a_glob_of_mixed_formats_is_refused() {
     assert!(
         err.contains("m* matches files of more than one format"),
         "{err}"
+    );
+}
+
+#[test]
+fn version_prints_the_engine_string_a_receipt_carries() {
+    let t = data();
+    let d = t.path().join("data");
+    let receipt = t.path().join("r.json");
+    let (code, _, err) = burrmill(&[
+        "q",
+        "SELECT 1",
+        d.to_str().unwrap(),
+        "--receipt",
+        receipt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let text = std::fs::read_to_string(&receipt).unwrap();
+    let rest = text.split("\"engine\":\"").nth(1).expect(&text);
+    let engine = rest.split('"').next().unwrap();
+    assert!(engine.starts_with("burrmill "), "{engine}");
+    for flag in ["--version", "-V"] {
+        let (code, out, err) = burrmill(&[flag]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out, format!("{engine}\n"));
+    }
+}
+
+#[test]
+fn help_goes_to_stdout_and_a_usage_error_to_stderr() {
+    for args in [&["--help"][..], &["-h"], &["q", "--help"]] {
+        let (code, out, err) = burrmill(args);
+        assert_eq!(code, 0, "{args:?}");
+        assert!(out.starts_with("usage:"), "{args:?}: {out}");
+        assert_eq!(err, "");
+    }
+    let (code, out, err) = burrmill(&["q"]);
+    assert_eq!(code, 2);
+    assert_eq!(out, "");
+    assert!(err.contains("usage:"));
+}
+
+#[test]
+fn json_on_stdout_ends_with_a_newline_and_a_file_does_not() {
+    let t = data();
+    let d = t.path().join("data");
+    let sql = "SELECT id FROM trades ORDER BY id LIMIT 2";
+    let (_, out, _) = burrmill(&["q", sql, d.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(out, "[{\"id\":0},{\"id\":1}]\n");
+    let file = t.path().join("o.json");
+    let args = [
+        "q",
+        sql,
+        d.to_str().unwrap(),
+        "--format",
+        "json",
+        "--out",
+        file.to_str().unwrap(),
+    ];
+    assert_eq!(burrmill(&args).0, 0);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[{\"id\":0},{\"id\":1}]"
     );
 }
