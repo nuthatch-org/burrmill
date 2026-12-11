@@ -1068,7 +1068,10 @@ impl ScalarUDFImpl for CheckedBinary {
                     _ => numeric::neg(&arrays[0]),
                 }
                 .map_err(super::errors::arithmetic)
-                .and_then(|out| validate_precision(&out).map(|()| out))
+                .and_then(|out| {
+                    let out = positive_nan(out);
+                    validate_precision(&out).map(|()| out)
+                })
                 .map_err(|e| decimal_overflow(self.op, args.return_field.data_type(), e))?;
                 out
             }
@@ -1094,6 +1097,25 @@ impl ScalarUDFImpl for CheckedBinary {
         } else {
             Ok(ColumnarValue::Array(out))
         }
+    }
+}
+
+/// Negating a NaN flips its sign bit, and Arrow orders a NaN with it set below every number, where
+/// DuckDB has one NaN, the greatest. Gives each such NaN the sign bit back.
+fn positive_nan(a: ArrayRef) -> ArrayRef {
+    use arrow::array::{Float32Array, Float64Array};
+    use arrow::datatypes::{Float32Type, Float64Type};
+    if let Some(f) = a.as_any().downcast_ref::<Float64Array>() {
+        if f.values().iter().any(|v| v.is_nan()) {
+            return Arc::new(f.unary::<_, Float64Type>(|v| if v.is_nan() { f64::NAN } else { v }));
+        }
+        return a;
+    }
+    match a.as_any().downcast_ref::<Float32Array>() {
+        Some(f) if f.values().iter().any(|v| v.is_nan()) => {
+            Arc::new(f.unary::<_, Float32Type>(|v| if v.is_nan() { f32::NAN } else { v }))
+        }
+        _ => a,
     }
 }
 

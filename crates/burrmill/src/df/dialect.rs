@@ -1273,6 +1273,11 @@ fn output_columns(q: &sq::Query, known: &Known) -> Option<Vec<String>> {
 fn planned_name(e: &SqlExpr) -> String {
     match e {
         SqlExpr::Cast { expr, .. } | SqlExpr::Nested(expr) => planned_name(expr),
+        // A scalar subquery with a filter is `(<subquery>)` there, whatever it selects; one without
+        // is named for its column.
+        SqlExpr::Subquery(q) if matches!(q.body.as_ref(), sq::SetExpr::Select(s) if s.selection.is_some()) => {
+            "(<subquery>)".into()
+        }
         e => e.to_string(),
     }
 }
@@ -1281,6 +1286,17 @@ struct DedupeInner<'a>(&'a Known);
 
 impl VisitorMut for DedupeInner<'_> {
     type Break = ();
+    // A subquery in an expression never shows its names, so a repeat in it is suffixed as DataFusion
+    // needs (`EXISTS (SELECT 1, 1 EXCEPT ALL ...)`).
+    fn pre_visit_expr(&mut self, e: &mut SqlExpr) -> ControlFlow<()> {
+        if let SqlExpr::Exists { subquery: q, .. }
+        | SqlExpr::Subquery(q)
+        | SqlExpr::InSubquery { subquery: q, .. } = e
+        {
+            dedupe_output_names(q, &mut [], self.0);
+        }
+        ControlFlow::Continue(())
+    }
     fn pre_visit_query(&mut self, q: &mut sq::Query) -> ControlFlow<()> {
         // Only under a column list: elsewhere a repeat keeps DuckDB's `_1` name, which a query may
         // select by (`subqueries::name`).
@@ -1407,6 +1423,9 @@ fn rewrite(stmt: &mut DfStatement, known: &Known, names: &mut [Option<String>]) 
         let _ = crate::walk::walk_mut(q.as_mut(), &mut DedupeInner(&known));
         super::subqueries::name(q, &known);
     }
+    if let sq::Statement::Query(q) = s.as_mut() {
+        check_ctes(q, &known)?;
+    }
     let mut ctes = std::collections::HashSet::new();
     let _ = crate::walk::walk(s.as_ref(), &mut CteNames(&mut ctes));
     let mut rw = Rewriter {
@@ -1453,6 +1472,115 @@ impl sq::Visitor for CteNames<'_> {
             self.0.insert(c.alias.name.value.to_lowercase());
         }
         ControlFlow::Continue(())
+    }
+}
+
+/// The rules of a `WITH` that DuckDB's binder holds and DataFusion words otherwise or not at all:
+/// a name twice in one `WITH` is a parser error, a non-recursive CTE that reads its own name where
+/// no table has it is a circular reference, and a `WITH` in a subquery may use a name an outer one
+/// has, which DataFusion refuses, so the inner one is renamed (`cte` reads the outer CTE in its own
+/// body and the inner one after it).
+fn check_ctes(q: &mut sq::Query, known: &Known) -> Result<()> {
+    struct Check<'a> {
+        known: &'a Known,
+        outer: Vec<Vec<String>>,
+        renamed: usize,
+        err: Option<String>,
+    }
+    impl VisitorMut for Check<'_> {
+        type Break = ();
+        fn pre_visit_query(&mut self, q: &mut sq::Query) -> ControlFlow<()> {
+            let mut mine = Vec::new();
+            if let Some(w) = q.with.as_mut() {
+                for i in 0..w.cte_tables.len() {
+                    let name = w.cte_tables[i].alias.name.value.to_lowercase();
+                    if mine.contains(&name) {
+                        let shown = &w.cte_tables[i].alias.name.value;
+                        self.err = Some(format!("Parser Error: Duplicate CTE name \"{shown}\""));
+                        return ControlFlow::Break(());
+                    }
+                    if !w.recursive {
+                        let mut own = false;
+                        let _ = crate::walk::walk(
+                            w.cte_tables[i].query.as_ref(),
+                            &mut Reads(&name, &mut own),
+                        );
+                        let outer = self.outer.iter().flatten().any(|n| *n == name);
+                        if own
+                            && !outer
+                            && !mine.contains(&name)
+                            && self.known.columns(&name).is_none()
+                        {
+                            let shown = &w.cte_tables[i].alias.name.value;
+                            self.err = Some(format!(
+                                "Binder Error: Circular reference to CTE \"{shown}\", There are two possible solutions. \n1) use a WITH RECURSIVE to use recursive CTEs. \n2) If you want to use the TABLE name \"{shown}\" use a qualified name (e.g. \"memory.main.{shown}\")"
+                            ));
+                            return ControlFlow::Break(());
+                        }
+                        if self.outer.iter().flatten().any(|n| *n == name) {
+                            self.renamed += 1;
+                            let fresh = format!(
+                                "{}__inner{}",
+                                w.cte_tables[i].alias.name.value, self.renamed
+                            );
+                            let from = name.clone();
+                            w.cte_tables[i].alias.name = sq::Ident::new(fresh.clone());
+                            for later in w.cte_tables[i + 1..].iter_mut() {
+                                let _ = crate::walk::walk_mut(
+                                    later.query.as_mut(),
+                                    &mut Retarget(&from, &fresh),
+                                );
+                            }
+                            let _ = crate::walk::walk_mut(
+                                q.body.as_mut(),
+                                &mut Retarget(&from, &fresh),
+                            );
+                            let name = fresh.to_lowercase();
+                            mine.push(name);
+                            continue;
+                        }
+                    }
+                    mine.push(name);
+                }
+            }
+            self.outer.push(mine);
+            ControlFlow::Continue(())
+        }
+        fn post_visit_query(&mut self, _: &mut sq::Query) -> ControlFlow<()> {
+            self.outer.pop();
+            ControlFlow::Continue(())
+        }
+    }
+    struct Reads<'a>(&'a str, &'a mut bool);
+    impl sq::Visitor for Reads<'_> {
+        type Break = ();
+        fn pre_visit_relation(&mut self, r: &sq::ObjectName) -> ControlFlow<()> {
+            if r.0.len() == 1 && r.to_string().trim_matches('"').eq_ignore_ascii_case(self.0) {
+                *self.1 = true;
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    struct Retarget<'a>(&'a str, &'a str);
+    impl VisitorMut for Retarget<'_> {
+        type Break = ();
+        fn pre_visit_relation(&mut self, r: &mut sq::ObjectName) -> ControlFlow<()> {
+            if r.0.len() == 1 && r.to_string().trim_matches('"').eq_ignore_ascii_case(self.0) {
+                r.0[0] = sq::ObjectNamePart::Identifier(sq::Ident::new(self.1));
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut c = Check {
+        known,
+        outer: Vec::new(),
+        renamed: 0,
+        err: None,
+    };
+    let _ = crate::walk::walk_mut(q, &mut c);
+    match c.err {
+        Some(e) => Err(BurrmillError::Parse(e)),
+        None => Ok(()),
     }
 }
 

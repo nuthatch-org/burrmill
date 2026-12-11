@@ -7,7 +7,7 @@ alter	170	16	0	2	1448
 attach	2	4	0	0	1657
 binder	155	29	19	74	175
 cast	391	252	0	95	319
-catalog	204	71	0	16	3613
+catalog	206	71	0	14	3613
 collate	38	117	0	10	396
 conjunction	44	0	0	0	1
 connect	0	0	0	1	117
@@ -15,7 +15,7 @@ constraints	112	0	0	0	830
 copy	219	611	0	92	6205
 copy_database	0	0	0	0	169
 create	20	2	0	1	154
-cte	332	161	0	40	986
+cte	344	161	0	28	986
 delete	63	1	0	0	337
 detailed_profiler	8	1	0	0	5
 error	60	8	10	35	50
@@ -28,14 +28,14 @@ function	2385	2183	30	282	4710
 generated_columns	21	15	0	0	254
 index	333	2	0	9	1604
 insert	47	0	0	0	116
-join	1184	298	1	119	1548
+join	1184	299	1	118	1548
 json	3	0	0	0	2455
 keywords	0	0	0	0	32
 limit	15	0	0	3	9
 logging	1	4	0	6	367
 merge	69	0	0	2	209
 multi_file	0	0	0	0	89
-optimizer	667	110	19	77	2129
+optimizer	671	110	17	75	2129
 order	103	25	1	16	214
 ordinality	4	6	0	0	16
 overflow	94	14	2	62	13
@@ -43,7 +43,7 @@ parallelism	31	5	1	1	131
 parser	224	178	1	146	584
 peg_parser	62	13	2	64	477
 pg_catalog	5	19	0	24	99
-pivot	97	145	0	57	64
+pivot	98	145	0	56	64
 pragma	17	10	0	2	1028
 prepared	22	0	0	1	666
 profiling	0	0	0	0	42
@@ -57,10 +57,10 @@ serialization	25	6	0	2	20
 setops	159	18	3	11	195
 settings	15	39	0	7	638
 show_select	22	22	0	37	71
-sql_export	452	310	3	39	1649
+sql_export	453	310	3	38	1649
 storage	53	28	0	3	6740
 storage_version	0	0	0	0	19
-subquery	422	241	0	191	800
+subquery	433	241	0	180	800
 table_function	54	79	0	34	613
 timezone	0	0	0	0	615
 topn	89	0	3	4	217

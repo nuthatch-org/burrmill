@@ -1627,6 +1627,8 @@ test/sql/catalog/case_insensitive_using.test	54
 test/sql/catalog/case_insensitive_using.test	57
 test/sql/catalog/case_insensitive_using.test	60
 test/sql/catalog/case_insensitive_using.test	63
+test/sql/catalog/case_insensitive_using.test	175
+test/sql/catalog/case_insensitive_using.test	180
 test/sql/catalog/case_insensitive_using.test	185
 test/sql/catalog/case_insensitive_using.test	191
 test/sql/catalog/case_insensitive_using.test	196
@@ -2248,6 +2250,8 @@ test/sql/cte/cte_filter_pushdown_predicates.test	11
 test/sql/cte/cte_filter_pushdown_predicates.test	14
 test/sql/cte/cte_filter_pushdown_predicates.test	18
 test/sql/cte/cte_filter_pushdown_predicates.test	29
+test/sql/cte/cte_filter_pushdown_predicates.test	40
+test/sql/cte/cte_filter_pushdown_predicates.test	48
 test/sql/cte/cte_inlining_empty_result.test	5
 test/sql/cte/cte_inlining_empty_result.test	8
 test/sql/cte/cte_inlining_empty_result.test	11
@@ -2361,8 +2365,12 @@ test/sql/cte/materialized/test_cte_in_cte_materialized.test	11
 test/sql/cte/materialized/test_cte_in_cte_materialized.test	16
 test/sql/cte/materialized/test_cte_in_cte_materialized.test	21
 test/sql/cte/materialized/test_cte_in_cte_materialized.test	26
+test/sql/cte/materialized/test_cte_in_cte_materialized.test	32
 test/sql/cte/materialized/test_cte_in_cte_materialized.test	38
 test/sql/cte/materialized/test_cte_in_cte_materialized.test	44
+test/sql/cte/materialized/test_cte_in_cte_materialized.test	52
+test/sql/cte/materialized/test_cte_in_cte_materialized.test	58
+test/sql/cte/materialized/test_cte_in_cte_materialized.test	64
 test/sql/cte/materialized/test_cte_materialized.test	5
 test/sql/cte/materialized/test_cte_materialized.test	8
 test/sql/cte/materialized/test_cte_materialized.test	11
@@ -2375,12 +2383,14 @@ test/sql/cte/materialized/test_cte_materialized.test	43
 test/sql/cte/materialized/test_cte_materialized.test	48
 test/sql/cte/materialized/test_cte_materialized.test	53
 test/sql/cte/materialized/test_cte_materialized.test	59
+test/sql/cte/materialized/test_cte_materialized.test	65
 test/sql/cte/materialized/test_cte_overflow_materialized.test	5
 test/sql/cte/materialized/test_cte_overflow_materialized.test	8
 test/sql/cte/materialized/test_issue_10260.test	5
 test/sql/cte/materialized/test_issue_10260.test	8
 test/sql/cte/materialized/test_issue_10260.test	11
 test/sql/cte/materialized/test_issue_10260.test	14
+test/sql/cte/materialized/test_issue_10260.test	17
 test/sql/cte/materialized/test_materialized_cte.test	5
 test/sql/cte/materialized/test_materialized_cte.test	46
 test/sql/cte/materialized/test_materialized_cte.test	53
@@ -2491,6 +2501,7 @@ test/sql/cte/test_cte.test	36
 test/sql/cte/test_cte.test	43
 test/sql/cte/test_cte.test	49
 test/sql/cte/test_cte.test	55
+test/sql/cte/test_cte.test	61
 test/sql/cte/test_cte.test	67
 test/sql/cte/test_cte.test	70
 test/sql/cte/test_cte.test	76
@@ -2511,8 +2522,11 @@ test/sql/cte/test_cte_in_cte.test	11
 test/sql/cte/test_cte_in_cte.test	16
 test/sql/cte/test_cte_in_cte.test	21
 test/sql/cte/test_cte_in_cte.test	26
+test/sql/cte/test_cte_in_cte.test	32
 test/sql/cte/test_cte_in_cte.test	38
 test/sql/cte/test_cte_in_cte.test	44
+test/sql/cte/test_cte_in_cte.test	52
+test/sql/cte/test_cte_in_cte.test	58
 test/sql/cte/test_cte_overflow.test	5
 test/sql/cte/test_cte_overflow.test	8
 test/sql/cte/test_cte_overflow.test	11
@@ -7274,6 +7288,10 @@ test/sql/optimizer/regex_range_filter.test	14
 test/sql/optimizer/regex_range_filter.test	29
 test/sql/optimizer/rewrite_nan_null.test	21
 test/sql/optimizer/rewrite_nan_null.test	24
+test/sql/optimizer/rewrite_nan_null.test	36
+test/sql/optimizer/rewrite_nan_null.test	56
+test/sql/optimizer/rewrite_nan_null.test	65
+test/sql/optimizer/rewrite_nan_null.test	72
 test/sql/optimizer/rewrite_nan_null.test	84
 test/sql/optimizer/rewrite_nan_null.test	87
 test/sql/optimizer/rewrite_nan_null.test	97
@@ -8150,6 +8168,7 @@ test/sql/pivot/pivot_in_boolean.test	23
 test/sql/pivot/pivot_in_boolean.test	26
 test/sql/pivot/pivot_in_boolean.test	29
 test/sql/pivot/pivot_in_boolean.test	32
+test/sql/pivot/pivot_in_cte.test	43
 test/sql/pivot/pivot_in_map.test	7
 test/sql/pivot/pivot_in_map.test	16
 test/sql/pivot/pivot_in_subquery.test	5
@@ -8800,6 +8819,7 @@ test/sql/sql_export/cte_result_matrices.test	68
 test/sql/sql_export/cte_result_matrices.test	75
 test/sql/sql_export/cte_result_matrices.test	83
 test/sql/sql_export/cte_result_matrices.test	90
+test/sql/sql_export/cte_result_matrices.test	98
 test/sql/sql_export/cte_result_matrices.test	106
 test/sql/sql_export/cte_result_matrices.test	114
 test/sql/sql_export/cte_result_matrices.test	121
@@ -9242,6 +9262,15 @@ test/sql/subquery/any_all/test_row_comparison_any_all.test	162
 test/sql/subquery/any_all/test_row_comparison_any_all.test	167
 test/sql/subquery/any_all/test_row_comparison_any_all.test	173
 test/sql/subquery/any_all/test_row_comparison_any_all.test	178
+test/sql/subquery/any_all/test_row_comparison_any_all.test	184
+test/sql/subquery/any_all/test_row_comparison_any_all.test	189
+test/sql/subquery/any_all/test_row_comparison_any_all.test	194
+test/sql/subquery/any_all/test_row_comparison_any_all.test	200
+test/sql/subquery/any_all/test_row_comparison_any_all.test	205
+test/sql/subquery/any_all/test_row_comparison_any_all.test	211
+test/sql/subquery/any_all/test_row_comparison_any_all.test	216
+test/sql/subquery/any_all/test_row_comparison_any_all.test	221
+test/sql/subquery/any_all/test_row_comparison_any_all.test	226
 test/sql/subquery/any_all/test_row_comparison_any_all.test	232
 test/sql/subquery/any_all/test_row_comparison_any_all.test	237
 test/sql/subquery/any_all/test_row_comparison_any_all.test	245
@@ -9497,6 +9526,7 @@ test/sql/subquery/scalar/test_scalar_subquery.test	34
 test/sql/subquery/scalar/test_scalar_subquery.test	57
 test/sql/subquery/scalar/test_scalar_subquery.test	68
 test/sql/subquery/scalar/test_scalar_subquery.test	74
+test/sql/subquery/scalar/test_scalar_subquery.test	80
 test/sql/subquery/scalar/test_scalar_subquery.test	86
 test/sql/subquery/scalar/test_scalar_subquery.test	90
 test/sql/subquery/scalar/test_scalar_subquery.test	93
@@ -9510,6 +9540,7 @@ test/sql/subquery/scalar/test_scalar_subquery_cte.test	25
 test/sql/subquery/scalar/test_scalar_subquery_cte.test	31
 test/sql/subquery/scalar/test_scalar_subquery_cte.test	37
 test/sql/subquery/scalar/test_scalar_subquery_cte.test	43
+test/sql/subquery/scalar/test_scalar_subquery_cte.test	49
 test/sql/subquery/scalar/test_scalar_subquery_cte.test	55
 test/sql/subquery/scalar/test_scalar_subquery_cte.test	59
 test/sql/subquery/scalar/test_scalar_subquery_cte.test	62
