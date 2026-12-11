@@ -60,7 +60,7 @@ show_select	22	22	0	37	71
 sql_export	452	310	3	39	1649
 storage	53	28	0	3	6740
 storage_version	0	0	0	0	19
-subquery	420	244	0	190	800
+subquery	422	241	0	191	800
 table_function	54	79	0	34	613
 timezone	0	0	0	0	615
 topn	89	0	3	4	217

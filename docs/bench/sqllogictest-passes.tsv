@@ -9196,6 +9196,7 @@ test/sql/subquery/any_all/test_correlated_tuple_in.test	24
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	36
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	62
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	68
+test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	75
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	86
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	89
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	92
@@ -9206,6 +9207,7 @@ test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	120
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	152
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	159
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	174
+test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	236
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	246
 test/sql/subquery/any_all/test_row_comparison_any_all.test	10
 test/sql/subquery/any_all/test_row_comparison_any_all.test	13
