@@ -98,6 +98,18 @@ impl fmt::Debug for Table {
     }
 }
 
+/// Whether a CSV's first row is its header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Header {
+    /// Read the file and decide (the default).
+    #[default]
+    Auto,
+    /// The first row is the header.
+    Yes,
+    /// The first row is data; columns are `column_1`, `column_2`, ...
+    No,
+}
+
 pub fn ingest_bytes(data: &[u8], hint: FormatHint, budget: &Budget) -> Result<Table> {
     ingest_parallel(data, hint, budget, 1)
 }
@@ -110,8 +122,25 @@ pub fn ingest_parallel(
     budget: &Budget,
     threads: usize,
 ) -> Result<Table> {
+    ingest_parallel_with(data, hint, budget, threads, Header::Auto)
+}
+
+/// [`ingest_parallel`] with `header` said for a CSV; JSON has no header and ignores it.
+pub fn ingest_parallel_with(
+    data: &[u8],
+    hint: FormatHint,
+    budget: &Budget,
+    threads: usize,
+    header: Header,
+) -> Result<Table> {
     budget.charge("max_bytes", budget.max_bytes, data.len() as u64)?;
-    read(std::borrow::Cow::Borrowed(data), hint, budget, threads)
+    read(
+        std::borrow::Cow::Borrowed(data),
+        hint,
+        budget,
+        threads,
+        header,
+    )
 }
 
 pub fn ingest(source: &mut dyn ByteSource, hint: FormatHint, budget: &Budget) -> Result<Table> {
@@ -124,7 +153,7 @@ pub fn ingest(source: &mut dyn ByteSource, hint: FormatHint, budget: &Budget) ->
         budget.charge("max_bytes", budget.max_bytes, at)?;
         raw.extend_from_slice(&chunk);
     }
-    read(std::borrow::Cow::Owned(raw), hint, budget, 1)
+    read(std::borrow::Cow::Owned(raw), hint, budget, 1, Header::Auto)
 }
 
 fn read(
@@ -132,6 +161,7 @@ fn read(
     hint: FormatHint,
     budget: &Budget,
     threads: usize,
+    header: Header,
 ) -> Result<Table> {
     // `Instant` panics on wasm32-unknown-unknown. A caller who set a clock budget
     // gets a budget error rather than a trap.
@@ -219,6 +249,7 @@ fn read(
     let (batches, report) = csv::read(
         &text,
         dialect,
+        header,
         budget,
         text.len() as u64,
         bytes_read,

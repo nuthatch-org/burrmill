@@ -34,6 +34,7 @@ pub struct EngineBuilder {
     budget: Option<Budget>,
     pool: Option<SharedPool>,
     small_bytes: Option<u64>,
+    csv_header: Option<bool>,
 }
 
 impl Engine {
@@ -47,6 +48,7 @@ impl Engine {
             budget: None,
             pool: None,
             small_bytes: None,
+            csv_header: None,
         }
     }
 
@@ -170,6 +172,13 @@ impl EngineBuilder {
         self
     }
 
+    /// Says whether every CSV file's first row is its header: `Some(true)` for yes, `Some(false)`
+    /// for no, and `None` (the default) to decide from the file.
+    pub fn csv_header(mut self, header: Option<bool>) -> Self {
+        self.csv_header = header;
+        self
+    }
+
     /// As [`EngineBuilder::csv_files`], over JSON files.
     pub fn json_files(mut self, paths: &[PathBuf], table: &str) -> Self {
         self.text
@@ -286,7 +295,7 @@ impl EngineBuilder {
         let threads = self.budget.as_ref().map_or(self.threads, |b| b.threads);
         let mut out = Vec::with_capacity(self.text.len());
         for (paths, name, format) in &self.text {
-            let t = textfiles::read_many(paths, name, *format, left, threads)?;
+            let t = textfiles::read_many(paths, name, *format, left, threads, self.csv_header)?;
             left = left.map(|m| m.saturating_sub(t.held));
             out.push(t);
         }
