@@ -88,13 +88,19 @@ pub(super) fn read(
     if len > max_bytes {
         return Err(too_big(len));
     }
-    let mut raw = Vec::with_capacity(len as usize);
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut raw)
-        .map_err(io)?;
-    if raw.len() as u64 > max_bytes {
-        return Err(too_big(raw.len() as u64));
-    }
+    let raw = match read_ranges(&file, len, threads) {
+        Some(raw) => raw.map_err(io)?,
+        None => {
+            let mut raw = Vec::with_capacity(len as usize);
+            file.take(max_bytes.saturating_add(1))
+                .read_to_end(&mut raw)
+                .map_err(io)?;
+            if raw.len() as u64 > max_bytes {
+                return Err(too_big(raw.len() as u64));
+            }
+            raw
+        }
+    };
     // The hash on a thread of its own beside the parse, which then has one fewer.
     let threads = threads.max(1);
     let (sha, table) = std::thread::scope(|s| {
@@ -130,6 +136,51 @@ pub(super) fn read(
         inputs: vec![input],
         held,
     })
+}
+
+/// Text files read by byte ranges on several threads in this process, for a test that a large file
+/// is read that way and a small one is not.
+pub(super) static RANGE_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A file at least this long is read in ranges, each on a thread of its own.
+const RANGE_READ_MIN: u64 = 16 << 20;
+/// At most this many ranges: past it the threads contend for the page cache and the buffer's faults.
+const RANGE_THREADS: usize = 4;
+/// No range is shorter than this.
+const RANGE_MIN: u64 = 4 << 20;
+
+/// The `len` bytes of `file` read as ranges on up to `threads` threads, each into its own part of
+/// one buffer, so the bytes are the file's in order. `None` where the file is small, there is one
+/// thread, or the platform has no read at an offset; the caller reads it whole.
+#[cfg(unix)]
+fn read_ranges(file: &std::fs::File, len: u64, threads: usize) -> Option<std::io::Result<Vec<u8>>> {
+    use std::os::unix::fs::FileExt;
+    if len < RANGE_READ_MIN || threads < 2 {
+        return None;
+    }
+    let parts = threads
+        .min(RANGE_THREADS)
+        .min((len / RANGE_MIN) as usize)
+        .max(1);
+    let each = (len as usize).div_ceil(parts);
+    let mut raw = vec![0u8; len as usize];
+    RANGE_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let done: std::io::Result<()> = std::thread::scope(|s| {
+        let readers: Vec<_> = raw
+            .chunks_mut(each)
+            .enumerate()
+            .map(|(i, part)| s.spawn(move || file.read_exact_at(part, (i * each) as u64)))
+            .collect();
+        readers
+            .into_iter()
+            .try_for_each(|r| r.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+    });
+    Some(done.map(|()| raw))
+}
+
+#[cfg(not(unix))]
+fn read_ranges(_: &std::fs::File, _: u64, _: usize) -> Option<std::io::Result<Vec<u8>>> {
+    None
 }
 
 /// The table `name` over every file in `paths`, in order, read as one: each file must read to the

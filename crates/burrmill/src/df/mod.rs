@@ -199,6 +199,13 @@ pub fn file_lists_built() -> u64 {
     host::LISTS_BUILT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// CSV and JSON files read as byte ranges on several threads in this process, for a test that a
+/// large file is read that way.
+#[doc(hidden)]
+pub fn text_range_reads() -> u64 {
+    textfiles::RANGE_READS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Owned folds running in this process, for a test that a stopped statement's fold stops with it.
 #[doc(hidden)]
 pub fn folds_running() -> usize {
