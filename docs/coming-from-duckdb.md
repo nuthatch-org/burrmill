@@ -44,18 +44,18 @@ are the usual first-hour DuckDB tasks, with the commands taken from `burrmill --
 |---|---|---|---|
 | 1 | Query a CSV | `SELECT * FROM 'trades.csv'` | `burrmill q "SELECT * FROM trades" trades.csv` |
 | 2 | Query Parquet | `FROM read_parquet('t.parquet')` | `burrmill q "SELECT COUNT(*) FROM t" t=./trades.parquet` |
-| 3 | See column names and types | `DESCRIBE trades` | `burrmill q "SELECT column_name, data_type FROM information_schema.columns WHERE table_name='trades'" trades.csv` |
+| 3 | See column names and types | `DESCRIBE trades` | `burrmill q "DESCRIBE trades" trades.csv` |
 | 4 | Preview rows | `FROM trades LIMIT 5` | `burrmill q "FROM trades SELECT who LIMIT 2" trades.csv` (`FROM`-first works) |
-| 5 | Quick column stats | `SUMMARIZE trades` | `burrmill q "SELECT COUNT(*) AS n, MIN(amount) AS lo, MAX(amount) AS hi, COUNT(DISTINCT who) AS people FROM trades" trades.csv` (`SUMMARIZE` is not accepted) |
+| 5 | Quick column stats | `SUMMARIZE trades` | `burrmill q "SUMMARIZE trades" trades.csv` |
 | 6 | Group and total | `SELECT ... GROUP BY ALL` | `burrmill q "SELECT who, SUM(amount) total FROM trades GROUP BY ALL ORDER BY who" trades.csv` |
 | 7 | Join two files | two `read_csv` calls | `burrmill q "SELECT p.age, SUM(t.amount) AS total FROM trades t JOIN people p USING (who) GROUP BY p.age ORDER BY p.age" trades.csv people.csv` |
 | 8 | Convert CSV to Parquet | `COPY ... TO 'x.parquet'` | `burrmill q "SELECT * FROM trades" trades.csv --format parquet --out ./trades.parquet` (`COPY` is refused) |
 | 9 | Write JSON or CSV out | `COPY ... TO 'x.json'` | `burrmill q "SELECT * FROM trades" trades.csv --format json --out o.json` (`csv` and `arrow` too) |
 | 10 | Explore interactively | `duckdb` | `burrmill trades.csv`, then `.tables`, `.schema`, `.mode csv`, `.read FILE`, `.quit` |
 
-Tasks 3, 5, 8 and 9 show the gaps: `DESCRIBE`, `SHOW TABLES`, `SUMMARIZE`, `COPY` and `CREATE TABLE` are
-refused (`statement not admitted`). The tables are read only; in the shell `.tables` and `.schema`
-stand in for the first two.
+Tasks 8 and 9 show the gaps: `SHOW TABLES`, `COPY` and `CREATE TABLE` are refused
+(`statement not admitted`). `DESCRIBE` and `SUMMARIZE` of a table or a query are answered. The
+tables are read only; in the shell `.tables` and `.schema` stand in for `SHOW TABLES`.
 
 ## What Burrmill adds
 
