@@ -45,6 +45,9 @@ jobs:
       # The table is generated from yatr.toml; `yatr agents --write` refreshes it.
       - name: AGENTS.md task table is current
         run: yatr agents-check
+      # No faster-than-DuckDB claim in the README, a crate description or the release notes.
+      - name: no faster-than-DuckDB claims
+        run: yatr claims-check
 
   # Also changelog-check, which needs the same full history.
   # AI-tool attribution in a commit message or the PR text fails the PR. The title and body come

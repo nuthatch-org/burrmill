@@ -19,7 +19,8 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `bench-lint` | Clippy on the bench, which builds a bundled DuckDB |  | cached on its inputs |
 | `changelog-check` | Fail if a PR changing crates/ adds no changelog.d/ fragment, or adds a bullet to CHANGELOG.md's Unreleased section |  | always runs |
 | `changelog-fold` | Release prep: fold changelog.d/ into a CHANGELOG.md section, `yatr run changelog-fold -- X.Y.Z` |  | always runs |
-| `ci` | Every CI job but demo | `fmt-check`, `fuzz-lock`, `agents-check`, `attribution`, `changelog-check`, `lint`, `test`, `cli`, `bench-lint`, `deny`, `ingest`, `ingest-size`, `tab`, `tab-build`, `engine-size`, `sqllogictest` | runs its dependencies only |
+| `ci` | Every CI job but demo | `fmt-check`, `fuzz-lock`, `agents-check`, `attribution`, `changelog-check`, `claims-check`, `lint`, `test`, `cli`, `bench-lint`, `deny`, `ingest`, `ingest-size`, `tab`, `tab-build`, `engine-size`, `sqllogictest` | runs its dependencies only |
+| `claims-check` | Fail if README.md, a crate description or the release notes claim to be faster than DuckDB, unless docs/bench/claims-allowed.txt allows it |  | always runs |
 | `cli` | Clippy and tests on burrmill-cli, the burrmill binary |  | cached on its inputs |
 | `cli-musl` | The burrmill binary static on x86_64 musl, and run (Linux, needs musl-gcc) |  | cached on its inputs |
 | `demo-build` | demo/pkg: burrmill-wasm and its JS glue (needs the pinned wasm-bindgen) |  | cached on its inputs |

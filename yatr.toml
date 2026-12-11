@@ -218,6 +218,16 @@ run = [
 ]
 no_cache = true
 
+# Depends on the whole tree's prose, so it reads the files directly and never caches.
+[tasks.claims-check]
+desc = "Fail if README.md, a crate description or the release notes claim to be faster than DuckDB, unless docs/bench/claims-allowed.txt allows it"
+shell = true
+run = [
+    "scripts/claims-test.sh",
+    "scripts/claims-check.sh",
+]
+no_cache = true
+
 [tasks.changelog-fold]
 desc = "Release prep: fold changelog.d/ into a CHANGELOG.md section, `yatr run changelog-fold -- X.Y.Z`"
 run = ["scripts/changelog-fold.sh"]
@@ -225,5 +235,5 @@ no_cache = true
 
 [tasks.ci]
 desc = "Every CI job but demo"
-depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
+depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
 run = []
