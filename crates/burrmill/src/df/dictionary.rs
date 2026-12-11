@@ -292,14 +292,15 @@ impl PhysicalOptimizerRule for DictionaryFilters {
     }
 }
 
+/// A scan, the `CancelExec` it is in if any, its file config and its Parquet source.
+type Scan<'a> = (
+    Option<&'a Arc<dyn ExecutionPlan>>,
+    &'a FileScanConfig,
+    &'a ParquetSource,
+);
+
 /// The scan under `p`, through the catalogue's `CancelExec`, with its file config and source.
-fn parquet_scan(
-    input: &Arc<dyn ExecutionPlan>,
-) -> Option<(
-    Option<&Arc<dyn ExecutionPlan>>,
-    &FileScanConfig,
-    &ParquetSource,
-)> {
+fn parquet_scan(input: &Arc<dyn ExecutionPlan>) -> Option<Scan<'_>> {
     // The catalogue wraps a scan in a `CancelExec`, which the new scan goes back into.
     let wrapper = input.is::<CancelExec>().then(|| input.children()[0]);
     let scan = wrapper.unwrap_or(input).downcast_ref::<DataSourceExec>()?;

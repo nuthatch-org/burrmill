@@ -138,7 +138,7 @@ fn predicates_above_an_inner_join_give_the_strings_answers() {
             counts(matched(), |m| m.is_none()),
         ),
     ] {
-        assert_eq!(answer(&e, &sql), vec![expected.clone()], "{sql}");
+        assert_eq!(answer(&e, sql), vec![expected], "{sql}");
         let p = plan(&e, sql);
         assert!(p.contains("__joined_predicate"), "{sql}\n{p}");
         assert!(p.contains("dictionary(mode@"), "{sql}\n{p}");
