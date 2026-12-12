@@ -434,6 +434,11 @@ path = "tests/df_rangereads.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_csvproject"
+path = "tests/df_csvproject.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_filelists"
 path = "tests/df_filelists.rs"
 required-features = ["datafusion"]
