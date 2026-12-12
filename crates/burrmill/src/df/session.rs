@@ -867,6 +867,9 @@ impl MiniSession {
                 // After the filters a scan will hold have been chosen, so this replaces the
                 // `FilterExec` that evaluates them, including one lifted out of the reader.
                 Arc::new(super::progressive::ProgressiveFilters),
+                // After the filters a scan will hold are chosen: a partial aggregate over a
+                // `FilterExec` that stayed takes its predicate as a selection.
+                Arc::new(super::fusedpartial::FusedPartial),
             ])
             // Only a bounded pool charges the views; unbounded, the copy buys nothing.
             .chain(budget.is_some().then(|| {

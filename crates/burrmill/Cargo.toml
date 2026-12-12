@@ -495,6 +495,11 @@ path = "tests/df_running.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_fusedpartial"
+path = "tests/df_fusedpartial.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_runninggroups"
 path = "tests/df_runninggroups.rs"
 required-features = ["datafusion"]
