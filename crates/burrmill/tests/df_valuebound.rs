@@ -83,7 +83,7 @@ fn no_statement_builds_values_past_its_pool() {
         .join(", ");
     let refused = [
         "SELECT repeat('a', 1500000000) AS s".to_string(),
-        "SELECT lpad('a', 1000000000) AS s".into(),
+        "SELECT lpad('a', 1000000000, ' ') AS s".into(),
         "SELECT rpad(x, 1000000000, 'é') AS s FROM (VALUES ('a')) t(x)".into(),
         "SELECT array_repeat(1, 100000000) AS l".into(),
         "SELECT range(100000000) AS l".into(),
