@@ -30,8 +30,12 @@ fn engine(dir: &std::path::Path) -> Engine {
         schema.clone(),
         vec![
             Arc::new(Int64Array::from(n.clone())),
-            Arc::new(Int64Array::from_iter_values(n.iter().map(|x| x * 7919 % 1000))),
-            Arc::new(StringArray::from_iter_values(n.iter().map(|x| format!("note {x}")))),
+            Arc::new(Int64Array::from_iter_values(
+                n.iter().map(|x| x * 7919 % 1000),
+            )),
+            Arc::new(StringArray::from_iter_values(
+                n.iter().map(|x| format!("note {x}")),
+            )),
         ],
     )
     .unwrap();
@@ -71,7 +75,10 @@ fn scan(e: &Engine, sql: &str) -> String {
 fn metric(line: &str, name: &str) -> Option<u64> {
     let v = line.split(&format!("{name}=")).nth(1)?;
     let v = v.split([',', ']']).next()?.trim();
-    let (num, unit) = v.split_at(v.find(|c: char| c.is_alphabetic() || c == 'µ').unwrap_or(v.len()));
+    let (num, unit) = v.split_at(
+        v.find(|c: char| c.is_alphabetic() || c == 'µ')
+            .unwrap_or(v.len()),
+    );
     let x: f64 = num.trim().parse().ok()?;
     let scale = match unit {
         "" => 1.0,
@@ -126,8 +133,15 @@ fn a_sample_decodes_one_row_group_in_n_a_column_at_a_time() {
     let line = scan(&e, "SELECT sum(a), sum(length(note)) FROM rows");
     // Row groups 0 and 2 of the three.
     for col in ["a", "note"] {
-        assert_eq!(metric(&line, &format!("sample_rows[{col}]")), Some(20_000), "{line}");
-        assert!(line.contains(&format!("sample_decode_time[{col}]=")), "{line}");
+        assert_eq!(
+            metric(&line, &format!("sample_rows[{col}]")),
+            Some(20_000),
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!("sample_decode_time[{col}]=")),
+            "{line}"
+        );
     }
     assert!(!line.contains("sample_rows[b]"), "{line}");
     // The sample does not change the answer.
@@ -139,5 +153,8 @@ fn a_sample_decodes_one_row_group_in_n_a_column_at_a_time() {
         .map(|r| r.to_string())
         .collect();
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].contains(&(ROWS * (ROWS - 1) / 2).to_string()), "{rows:?}");
+    assert!(
+        rows[0].contains(&(ROWS * (ROWS - 1) / 2).to_string()),
+        "{rows:?}"
+    );
 }
