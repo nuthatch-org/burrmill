@@ -104,6 +104,29 @@ pub(crate) fn parse_statements_until(
             ));
         }
     }
+    for s in &parsed {
+        if let DfStatement::Statement(s) = s
+            && crate::walk::walk(s.as_ref(), &mut EmptyColumnAlias).is_break()
+        {
+            return Err(BurrmillError::Parse(
+                "Parser Error: syntax error: column alias cannot be empty".into(),
+            ));
+        }
+    }
+    for s in &parsed {
+        if let DfStatement::Statement(s) = s
+            && crate::walk::walk(s.as_ref(), &mut AmbiguousOrderBy).is_break()
+        {
+            return Err(BurrmillError::Parse(
+                "Binder Error: Ambiguous reference to column name in ORDER BY: qualify it".into(),
+            ));
+        }
+    }
+    if string_alias_without_as(&expanded, &parsed) {
+        return Err(BurrmillError::Parse(
+            "Parser Error: syntax error at or near a string: a string alias needs AS".into(),
+        ));
+    }
     let mut parsed: Vec<DfStatement> = parsed.into_iter().collect();
     for s in &mut parsed {
         if let DfStatement::Statement(s) = s {
@@ -491,6 +514,169 @@ impl sq::Visitor for OrderedRecursion {
         }
         ControlFlow::Continue(())
     }
+}
+
+/// A column alias list with an empty name, `t('')` or `WITH x('') AS (...)`: DuckDB refuses it,
+/// and DataFusion names the column `""` (test/sql/binder/empty_column_alias.test).
+struct EmptyColumnAlias;
+
+impl EmptyColumnAlias {
+    fn empty(alias: Option<&sq::TableAlias>) -> ControlFlow<()> {
+        if alias.is_some_and(|a| a.columns.iter().any(|c| c.name.value.is_empty())) {
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+impl sq::Visitor for EmptyColumnAlias {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, q: &sq::Query) -> ControlFlow<()> {
+        let Some(with) = q.with.as_ref() else {
+            return ControlFlow::Continue(());
+        };
+        with.cte_tables
+            .iter()
+            .try_for_each(|c| Self::empty(Some(&c.alias)))
+    }
+
+    fn pre_visit_table_factor(&mut self, t: &sq::TableFactor) -> ControlFlow<()> {
+        use sq::TableFactor as T;
+        match t {
+            T::Table { alias, .. }
+            | T::Derived { alias, .. }
+            | T::TableFunction { alias, .. }
+            | T::Function { alias, .. }
+            | T::UNNEST { alias, .. }
+            | T::NestedJoin { alias, .. } => Self::empty(alias.as_ref()),
+            _ => ControlFlow::Continue(()),
+        }
+    }
+}
+
+/// `SELECT a.x, b.x ... ORDER BY x`: two outputs named `x`, each a column of a different table
+/// and neither aliased. DuckDB then binds `x` as a column of the FROM clause, which both tables
+/// have, and refuses it as ambiguous; DataFusion takes the first output
+/// (test/sql/binder/column_ref_as_alias.test).
+struct AmbiguousOrderBy;
+
+impl sq::Visitor for AmbiguousOrderBy {
+    type Break = ();
+
+    fn pre_visit_query(&mut self, q: &sq::Query) -> ControlFlow<()> {
+        let (Some(order), sq::SetExpr::Select(select)) = (q.order_by.as_ref(), q.body.as_ref())
+        else {
+            return ControlFlow::Continue(());
+        };
+        let sq::OrderByKind::Expressions(keys) = &order.kind else {
+            return ControlFlow::Continue(());
+        };
+        for key in keys {
+            let SqlExpr::Identifier(name) = &key.expr else {
+                continue;
+            };
+            let mut tables: Vec<String> = Vec::new();
+            let mut named = 0;
+            for item in &select.projection {
+                match item {
+                    sq::SelectItem::UnnamedExpr(SqlExpr::CompoundIdentifier(parts))
+                        if parts.len() == 2 && parts[1].value.eq_ignore_ascii_case(&name.value) =>
+                    {
+                        named += 1;
+                        let t = parts[0].value.to_lowercase();
+                        if !tables.contains(&t) {
+                            tables.push(t);
+                        }
+                    }
+                    sq::SelectItem::ExprWithAlias { alias, .. }
+                        if alias.value.eq_ignore_ascii_case(&name.value) =>
+                    {
+                        // An explicit alias is what DuckDB binds the key to.
+                        named = 0;
+                        tables.clear();
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            if named >= 2 && tables.len() >= 2 {
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Counts the aliases written as a single-quoted string, `AS 'x'`, on select items and tables.
+/// DuckDB takes such an alias only after `AS`; sqlparser takes it without (`SELECT i 'x'`).
+struct StringAliases(usize);
+
+impl StringAliases {
+    fn note(&mut self, alias: &sq::Ident) {
+        if alias.quote_style == Some('\'') {
+            self.0 += 1;
+        }
+    }
+}
+
+impl sq::Visitor for StringAliases {
+    type Break = ();
+
+    fn pre_visit_select(&mut self, s: &sq::Select) -> ControlFlow<()> {
+        for item in &s.projection {
+            if let sq::SelectItem::ExprWithAlias { alias, .. } = item {
+                self.note(alias);
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_table_factor(&mut self, t: &sq::TableFactor) -> ControlFlow<()> {
+        use sq::TableFactor as T;
+        if let T::Table { alias, .. }
+        | T::Derived { alias, .. }
+        | T::TableFunction { alias, .. }
+        | T::Function { alias, .. }
+        | T::UNNEST { alias, .. }
+        | T::NestedJoin { alias, .. } = t
+            && let Some(a) = alias
+        {
+            self.note(&a.name);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// Whether a statement has a string alias with no `AS` before it: more single-quoted-string
+/// aliases in the tree than `AS '...'` in the text. A string after `AS` that is no alias only
+/// hides one, so the count errs toward accepting.
+fn string_alias_without_as(sql: &str, parsed: &std::collections::VecDeque<DfStatement>) -> bool {
+    use sqlparser::keywords::Keyword;
+    use sqlparser::tokenizer::{Token, Tokenizer};
+    let mut aliases = StringAliases(0);
+    for s in parsed {
+        if let DfStatement::Statement(s) = s {
+            let _ = crate::walk::walk(s.as_ref(), &mut aliases);
+        }
+    }
+    if aliases.0 == 0 {
+        return false;
+    }
+    let Ok(tokens) = Tokenizer::new(&Duck, sql).tokenize() else {
+        return false;
+    };
+    let mut after_as = 0;
+    let mut prev_as = false;
+    for t in &tokens {
+        match t {
+            Token::Whitespace(_) => continue,
+            Token::SingleQuotedString(_) if prev_as => after_as += 1,
+            _ => {}
+        }
+        prev_as = matches!(t, Token::Word(w) if w.keyword == Keyword::AS);
+    }
+    aliases.0 > after_as
 }
 
 /// An unparenthesised comparison read as an operand of another: `1 < 2 < 3`. DuckDB's grammar
@@ -6322,6 +6508,24 @@ fn compare_inner(
                 ))));
             }
             if ordering && (is_text(&lt) && numeric(&rt) || numeric(&lt) && is_text(&rt)) {
+                return plan_err!(
+                    "Binder Error: Cannot compare values of type {} and type {} - an explicit cast \
+                     is required",
+                    duck_name(&lt, &left),
+                    duck_name(&rt, &right)
+                );
+            }
+            // A VARCHAR column is not cast to a date or timestamp to compare; a string literal is.
+            let temporal = |t: &DataType| {
+                matches!(
+                    t,
+                    DataType::Date32 | DataType::Date64 | DataType::Timestamp(..)
+                )
+            };
+            if ordering
+                && (is_text(&lt) && literal(&left).is_none() && temporal(&rt)
+                    || temporal(&lt) && is_text(&rt) && literal(&right).is_none())
+            {
                 return plan_err!(
                     "Binder Error: Cannot compare values of type {} and type {} - an explicit cast \
                      is required",
