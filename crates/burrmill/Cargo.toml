@@ -344,6 +344,11 @@ path = "tests/df_emptysets.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_optimizer_answers"
+path = "tests/df_optimizer_answers.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_sqlexport"
 path = "tests/df_sqlexport.rs"
 required-features = ["datafusion"]
