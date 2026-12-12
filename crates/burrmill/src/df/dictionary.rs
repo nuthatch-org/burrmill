@@ -64,6 +64,8 @@ pub(super) struct DictionaryConjunct {
     /// `inner` over a batch of that column alone.
     local: Arc<dyn PhysicalExpr>,
     local_schema: SchemaRef,
+    /// Whether the answer can be null, as `inner` said over the strings.
+    nullable: bool,
 }
 
 impl DictionaryConjunct {
@@ -89,7 +91,13 @@ impl DictionaryConjunct {
             inner,
             local,
             local_schema,
+            nullable: true,
         })
+    }
+
+    fn with_nullable(mut self, nullable: bool) -> Self {
+        self.nullable = nullable;
+        self
     }
 
     fn on(&self, values: ArrayRef) -> Result<ArrayRef> {
@@ -124,7 +132,7 @@ impl PhysicalExpr for DictionaryConjunct {
         Ok(Arc::new(Field::new(
             "dictionary_conjunct",
             DataType::Boolean,
-            true,
+            self.nullable,
         )))
     }
 
@@ -168,7 +176,9 @@ impl PhysicalExpr for DictionaryConjunct {
         self: Arc<Self>,
         mut children: Vec<Arc<dyn PhysicalExpr>>,
     ) -> Result<Arc<dyn PhysicalExpr>> {
-        Ok(Arc::new(Self::new(children.pop().expect("one child"))?))
+        Ok(Arc::new(
+            Self::new(children.pop().expect("one child"))?.with_nullable(self.nullable),
+        ))
     }
 
     fn fmt_sql(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -292,8 +302,114 @@ impl PhysicalOptimizerRule for DictionaryFilters {
     }
 }
 
+/// A scan, the `CancelExec` it is in if any, its file config and its Parquet source.
+type Scan<'a> = (
+    Option<&'a Arc<dyn ExecutionPlan>>,
+    &'a FileScanConfig,
+    &'a ParquetSource,
+);
+
+/// The scan under `p`, through the catalogue's `CancelExec`, with its file config and source.
+fn parquet_scan(input: &Arc<dyn ExecutionPlan>) -> Option<Scan<'_>> {
+    // The catalogue wraps a scan in a `CancelExec`, which the new scan goes back into.
+    let wrapper = input.is::<CancelExec>().then(|| input.children()[0]);
+    let scan = wrapper.unwrap_or(input).downcast_ref::<DataSourceExec>()?;
+    let config = scan.data_source().downcast_ref::<FileScanConfig>()?;
+    let source = config.file_source().downcast_ref::<ParquetSource>()?;
+    Some((wrapper.map(|_| input), config, source))
+}
+
+/// `config` reading `columns` of `source` as dictionaries, back in its `CancelExec`.
+fn dictionary_scan(
+    wrapper: Option<&Arc<dyn ExecutionPlan>>,
+    config: &FileScanConfig,
+    source: &ParquetSource,
+    columns: &[&str],
+) -> Result<Arc<dyn ExecutionPlan>> {
+    // The scan keeps its predicate, for the statistics and bloom filters of the row groups.
+    let source = source.with_dictionary_strings(columns, source.filter());
+    let new_scan: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(
+        FileScanConfigBuilder::from(config.clone())
+            .with_source(Arc::new(source))
+            .build(),
+    );
+    Ok(match wrapper {
+        Some(w) => replace_children_if_necessary(Arc::clone(w), vec![new_scan])?,
+        None => new_scan,
+    })
+}
+
+/// A projection straight over a scan that computes only predicates of a string column, as
+/// `JoinedPredicates` leaves one below a join, answers them once per dictionary entry. The
+/// column must be read by nothing else there, and the scan must hold no predicate on it.
+fn rewrite_projection(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPlan>>> {
+    let Some(projection) = p.downcast_ref::<ProjectionExec>() else {
+        return Ok(Transformed::no(p));
+    };
+    let Some((wrapper, config, source)) = parquet_scan(projection.input()) else {
+        return Ok(Transformed::no(p));
+    };
+    let schema = projection.input().schema();
+    let exprs: Vec<&ProjectionExpr> = projection.expr().iter().collect();
+    let held_predicate = source.filter();
+    let held = held_predicate
+        .as_ref()
+        .map(split_conjunction)
+        .unwrap_or_default();
+    let columns: Vec<usize> = (0..schema.fields().len())
+        .filter(|&i| {
+            if *schema.field(i).data_type() != DataType::Utf8View {
+                return false;
+            }
+            let name = schema.field(i).name();
+            let mine: Vec<_> = exprs
+                .iter()
+                .filter(|e| reads(&e.expr).contains(&i))
+                .collect();
+            !mine.is_empty()
+                && mine.iter().all(|e| {
+                    reads(&e.expr) == [i]
+                        && !e.expr.as_ref().is::<Column>()
+                        && per_entry(&e.expr)
+                        && e.expr.data_type(&schema).ok() == Some(DataType::Boolean)
+                })
+                && !held.iter().any(|h| names(h).contains(name))
+        })
+        .collect();
+    if columns.is_empty() {
+        return Ok(Transformed::no(p));
+    }
+    let dictionary_names: Vec<&str> = columns
+        .iter()
+        .map(|&i| schema.field(i).name().as_str())
+        .collect();
+    let new_scan = dictionary_scan(wrapper, config, source, &dictionary_names)?;
+    let new_exprs = exprs
+        .iter()
+        .map(|e| {
+            Ok(if reads(&e.expr).iter().any(|i| columns.contains(i)) {
+                ProjectionExpr::new(
+                    Arc::new(
+                        DictionaryConjunct::new(Arc::clone(&e.expr))?
+                            .with_nullable(e.expr.nullable(&schema)?),
+                    ) as _,
+                    e.alias.clone(),
+                )
+            } else {
+                (*e).clone()
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Transformed::yes(
+        Arc::new(ProjectionExec::try_new(new_exprs, new_scan)?) as _,
+    ))
+}
+
 fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPlan>>> {
     let no = |p| Ok(Transformed::no(p));
+    if p.is::<ProjectionExec>() {
+        return rewrite_projection(p);
+    }
     let Some(filter) = p.downcast_ref::<FilterExec>() else {
         return no(p);
     };

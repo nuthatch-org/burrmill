@@ -299,6 +299,11 @@ path = "tests/df_dictionaryrowfilter.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_joinedpredicates"
+path = "tests/df_joinedpredicates.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_progressive"
 path = "tests/df_progressive.rs"
 required-features = ["datafusion"]
