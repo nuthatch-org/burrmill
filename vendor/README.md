@@ -39,6 +39,15 @@ evaluated once per dictionary entry and taken by key (`pushdown_dictionary_batch
 batches), and the projection casts the column back to its string type. Upstream's row filter
 evaluates them per row on decoded strings. A DataFusion bump must carry this over or drop it.
 
+Also added, for per-column decode metrics (`src/column_metrics.rs`, `src/push_decoder.rs`,
+`src/opener/mod.rs`, one field in `src/source.rs`): `decode_time`, the time inside the reader's
+decode calls (two clock reads a call); `compressed_bytes[col]` and `uncompressed_bytes[col]`, the
+footer's column chunk sizes over the row groups the plan reads, counted once per file at open; and,
+only when `ParquetSource::with_column_decode_sample(n)` is set, `sample_decode_time[col]` and
+`sample_rows[col]` from decoding one row group in `n` a column at a time with the push decoder,
+timing the decoder and not the read of its bytes. The columns are in the metric names because
+`EXPLAIN ANALYZE` sums by name and drops labels. A DataFusion bump must carry this over or drop it.
+
 What `EXPLAIN ANALYZE` loses: per-file rows of the parquet metrics. Counters and timings are
 summed by name when it prints, so their totals are the same. The gauges are not:
 `predicate_cache_inner_records` and `predicate_cache_records` are set per file, so a shared one
