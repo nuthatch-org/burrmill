@@ -841,12 +841,19 @@ name = "burrmill-cli"
 version = "0.0.1"
 dependencies = [
  "arrow 59.3.3",
+ "async-trait",
  "burrmill",
+ "bytes",
+ "chrono",
  "ctrlc",
+ "futures",
  "glob",
+ "object_store",
  "parquet",
+ "reqwest",
  "rustyline",
  "tempfile",
+ "tokio",
  "unicode-width 0.2.3",
 ]
 
