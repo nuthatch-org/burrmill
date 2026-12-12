@@ -1,1 +1,0 @@
-- The `burrmill` command line is easier to start with. A refused statement's message now says what to do next, a bare relative Parquet path such as `'my.parquet'` in a `FROM` clause now opens the file in the current directory, and `install.sh` falls back to another temporary directory when `TMPDIR` is unusable. CI has a new quickstart job that runs `scripts/quickstart.sh` (#550).
