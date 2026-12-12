@@ -3802,6 +3802,38 @@ fn unnest_grouping(b: &sq::SetExpr) -> Option<String> {
     }
 }
 
+/// A parenthesized list of columns next to a ROLLUP, CUBE or GROUPING SETS in a `GROUP BY`:
+/// DuckDB reads `GROUP BY GROUPING SETS (a, b), (a, c)` as the product of two grouping items, each
+/// of its columns a key, and DataFusion plans `(a, c)` as one struct key, so the sets came out with
+/// other columns NULL. Refused.
+fn tuple_beside_grouping_sets(b: &sq::SetExpr) -> Option<String> {
+    match b {
+        sq::SetExpr::Select(s) => {
+            let sq::GroupByExpr::Expressions(v, _) = &s.group_by else {
+                return None;
+            };
+            let sets = v.iter().any(|e| {
+                matches!(
+                    e,
+                    SqlExpr::GroupingSets(_) | SqlExpr::Cube(_) | SqlExpr::Rollup(_)
+                )
+            });
+            let tuple = v
+                .iter()
+                .any(|e| matches!(e, SqlExpr::Tuple(t) if t.len() > 1));
+            (sets && tuple).then(|| {
+                "a parenthesized list of columns beside ROLLUP, CUBE or GROUPING SETS in GROUP BY \
+                 is not supported; write the sets out in one GROUPING SETS"
+                    .to_string()
+            })
+        }
+        sq::SetExpr::SetOperation { left, right, .. } => {
+            tuple_beside_grouping_sets(left).or_else(|| tuple_beside_grouping_sets(right))
+        }
+        _ => None,
+    }
+}
+
 /// DuckDB's binder errors for a window in a `GROUP BY ALL` (#421,
 /// test/sql/aggregate/group/group_by_all_window.test:31): a select item with a window that takes a
 /// column itself, as an argument or a `PARTITION BY` or `ORDER BY` key, is grouped on, which DuckDB
@@ -4036,6 +4068,10 @@ impl VisitorMut for Rewriter {
         }
         if let Some(why) = unnest_grouping(&q.body).or_else(|| window_grouping(&q.body)) {
             self.binder = Some(why);
+            return ControlFlow::Break(());
+        }
+        if let Some(why) = tuple_beside_grouping_sets(&q.body) {
+            self.refused = Some(why);
             return ControlFlow::Break(());
         }
         if let Err(why) = super::subqueries::predicates_as_counts(q, &self.known, &self.ctes) {

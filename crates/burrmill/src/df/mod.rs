@@ -40,6 +40,7 @@ mod narrow;
 mod nullsub;
 mod onerow;
 mod params;
+mod trycast;
 mod utility;
 pub use params::Param;
 mod ordering;
