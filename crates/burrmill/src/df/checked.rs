@@ -418,32 +418,30 @@ impl<const N: usize> Groups<N> {
             let n = sums.len();
             let mut local = vec![0i128; LANES * n];
             let mut seen = vec![0u64; LANES * n];
-            match keep {
-                Some(k) if k.count_set_bits() != k.len() => {
-                    for (j, i) in k.set_indices().enumerate() {
-                        let slot = (j % LANES) * n + group_indices[i];
-                        local[slot] += wide(values[i]);
+            // Rows are added a run at a time: the whole batch when every row counts, and each
+            // run of kept rows when a filter or a NULL leaves some out, so the lanes stay in use.
+            let mut run = |vs: &[T], gs: &[usize]| {
+                let (vc, gc) = (vs.chunks_exact(LANES), gs.chunks_exact(LANES));
+                let (vr, gr) = (vc.remainder(), gc.remainder());
+                for (v, g) in vc.zip(gc) {
+                    for l in 0..LANES {
+                        let slot = l * n + g[l];
+                        local[slot] += wide(v[l]);
                         seen[slot] += 1;
                     }
                 }
-                _ => {
-                    let (vs, gs) = (
-                        values.chunks_exact(LANES),
-                        group_indices.chunks_exact(LANES),
-                    );
-                    let (vr, gr) = (vs.remainder(), gs.remainder());
-                    for (v, g) in vs.zip(gs) {
-                        for l in 0..LANES {
-                            let slot = l * n + g[l];
-                            local[slot] += wide(v[l]);
-                            seen[slot] += 1;
-                        }
-                    }
-                    for (&v, &g) in vr.iter().zip(gr) {
-                        local[g] += wide(v);
-                        seen[g] += 1;
+                for (&v, &g) in vr.iter().zip(gr) {
+                    local[g] += wide(v);
+                    seen[g] += 1;
+                }
+            };
+            match keep {
+                Some(k) if k.count_set_bits() != k.len() => {
+                    for (start, end) in k.set_slices() {
+                        run(&values[start..end], &group_indices[start..end]);
                     }
                 }
+                _ => run(values, group_indices),
             }
             self.local_batches += 1;
             for (slot, (&c, &t)) in seen.iter().zip(&local).enumerate() {

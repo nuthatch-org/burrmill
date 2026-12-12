@@ -132,6 +132,7 @@ mod unionorder;
 mod usingjoins;
 mod wide;
 
+mod fusedpartial;
 #[path = "generated/physical_planner.rs"]
 mod physical_planner;
 mod running;
