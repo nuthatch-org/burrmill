@@ -18,9 +18,44 @@ in `crates/burrmill/tests/`, but not yet compared with DuckDB.
 ## Statements
 
 `SELECT`, `WITH`, `VALUES`, `FROM`-first (`FROM t SELECT a`, `FROM t`) and `EXPLAIN` of any of
-them. Anything else is refused: `only SELECT/WITH is admitted`, and `CREATE EXTERNAL TABLE`,
-`COPY` and `RESET` by name. The nest's hidden tables (`__raw`, `__hot`, `__union`) are refused
+them, and `DESCRIBE` and `SUMMARIZE` of a query or a table (below). Anything else is refused:
+`only SELECT/WITH is admitted`, and `CREATE EXTERNAL TABLE`, `COPY` and `RESET` by name. The nest's hidden tables (`__raw`, `__hot`, `__union`) are refused
 wherever the statement names them.
+
+### `DESCRIBE` and `SUMMARIZE`
+
+`DESCRIBE <query or table>` answers `column_name, column_type, null, key, default, extra` from the
+schema of the statement planned under `LIMIT 0`: no data is read. `SUMMARIZE <query or table>`
+answers DuckDB's twelve columns, in its order: `column_name, column_type, min, max, approx_unique,
+avg, std, q25, q50, q75, count, null_percentage`, as DuckDB types them (all but `approx_unique`,
+`count` and `null_percentage` are text). `tests/df_describe.rs` holds both over a mixed-type table
+and a join, with the answers DuckDB 2.0.1 gives for the same rows. Both are planned as the `SELECT`
+they stand for (`crates/burrmill/src/df/utility.rs`), so the engine's limits and its deterministic
+mode apply to them: `SUMMARIZE` is refused in deterministic mode, where `avg` and `stddev` over
+floats are. The nest's served read-only surface does not admit either.
+
+`SUMMARIZE` never holds a column whole. Up to 100,000 rows (`EXACT_ROWS` in `utility.rs`) the
+approximate columns are computed exactly: `approx_unique` is a `count(DISTINCT)`, and `q25`, `q50`
+and `q75` are exact over the non-null values, read where DuckDB's t-digest reads while it holds every
+value (value `i` of `n` at quantile `(i + 0.5) / n`, interpolating between two), typed as the column
+is. Past 100,000 rows they are sketches that stream in constant memory: `approx_unique` is
+`approx_distinct` (HyperLogLog, as DuckDB's) and the quartiles are `approx_percentile_cont` (a
+t-digest, as DuckDB's). The exact figures are taken over the first 100,001 rows only, so their sort and
+distinct set are bounded; the row count of the full pass decides which are shown, while the statement
+runs. `tests/df_describe.rs` summarises 1.5 million rows under a 40 MiB budget without spill, within 3%
+of the exact answers; the previous whole-column window ran out of that budget. Known differences from
+DuckDB, not parity failures:
+
+- Up to the threshold DuckDB's digest has merged values past a few hundred rows and its
+  `approx_unique` is a HyperLogLog estimate; theirs drift a little from the exact answer, ours does
+  not. Past it both are estimates and the two engines' figures differ by their sketches' error.
+- A quartile exactly halfway between two whole numbers, days or cents rounds away from zero here;
+  DuckDB's lands on either side of it by the floating-point noise of its digest.
+- `null` is always `YES`, and `key`, `default` and `extra` are NULL, as DuckDB gives for a query or
+  a Parquet file. A column type here is the engine's own (`DECIMAL(31,2)` for a decimal times 2
+  where DuckDB says `DECIMAL(18,2)`; a bare `1` is `BIGINT`).
+- A column of a nested, binary, interval or time-zone type is refused by name in `SUMMARIZE`;
+  DuckDB prints a min and max for some of them.
 
 ## Admitted DuckDB spellings
 

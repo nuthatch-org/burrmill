@@ -92,11 +92,13 @@ jobs:
     steps:
       # A Cargo.lock change misses most of the cache, and the full debug build of both graphs, the
       # tests and the binary then outgrows the runner's free disk. Drop preinstalled toolchains
-      # this job never uses.
+      # this job never uses. The test step leaves every test binary in target/, and the binary's own
+      # link in the last step then runs out of disk ("ld terminated with signal 7"), so those
+      # binaries are dropped before it.
       - name: Free disk space
         run: |
           df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost /opt/az /usr/local/julia* /opt/microsoft
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
@@ -123,6 +125,10 @@ jobs:
       # Includes generated_planner, which rustfmts its output to compare it with the committed file.
       - name: test (default and datafusion)
         run: yatr test
+      - name: Drop the library's test binaries
+        run: |
+          find target/debug/deps -maxdepth 1 -type f -perm -u+x ! -name '*.so' -delete
+          df -h /
       - name: the burrmill binary
         run: yatr cli
 

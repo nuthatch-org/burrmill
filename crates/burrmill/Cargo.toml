@@ -149,6 +149,11 @@ path = "tests/df_engine.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_describe"
+path = "tests/df_describe.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_checked"
 path = "tests/df_checked.rs"
 required-features = ["datafusion"]
