@@ -1,1 +1,0 @@
-- A string column read above a join only through predicates on its values, such as TPC-H Q14's `p_type LIKE 'PROMO%'`, is replaced by those predicates' answers below the join, and over a Parquet scan they are answered once per dictionary entry: Q14's join table at SF1 drops from 13.4 MB to 5.8 MB (#555)

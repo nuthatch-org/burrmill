@@ -1,1 +1,0 @@
-- The DataFusion path no longer compacts string views directly under the cast to offsets that a hash repartition or a sort runs over, since the cast copies exactly the rows. `CompactViewsExec` nodes across the 22 TPC-H plans go from 38 to 24, and no timing or pool figure moved (`docs/bench/compactviews-under-cast.md`).
