@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use arrow::array::{Array, ArrayRef, BooleanArray};
-use arrow::compute::{filter, prep_null_mask_filter};
+use arrow::compute::{BatchCoalescer, filter, prep_null_mask_filter};
 use arrow::datatypes::{Field, Schema, SchemaRef};
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 use datafusion_common::config::ConfigOptions;
@@ -286,6 +286,10 @@ impl ExecutionPlan for FusedPartialExec {
             shape: Arc::clone(&shape),
             accs,
             ids: Vec::new(),
+            coalescer: BatchCoalescer::new(
+                Arc::clone(&shape.view_schema),
+                context.session_config().batch_size().max(1),
+            ),
             live: Vec::new(),
             dead: 0,
             reservation,
@@ -316,6 +320,8 @@ struct FusedStream {
     values: Box<dyn GroupValues>,
     accs: Vec<Box<dyn GroupsAccumulator>>,
     ids: Vec<usize>,
+    /// What the filter kept of the batches it was applied to first.
+    coalescer: BatchCoalescer,
     /// Per group: a row was added to it.
     live: Vec<bool>,
     /// Groups not `live`.
@@ -437,12 +443,25 @@ impl FusedStream {
         } else {
             self.filtered.add(1);
         }
-        let compact = view
-            .iter()
-            .map(|c| filter(c.as_ref(), &mask).map_err(DataFusionError::from))
-            .collect::<Result<Vec<_>>>()?;
-        let e = shape.evaluate(compact, kept)?;
-        self.add(e, kept, None)
+        // The rows it keeps, joined with the next batches' until there is a full batch, as
+        // `FilterExec` does: a few rows at a time would pay each accumulator's setup again.
+        let view = RecordBatch::try_new_with_options(
+            Arc::clone(&shape.view_schema),
+            view,
+            &RecordBatchOptions::new().with_row_count(Some(rows)),
+        )?;
+        self.coalescer.push_batch_with_filter(view, &mask)?;
+        self.add_coalesced()
+    }
+
+    fn add_coalesced(&mut self) -> Result<()> {
+        let shape = Arc::clone(&self.shape);
+        while let Some(b) = self.coalescer.next_completed_batch() {
+            let rows = b.num_rows();
+            let e = shape.evaluate(b.columns().to_vec(), rows)?;
+            self.add(e, rows, None)?;
+        }
+        Ok(())
     }
 
     /// Adds `rows` rows; with a `selection`, only the rows it keeps count.
@@ -562,7 +581,13 @@ impl Stream for FusedStream {
                 }
                 Poll::Ready(None) => {
                     self.done = true;
-                    if let Err(e) = self.emit() {
+                    let finished = self
+                        .coalescer
+                        .finish_buffered_batch()
+                        .map_err(DataFusionError::from)
+                        .and_then(|()| self.add_coalesced())
+                        .and_then(|()| self.emit());
+                    if let Err(e) = finished {
                         return Poll::Ready(Some(Err(e)));
                     }
                     let _ = self.reservation.try_resize(0);
