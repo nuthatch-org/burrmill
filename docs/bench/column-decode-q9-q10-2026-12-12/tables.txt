@@ -1,0 +1,18 @@
+
+Q9: lineitem output_rows 5.999e+07, sample rows 1.636e+07 (scale x3.667), decode_time 2.52 s, sum of scaled column times 2.15 s, time_elapsed_processing 3.24 s
+| column | sampled ms | scaled to the scan ms | share | ns/row | compressed MB | uncompressed MB | uncompressed MB/s per core-s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| l_extendedprice | 147.5 | 541 | 25% | 9.0 | 415 | 576 | 1064 |
+| l_partkey | 138.5 | 508 | 24% | 8.5 | 413 | 589 | 1160 |
+| l_suppkey | 120.3 | 441 | 21% | 7.4 | 282 | 406 | 922 |
+| l_orderkey | 90.8 | 333 | 16% | 5.5 | 160 | 227 | 683 |
+| l_quantity | 50.2 | 184 | 9% | 3.1 | 45 | 45 | 247 |
+| l_discount | 38.5 | 141 | 7% | 2.4 | 30 | 30 | 214 |
+
+Q10: lineitem output_rows 5.999e+07, sample rows 1.636e+07 (scale x3.667), decode_time 1.36 s, sum of scaled column times 1.30 s, time_elapsed_processing 1.80 s
+| column | sampled ms | scaled to the scan ms | share | ns/row | compressed MB | uncompressed MB | uncompressed MB/s per core-s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| l_extendedprice | 175.2 | 642 | 49% | 10.7 | 415 | 576 | 896 |
+| l_orderkey | 96.0 | 352 | 27% | 5.9 | 160 | 227 | 646 |
+| l_discount | 44.4 | 163 | 13% | 2.7 | 30 | 30 | 186 |
+| l_returnflag | 38.5 | 141 | 11% | 2.4 | 15 | 15 | 104 |

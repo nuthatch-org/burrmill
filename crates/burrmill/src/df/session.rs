@@ -121,6 +121,32 @@ const PLANS_KEPT: usize = 128;
 /// A statement longer than this is not kept: a long one is seldom run twice.
 const PLANNED_SQL_BYTES: usize = 64 << 10;
 
+/// How often a Parquet scan decodes a row group one column at a time, so `EXPLAIN ANALYZE`
+/// can say which column the decode time went to: one row group in this many, zero for none.
+/// It rides in the session config, where the scan's table provider reads it at plan time.
+#[derive(Clone, Debug, Default)]
+pub struct ColumnDecodeSample(Arc<std::sync::atomic::AtomicUsize>);
+
+impl ColumnDecodeSample {
+    /// Starts at `$BURRMILL_COLUMN_DECODE_SAMPLE`, if set to a number, for a run that cannot call
+    /// [`Engine::set_column_decode_sample`].
+    fn from_env() -> Self {
+        let every = std::env::var("BURRMILL_COLUMN_DECODE_SAMPLE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        Self(Arc::new(std::sync::atomic::AtomicUsize::new(every)))
+    }
+
+    fn set(&self, every: usize) {
+        self.0.store(every, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(super) fn every(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 pub struct MiniSession {
     session_id: String,
     config: SessionConfig,
@@ -130,6 +156,8 @@ pub struct MiniSession {
     one_pass: Arc<ConfigOptions>,
     /// A statement scanning fewer bytes than this is planned in `one_partition`; zero, none is.
     small_bytes: std::sync::atomic::AtomicU64,
+    /// One Parquet row group in this many is decoded column by column for `EXPLAIN ANALYZE`.
+    decode_sample: ColumnDecodeSample,
     runtime: Arc<RuntimeEnv>,
     footers: Arc<Footers>,
     _local_share: LocalShare,
@@ -410,10 +438,12 @@ impl MiniSession {
         cancel: crate::CancelToken,
     ) -> DFResult<Self> {
         // The token rides in the config too, for an owned operator that loops inside one poll.
+        let decode_sample = ColumnDecodeSample::from_env();
         let mut config = SessionConfig::new()
             .with_target_partitions(threads.max(1))
             .with_collect_statistics(false)
-            .with_extension(Arc::new(cancel.clone()));
+            .with_extension(Arc::new(cancel.clone()))
+            .with_extension(Arc::new(decode_sample.clone()));
         config.options_mut().sql_parser.enable_ident_normalization = false;
         // At one target partition an InterleaveExec keeps nothing apart, and DataFusion's sort
         // enforcement can then drop a one-partition repartition under one it already built, which
@@ -671,6 +701,7 @@ impl MiniSession {
             one_partition,
             one_pass: Arc::new(one_pass),
             small_bytes: std::sync::atomic::AtomicU64::new(super::smallinputs::SMALL_BYTES),
+            decode_sample,
             runtime,
             footers,
             _local_share: LocalShare::new(footer_limit),
@@ -1019,6 +1050,10 @@ impl MiniSession {
             return self.query_planner.create_physical_plan(plan, &one).await;
         }
         self.query_planner.create_physical_plan(plan, self).await
+    }
+
+    pub fn set_column_decode_sample(&self, every: usize) {
+        self.decode_sample.set(every);
     }
 
     pub fn set_small_bytes(&self, bytes: u64) {

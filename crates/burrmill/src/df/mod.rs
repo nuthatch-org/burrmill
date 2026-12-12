@@ -703,6 +703,15 @@ impl Engine {
         self.session.set_small_bytes(bytes);
     }
 
+    /// Makes a Parquet scan decode one row group in `every` one column at a time, so `EXPLAIN
+    /// ANALYZE` shows `sample_decode_time[column]` and `sample_rows[column]` for each column the
+    /// scan reads, beside the `decode_time`, `compressed_bytes[column]` and
+    /// `uncompressed_bytes[column]` it always shows. The sample reads and decodes those row
+    /// groups a second time, so it is off (0) unless set here or by `BURRMILL_COLUMN_DECODE_SAMPLE`.
+    pub fn set_column_decode_sample(&self, every: usize) {
+        self.session.set_column_decode_sample(every);
+    }
+
     /// Whether `EXPLAIN` and `EXPLAIN ANALYZE` answer or are refused. A host serving untrusted SQL
     /// refuses them: a plan shows the server's segment paths and the `__raw`, `__hot` and `__union`
     /// registrations the surface otherwise hides.
