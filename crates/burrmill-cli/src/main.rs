@@ -24,6 +24,7 @@ use std::process::ExitCode;
 use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, Engine, EngineBuilder, Receipt};
 
+mod http;
 mod shell;
 
 const USAGE: &str = "usage:
@@ -34,7 +35,8 @@ const USAGE: &str = "usage:
                  [--threads N] [--memory BYTES]
                  a shell over the tables; .help in it lists its commands
 
-A PATH is a Parquet file or directory, a nest, or a .csv, .json, .ndjson or .jsonl file.
+A PATH is a Parquet file or directory, a nest, or a .csv, .json, .ndjson or .jsonl file, or the
+https:// URL of one .parquet file, read by byte ranges (the server must answer Range with 206).
 CSV and JSON are read into memory, out of --memory. A CSV's header is found from the file;
 --header and --no-header say it has one or has none.";
 
@@ -117,6 +119,16 @@ fn parse(argv: &[String]) -> Result<Args, String> {
 fn tables(mut b: EngineBuilder, paths: &[String]) -> Result<EngineBuilder, String> {
     let mut nest = false;
     for p in paths {
+        if let Some((given, url)) = url_table(p) {
+            let (store, dir) = http::HttpStore::new(url)?;
+            let name = match given {
+                Some(n) => n.to_string(),
+                None => http::HttpStore::stem(url)
+                    .ok_or_else(|| format!("{url}: no file name to give a table"))?,
+            };
+            b = b.parquet_store(store, &dir, &name);
+            continue;
+        }
         let (given, pattern) = match p.split_once('=').filter(|(n, _)| !n.contains('/')) {
             Some((name, path)) => (Some(name), path),
             None => (None, p.as_str()),
@@ -174,6 +186,30 @@ fn tables(mut b: EngineBuilder, paths: &[String]) -> Result<EngineBuilder, Strin
         }
     }
     Ok(b)
+}
+
+/// `[NAME=]URL` for an `https://` (or `http://`) path: the name given, and the URL.
+fn url_table(p: &str) -> Option<(Option<&str>, &str)> {
+    if http::is_url(p) {
+        return Some((None, p));
+    }
+    p.split_once('=')
+        .filter(|(n, u)| !n.contains('/') && http::is_url(u))
+        .map(|(n, u)| (Some(n), u))
+}
+
+/// A tokio runtime that outlives the open: the connections a URL's reads reuse are driven by it.
+fn http_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    if let Some(rt) = RT.get() {
+        return Ok(rt);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(RT.get_or_init(|| rt))
 }
 
 /// One table over every file `pattern` matches, sorted and each once, named `name` or else the
@@ -290,7 +326,13 @@ fn engine(a: &Args) -> Result<Engine, String> {
     if a.command == "q" {
         b = b.csv_statement(&a.first);
     }
-    let e = tables(b, &a.paths)?.open().map_err(|e| e.to_string())?;
+    let b = tables(b, &a.paths)?;
+    let e = if a.paths.iter().any(|p| url_table(p).is_some()) {
+        http_runtime()?.block_on(b.open_async())
+    } else {
+        b.open()
+    }
+    .map_err(|e| e.to_string())?;
     e.set_strict_decimals(a.strict);
     e.set_deterministic(a.deterministic);
     Ok(e)

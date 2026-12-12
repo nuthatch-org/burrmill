@@ -1,0 +1,1 @@
+- `burrmill q` reads a Parquet file at an `https://` URL by a HEAD and Range reads, keeping its footer for the session, and refuses a server that does not answer Range with 206 or sends no Content-Length, naming the URL.
