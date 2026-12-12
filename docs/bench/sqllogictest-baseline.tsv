@@ -5,7 +5,7 @@ directory	pass	refused	wrong	error	skipped
 aggregate	888	916	1	66	1657
 alter	170	16	0	2	1448
 attach	2	4	0	0	1657
-binder	155	29	19	74	175
+binder	165	29	8	78	172
 cast	391	252	0	95	319
 catalog	206	71	0	14	3613
 collate	38	117	0	10	396

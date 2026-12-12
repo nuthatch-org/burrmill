@@ -1095,7 +1095,15 @@ test/sql/binder/duplicate_alias.test	8
 test/sql/binder/duplicate_alias.test	18
 test/sql/binder/duplicate_alias.test	23
 test/sql/binder/duplicate_alias.test	28
+test/sql/binder/empty_column_alias.test	5
+test/sql/binder/empty_column_alias.test	10
+test/sql/binder/empty_column_alias.test	15
+test/sql/binder/empty_column_alias.test	20
 test/sql/binder/empty_column_alias.test	25
+test/sql/binder/empty_column_alias.test	28
+test/sql/binder/empty_column_alias.test	33
+test/sql/binder/empty_column_alias.test	43
+test/sql/binder/empty_column_alias.test	48
 test/sql/binder/expression_binder_coverage.test	5
 test/sql/binder/function_chaining_19035.test	25
 test/sql/binder/group_by_incremental_alias.test	5
@@ -1140,6 +1148,7 @@ test/sql/binder/string_literal_binding.test	75
 test/sql/binder/string_literal_binding.test	81
 test/sql/binder/string_literal_binding.test	87
 test/sql/binder/string_literal_binding.test	94
+test/sql/binder/string_literal_binding.test	100
 test/sql/binder/string_literal_binding.test	106
 test/sql/binder/test_case_insensitive_binding.test	7
 test/sql/binder/test_case_insensitive_binding.test	10
@@ -1215,6 +1224,7 @@ test/sql/binder/test_string_alias.test	9
 test/sql/binder/test_string_alias.test	19
 test/sql/binder/test_string_alias.test	22
 test/sql/binder/test_string_alias.test	26
+test/sql/binder/test_string_alias.test	30
 test/sql/cast/boolean_autocast.test	6
 test/sql/cast/boolean_autocast.test	11
 test/sql/cast/boolean_autocast.test	16
