@@ -695,6 +695,11 @@ impl MiniSession {
                 build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
             }) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
         });
+        let shared_scans = budget.map(|b| {
+            Arc::new(super::sharedscan::SharedScans {
+                pool_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64,
+            }) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+        });
         Ok(Self {
             session_id: "s".into(),
             config,
@@ -906,6 +911,8 @@ impl MiniSession {
                 // `FilterExec` that stayed takes its predicate as a selection.
                 Arc::new(super::fusedpartial::FusedPartial),
             ])
+            // Once every filter is where it stays, so two reads match on what they hold.
+            .chain(shared_scans)
             // Only a bounded pool charges the views; unbounded, the copy buys nothing.
             .chain(budget.is_some().then(|| {
                 Arc::new(super::compactviews::CompactViews)
