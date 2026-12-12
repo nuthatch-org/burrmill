@@ -660,6 +660,11 @@ impl MiniSession {
                 build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
             }) as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
         });
+        let keys_first = budget.filter(|b| b.spill.is_some()).map(|b| {
+            Arc::new(super::otherkeys::KeysFirst {
+                build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
+            }) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+        });
         Ok(Self {
             session_id: "s".into(),
             config,
@@ -844,6 +849,8 @@ impl MiniSession {
                     }))
                     // Once the build sides are chosen; only where a join that can spill may.
                     .chain(after_selection.then_some(spilling_joins.clone()).flatten())
+                    // After the groups are placed, so it can take the ones it can do without.
+                    .chain(after_selection.then_some(keys_first.clone()).flatten())
             })
             .chain([
                 Arc::new(super::topkfilter::TopKFilters)
