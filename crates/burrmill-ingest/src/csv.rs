@@ -415,6 +415,7 @@ fn count(
     stop: usize,
     clock: &(dyn Fn() -> Result<()> + Sync),
     guess: Option<&Guess>,
+    read: Option<&[bool]>,
 ) -> (usize, std::result::Result<Counted, Failed>) {
     let mut width = 0;
     let mut widths: Vec<(usize, u64)> = Vec::new();
@@ -447,6 +448,8 @@ fn count(
             }
         } else if let Some(b) = &mut builder {
             b.push_counting(row, at + 1, Some(&mut tallies));
+        } else if let Some(read) = read {
+            infer::tally_row_masked(&mut tallies, row, read);
         } else {
             infer::tally_row(&mut tallies, row);
         }
@@ -470,6 +473,32 @@ fn count(
         built,
     });
     (start, counted)
+}
+
+/// Which columns to read of a file whose first chunk is `first`: those named in `wanted` (as a
+/// header row would name them, ignoring case), and one column the first chunk types, where none
+/// named is, for a header to be found by. `None` where the first chunk has no row to take names
+/// from.
+fn read_mask(
+    first: &Counted,
+    wanted: &[String],
+    locale: crate::sniff::Locale,
+    mode: Header,
+) -> Option<(Vec<bool>, Vec<bool>)> {
+    let row = first.first.as_ref()?;
+    let names = infer::column_names(Some(row.as_slice()), first.width);
+    let build: Vec<bool> = names
+        .iter()
+        .map(|n| wanted.iter().any(|w| w.eq_ignore_ascii_case(n)))
+        .collect();
+    let mut mask = build.clone();
+    let typed =
+        |i: usize| !row[i].is_empty() && first.tallies.get(i).is_some_and(|t| t.typed(locale));
+    if mode == Header::Auto && !(0..row.len().min(mask.len())).any(|i| mask[i] && typed(i)) {
+        let probe = (0..row.len().min(mask.len())).find(|&i| typed(i))?;
+        mask[probe] = true;
+    }
+    Some((mask, build))
 }
 
 /// The width a row should have: a header's, else the width most rows have, the smaller where two
@@ -503,6 +532,7 @@ pub(crate) fn read(
     memory: u64,
     bytes_read: u64,
     threads: usize,
+    wanted: Option<&[String]>,
     clock: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<(Vec<RecordBatch>, IngestReport)> {
     read_in(
@@ -514,6 +544,7 @@ pub(crate) fn read(
         bytes_read,
         threads,
         CHUNK_BYTES,
+        wanted,
         clock,
     )
 }
@@ -550,6 +581,7 @@ fn read_in(
     bytes_read: u64,
     threads: usize,
     chunk_bytes: usize,
+    wanted: Option<&[String]>,
     clock: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<(Vec<RecordBatch>, IngestReport)> {
     let p = Parser::new(text, &dialect, budget);
@@ -573,10 +605,20 @@ fn read_in(
     };
 
     // The first chunk alone, and from it a guess at the plan.
-    let first_chunk = count(&p, 0, stop(0), clock, None).1;
+    let first_chunk = count(&p, 0, stop(0), clock, None, None).1;
     let first_chunk = first_chunk.map_err(|f| failed(0, f))?;
     let held = AtomicU64::new(0);
-    let guess = (first_chunk.walked.rows > 0 && jobs > 1).then(|| {
+    // The columns to read, where the caller named some: those it named, found in the header row
+    // as it would be read if it is one, and a column that reads as typed, so that a header is
+    // found without reading the rest. Settled below; a file that is not read so reads whole.
+    let (read, build) = match wanted
+        .filter(|_| jobs > 1 && mode != Header::No)
+        .and_then(|w| read_mask(&first_chunk, w, dialect.locale, mode))
+    {
+        Some((read, build)) => (Some(read), Some(build)),
+        None => (None, None),
+    };
+    let guess = (first_chunk.walked.rows > 0 && jobs > 1 && read.is_none()).then(|| {
         let c = &first_chunk;
         let (header, names, tallies) = settle(
             c.first.as_ref(),
@@ -618,6 +660,7 @@ fn read_in(
             stop(k),
             clock,
             guess.as_ref(),
+            read.as_deref(),
         )
     });
     let mut chunks: Vec<Counted> = Vec::with_capacity(jobs);
@@ -631,7 +674,7 @@ fn read_in(
         let counted = if start == at {
             counted
         } else {
-            count(&p, at, stop(j + 1), clock, None).1
+            count(&p, at, stop(j + 1), clock, None, read.as_deref()).1
         };
         let c = counted.map_err(|f| failed(rows, f))?;
         rows += c.walked.rows;
@@ -660,6 +703,22 @@ fn read_in(
         }
     }
     let (header, names, tallies) = settle(first.as_ref(), rest, rows, width, dialect.locale, mode);
+    if read.is_some() && !header {
+        // The header was not found from the columns read, which cannot say it is none: read it
+        // all.
+        return read_in(
+            text,
+            dialect,
+            mode,
+            budget,
+            memory,
+            bytes_read,
+            threads,
+            chunk_bytes,
+            None,
+            clock,
+        );
+    }
     let data_rows = rows - u64::from(header);
     if data_rows > budget.max_rows {
         return Err(budget.breach("max_rows", budget.max_rows, data_rows));
@@ -668,7 +727,10 @@ fn read_in(
         first.as_ref().filter(|_| header),
         chunks.iter().map(|c| c.widths.as_slice()),
     );
-    let plan = Plan::new(names, &tallies, data_rows, dialect.locale, None).expecting(expected);
+    let mut plan = Plan::new(names, &tallies, data_rows, dialect.locale, None).expecting(expected);
+    if let Some(build) = &build {
+        plan = plan.reading(build);
+    }
     // What was built under the guess stands where the guess was the file's plan.
     let guessed_right = guess.as_ref().is_some_and(|g| {
         g.header == header && g.width == width && g.expected == expected && g.plan.reads_as(&plan)
@@ -741,6 +803,10 @@ fn read_in(
         let k = todo[j];
         let c = &chunks[k];
         let (skip, base) = placed[k];
+        // Nothing to build, and every row the width it should be: the rows are counted already.
+        if plan.reads_nothing() && c.widths.iter().all(|w| w.0 == expected) {
+            return Ok(plan.null_batch(c.walked.rows as usize - usize::from(skip)));
+        }
         let bytes: Vec<u64> = c.tallies.iter().map(|t| t.bytes).collect();
         let mut b = BatchBuilder::new(&plan, c.walked.rows as usize, &bytes, true);
         let mut data = base;
@@ -810,6 +876,7 @@ mod tests {
             text.len() as u64,
             threads,
             chunk_bytes,
+            None,
             &|| Ok(()),
         )
         .unwrap();
@@ -843,6 +910,103 @@ mod tests {
         "",
         "\n\n\n",
     ];
+
+    /// `text` read in small chunks, naming `wanted` where it is `Some`.
+    fn projected(
+        text: &str,
+        header: Header,
+        wanted: Option<&[String]>,
+    ) -> (RecordBatch, IngestReport) {
+        let dialect = sniff_dialect(text, EncodingKind::Utf8);
+        let (batches, report) = read_in(
+            text,
+            dialect,
+            header,
+            &Budget::untrusted(),
+            text.len() as u64,
+            text.len() as u64,
+            3,
+            64,
+            wanted,
+            &|| Ok(()),
+        )
+        .unwrap();
+        let schema = batches[0].schema();
+        (
+            arrow::compute::concat_batches(&schema, &batches).unwrap(),
+            report,
+        )
+    }
+
+    fn table(rows: usize, bad: Option<usize>) -> String {
+        let mut s = String::from("id,amount,who,seen\n");
+        for i in 0..rows {
+            let seen = if bad == Some(i) {
+                "not a date".to_string()
+            } else {
+                format!("2024-01-{:02}", i % 28 + 1)
+            };
+            s.push_str(&format!("{i},{}.{:02},w{},{seen}\n", i * 3, i % 100, i % 5));
+        }
+        s
+    }
+
+    #[test]
+    fn a_column_not_read_is_not_typed_and_the_rest_read_as_they_are() {
+        let text = table(400, None);
+        let (whole, full) = projected(&text, Header::Auto, None);
+        for header in [Header::Auto, Header::Yes] {
+            for wanted in [
+                vec!["amount"],
+                vec!["AMOUNT", "seen"],
+                vec![],
+                vec!["nothing"],
+            ] {
+                let wanted: Vec<String> = wanted.into_iter().map(String::from).collect();
+                let (got, report) = projected(&text, header, Some(&wanted));
+                assert_eq!(got.num_rows(), whole.num_rows());
+                assert_eq!(report.rows, full.rows);
+                assert_eq!(report.header, full.header);
+                let mut unread = 0;
+                for (i, c) in full.columns.iter().enumerate() {
+                    let read = wanted.iter().any(|w| w.eq_ignore_ascii_case(&c.name));
+                    if read {
+                        assert_eq!(report.columns[i], *c, "{header:?} {wanted:?}");
+                        assert_eq!(got.column(i), whole.column(i), "{header:?} {wanted:?}");
+                    } else if got.column(i).data_type() == &arrow::datatypes::DataType::Null {
+                        assert_eq!(report.columns[i].name, c.name);
+                        unread += 1;
+                    } else {
+                        // The one column read so that a header can be found.
+                        assert_eq!(got.column(i), whole.column(i), "{header:?} {wanted:?}");
+                    }
+                }
+                assert_eq!(report.dialect, full.dialect);
+                assert!(unread >= 2, "{header:?} {wanted:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_malformed_cell_in_a_column_not_read_changes_nothing_that_is() {
+        let clean = table(400, None);
+        let dirty = table(400, Some(250));
+        let wanted = vec!["amount".to_string()];
+        let (a, ra) = projected(&clean, Header::Auto, Some(&wanted));
+        let (b, rb) = projected(&dirty, Header::Auto, Some(&wanted));
+        assert_eq!(a, b);
+        assert_eq!(ra, rb);
+        assert!(rb.rejected.is_empty());
+        // Read, the cell is found and named.
+        let wanted = vec!["seen".to_string()];
+        let (_, rc) = projected(&dirty, Header::Auto, Some(&wanted));
+        assert_eq!(rc.rejected.len(), 1);
+        // A ragged row is found whichever columns are read.
+        let ragged = clean.replace("w3,", "w3,x,x,");
+        let wanted = vec!["amount".to_string()];
+        let (_, rr) = projected(&ragged, Header::Auto, Some(&wanted));
+        assert!(!rr.rejected.is_empty());
+    }
 
     #[test]
     fn a_file_read_in_chunks_is_the_file_read_whole() {

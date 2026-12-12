@@ -1,0 +1,15 @@
+Q1 run1 main=12.648 branch=7.209 duckdb=1.844 load1=13.45,13.56,13.56
+Q1 run2 main=7.856 branch=6.593 duckdb=1.862 load1=12.92,12.85,12.85
+Q1 run3 main=8.200 branch=7.039 duckdb=2.136 load1=12.48,12.13,12.60
+Q1 run4 main=9.881 branch=6.937 duckdb=1.951 load1=13.19,13.74,13.74
+Q1 run5 main=13.127 branch=10.353 duckdb=3.277 load1=13.76,14.02,14.74
+Q2 run1 main=14.575 branch=12.472 duckdb=2.936 load1=14.83,14.88,15.05
+Q2 run2 main=8.936 branch=10.469 duckdb=3.078 load1=14.49,14.43,14.43
+Q2 run3 main=9.037 branch=10.827 duckdb=3.325 load1=15.41,14.83,15.48
+Q2 run4 main=10.847 branch=17.331 duckdb=4.951 load1=16.56,16.94,17.66
+Q2 run5 main=14.574 branch=15.121 duckdb=2.745 load1=17.97,17.15,17.15
+Q3 run1 main=8.599 branch=11.339 duckdb=2.331 load1=16.89,16.37,16.42
+Q3 run2 main=9.026 branch=10.260 duckdb=2.151 load1=16.47,15.86,15.63
+Q3 run3 main=8.856 branch=11.661 duckdb=2.206 load1=15.20,15.17,15.17
+Q3 run4 main=12.494 branch=14.461 duckdb=3.624 load1=14.67,14.89,14.89
+Q3 run5 main=14.998 branch=12.295 duckdb=2.398 load1=15.98,18.64,18.64

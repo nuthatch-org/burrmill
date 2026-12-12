@@ -285,12 +285,12 @@ fn budget(a: &Args) -> Budget {
 }
 
 fn engine(a: &Args) -> Result<Engine, String> {
-    let e = tables(
-        Engine::builder().budget(budget(a)).csv_header(a.header),
-        &a.paths,
-    )?
-    .open()
-    .map_err(|e| e.to_string())?;
+    let mut b = Engine::builder().budget(budget(a)).csv_header(a.header);
+    // The one statement `q` runs, so a CSV is read for the columns it names.
+    if a.command == "q" {
+        b = b.csv_statement(&a.first);
+    }
+    let e = tables(b, &a.paths)?.open().map_err(|e| e.to_string())?;
     e.set_strict_decimals(a.strict);
     e.set_deterministic(a.deterministic);
     Ok(e)

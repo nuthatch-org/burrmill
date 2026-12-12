@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    ArrayRef, AsArray, BooleanBuilder, Date32Builder, Decimal128Builder, Int64Builder, RecordBatch,
-    StringBuilder, TimestampMicrosecondBuilder,
+    ArrayRef, AsArray, BooleanBuilder, Date32Builder, Decimal128Builder, Int64Builder, NullArray,
+    RecordBatch, StringBuilder, TimestampMicrosecondBuilder,
 };
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 
@@ -232,6 +232,28 @@ impl ColumnTally {
         (point, comma)
     }
 
+    /// What `observe` adds to the votes on the decimal mark and nothing else: the one thing a
+    /// column that is not read says about how the columns that are read are typed.
+    fn vote(&mut self, raw: &str) {
+        let cell = trim(raw);
+        if cell.is_empty() || !cell.bytes().any(|b| b == b'.' || b == b',') {
+            return;
+        }
+        let point = parse_number(cell, Locale::Point).is_some();
+        let comma = comma_may_read(cell) && parse_number(cell, Locale::Comma).is_some();
+        match (point, comma) {
+            (true, true) => self.votes.ambiguous += 1,
+            (true, false) => self.votes.point += 1,
+            (false, true) => self.votes.comma += 1,
+            (false, false) => {}
+        }
+    }
+
+    /// Whether the cells counted so far read as something other than text under `locale`.
+    pub fn typed(&self, locale: Locale) -> bool {
+        !matches!(self.under(locale).choose().0, InferredType::Text)
+    }
+
     pub fn merge(&mut self, o: &ColumnTally) {
         self.shared.merge(&o.shared);
         self.point.merge(&o.point);
@@ -259,6 +281,21 @@ pub(crate) fn tally_row(tallies: &mut Vec<ColumnTally>, row: &impl Cells) {
     }
     for (i, t) in tallies.iter_mut().enumerate().take(row.len()) {
         t.observe(row.cell(i));
+    }
+}
+
+/// As [`tally_row`], reading only the columns `read` marks: the others add their votes on the
+/// decimal mark and are not typed.
+pub(crate) fn tally_row_masked(tallies: &mut Vec<ColumnTally>, row: &impl Cells, read: &[bool]) {
+    if tallies.len() < row.len() {
+        tallies.resize_with(row.len(), ColumnTally::default);
+    }
+    for (i, t) in tallies.iter_mut().enumerate().take(row.len()) {
+        if read.get(i).copied().unwrap_or(false) {
+            t.observe(row.cell(i));
+        } else {
+            t.vote(row.cell(i));
+        }
     }
 }
 
@@ -357,6 +394,8 @@ pub(crate) struct Plan {
     /// The width a CSV row should have, the most common: a row of another is ragged. Without a
     /// say it is the number of columns.
     expected: usize,
+    /// Columns that are not read: no type chosen, none built, a null column in the schema.
+    skipped: Vec<bool>,
 }
 
 impl Plan {
@@ -418,7 +457,63 @@ impl Plan {
             locales,
             locale,
             expected: names_len,
+            skipped: Vec::new(),
         }
+    }
+
+    /// As this, with the columns `read` does not mark left unread. They are still in the schema,
+    /// as null columns, so the table has the file's width.
+    pub fn reading(mut self, read: &[bool]) -> Self {
+        self.skipped = (0..self.columns.len())
+            .map(|i| !read.get(i).copied().unwrap_or(false))
+            .collect();
+        for (c, _) in self
+            .columns
+            .iter_mut()
+            .zip(&self.skipped)
+            .filter(|(_, skip)| **skip)
+        {
+            c.note = Some(NOTE_NOT_READ);
+        }
+        let fields: Vec<Field> = self
+            .columns
+            .iter()
+            .zip(&self.skipped)
+            .map(|(c, skip)| {
+                let t = if *skip {
+                    DataType::Null
+                } else {
+                    arrow_type(&c.inferred)
+                };
+                Field::new(&c.name, t, true)
+            })
+            .collect();
+        self.schema = Arc::new(Schema::new(fields));
+        self
+    }
+
+    /// Whether no column is built, so that rows need not be read again for a batch.
+    pub fn reads_nothing(&self) -> bool {
+        !self.skipped.is_empty() && self.skipped.iter().all(|s| *s)
+    }
+
+    /// A batch of `rows` rows of a plan that [`Plan::reads_nothing`], and no issues.
+    pub fn null_batch(&self, rows: usize) -> (RecordBatch, Issues) {
+        let arrays = self
+            .columns
+            .iter()
+            .map(|_| Arc::new(NullArray::new(rows)) as ArrayRef)
+            .collect();
+        let batch = RecordBatch::try_new(Arc::clone(&self.schema), arrays)
+            .expect("null columns match a schema of null columns");
+        let issues = Issues {
+            by_column: vec![(Vec::new(), 0); self.columns.len()],
+        };
+        (batch, issues)
+    }
+
+    fn skips(&self, i: usize) -> bool {
+        self.skipped.get(i).copied().unwrap_or(false)
     }
 
     /// As this, with rows of `width` fields expected, though a wider row may widen the table.
@@ -492,6 +587,9 @@ impl Plan {
     pub fn estimate(&self, rows: u64, batches: u64, tallies: &[ColumnTally]) -> u64 {
         let mut total = 0u64;
         for (i, c) in self.columns.iter().enumerate() {
+            if self.skips(i) {
+                continue;
+            }
             let fixed = match c.inferred {
                 InferredType::Integer | InferredType::Timestamp => rows * 8,
                 InferredType::Decimal { .. } => rows * 16,
@@ -566,6 +664,8 @@ enum ColumnBuilder {
     Date(Date32Builder),
     Timestamp(TimestampMicrosecondBuilder),
     Text(StringBuilder),
+    /// A column that is not read: the rows it has had.
+    Skipped(usize),
 }
 
 impl ColumnBuilder {
@@ -587,6 +687,10 @@ impl ColumnBuilder {
     /// Appends `cell`, or a null where the row has no such field. False where the cell does not
     /// read as the column's type, and a null went in for it.
     fn push(&mut self, cell: Option<&str>, locale: Locale) -> bool {
+        if let Self::Skipped(n) = self {
+            *n += 1;
+            return true;
+        }
         let Some(cell) = cell else {
             self.push_null();
             return true;
@@ -654,6 +758,10 @@ impl ColumnBuilder {
 
     /// `cell`, already read as `kind` under the column's locale.
     fn push_kind(&mut self, cell: &str, kind: Kind) -> bool {
+        if let Self::Skipped(n) = self {
+            *n += 1;
+            return true;
+        }
         if let Self::Text(b) = self {
             match cell {
                 "" => b.append_null(),
@@ -705,6 +813,7 @@ impl ColumnBuilder {
             Self::Date(b) => b.append_null(),
             Self::Timestamp(b) => b.append_null(),
             Self::Text(b) => b.append_null(),
+            Self::Skipped(n) => *n += 1,
         }
     }
 
@@ -720,6 +829,7 @@ impl ColumnBuilder {
             Self::Date(mut b) => Arc::new(b.finish()),
             Self::Timestamp(mut b) => Arc::new(b.finish()),
             Self::Text(mut b) => Arc::new(b.finish()),
+            Self::Skipped(n) => Arc::new(NullArray::new(n)),
         }
     }
 }
@@ -741,6 +851,9 @@ impl<'a> BatchBuilder<'a> {
             .iter()
             .enumerate()
             .map(|(i, c)| {
+                if plan.skips(i) {
+                    return ColumnBuilder::Skipped(0);
+                }
                 let b = bytes.get(i).copied().unwrap_or(0) as usize;
                 ColumnBuilder::new(&c.inferred, rows, b)
             })
@@ -1158,6 +1271,7 @@ fn digits<T: std::str::FromStr>(text: &str) -> Option<T> {
 
 const NOTE_NESTED: &str = "kept as text: a value is a JSON object or array";
 const NOTE_LEADING_ZERO: &str = "kept as text: a value has a leading zero";
+const NOTE_NOT_READ: &str = "not read: the statement does not use it";
 const NOTE_AMBIGUOUS_MARK: &str = "kept as text: every number reads both as 1.234 and as 1,234, and nothing in the file says which";
 
 #[derive(Default, Clone)]
