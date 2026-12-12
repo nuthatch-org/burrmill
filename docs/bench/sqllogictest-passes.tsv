@@ -10534,6 +10534,7 @@ test/sql/types/enum/test_alter_enum.test	10
 test/sql/types/float/ieee_floating_points.test	7
 test/sql/types/float/ieee_floating_points.test	10
 test/sql/types/float/ieee_floating_points.test	14
+test/sql/types/float/ieee_floating_points.test	24
 test/sql/types/float/infinity_test.test	10
 test/sql/types/float/infinity_test.test	16
 test/sql/types/float/infinity_test.test	21
@@ -11515,6 +11516,13 @@ test/sql/types/map/map_keys_outer_join_null.test	39
 test/sql/types/map/map_keys_outer_join_null.test	42
 test/sql/types/map/map_keys_outer_join_null.test	45
 test/sql/types/map/map_keys_outer_join_null.test	50
+test/sql/types/map/map_null.test	4
+test/sql/types/map/map_null.test	9
+test/sql/types/map/map_null.test	14
+test/sql/types/map/map_null.test	19
+test/sql/types/map/map_null.test	24
+test/sql/types/map/map_null.test	29
+test/sql/types/map/map_null.test	34
 test/sql/types/nested/array/array_aggregate.test	5
 test/sql/types/nested/array/array_aggregate.test	8
 test/sql/types/nested/array/array_aggregate.test	16
@@ -11873,6 +11881,7 @@ test/sql/types/nested/map/test_map_subscript.test	159
 test/sql/types/nested/map/test_map_subscript.test	162
 test/sql/types/nested/map/test_map_subscript.test	179
 test/sql/types/nested/map/test_map_subscript.test	206
+test/sql/types/nested/map/test_map_subscript.test	221
 test/sql/types/nested/map/test_map_subscript.test	226
 test/sql/types/nested/map/test_map_subscript_composite.test	18
 test/sql/types/nested/map/test_map_subscript_composite.test	63

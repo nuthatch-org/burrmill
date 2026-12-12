@@ -862,8 +862,9 @@ fn order_by_an_expression_over_an_output_alias_reads_the_alias() {
 }
 
 #[test]
-fn modulo_by_zero_beside_a_float_is_null_and_between_exact_types_raises() {
-    // Arrow's kernel refused the whole statement; beside a float `% 0` is NULL a row at a time.
+fn modulo_by_zero_beside_a_float_is_nan_and_between_exact_types_raises() {
+    // Arrow's kernel refused the whole statement; beside a float `% 0` is NaN (DuckDB's IEEE
+    // default, test/sql/types/float/ieee_floating_points.test) and NULL for a NULL dividend.
     // DuckDB 2.0.1 raises `Division by zero` between exact types (#430).
     assert_eq!(
         value(
@@ -873,8 +874,11 @@ fn modulo_by_zero_beside_a_float_is_null_and_between_exact_types_raises() {
         r#"[{"x":7,"a":1,"g":-1,"h":1.5},{"x":8,"a":null,"g":null,"h":null}]"#
     );
     assert_eq!(
-        value("SELECT 7.5::DOUBLE % y AS h FROM (VALUES (0)) t(y)"),
-        r#"[{"h":null}]"#
+        value(
+            "SELECT isnan(7.5::DOUBLE % y) AS h, isnan(7.5::FLOAT % y) AS f, \
+             (CAST(NULL AS DOUBLE) % y) IS NULL AS n FROM (VALUES (0)) t(y)"
+        ),
+        r#"[{"h":true,"f":true,"n":true}]"#
     );
     let e = Engine::open_empty().unwrap();
     for sql in [
@@ -1042,4 +1046,19 @@ fn a_call_matching_no_signature_is_a_plan_error_and_asks_for_no_bug_report() {
             "{sql}: {text}"
         );
     }
+}
+
+#[test]
+fn map_of_a_null_list_is_null_and_map_extract_of_a_null_key_is_refused() {
+    // test/sql/types/map/map_null.test; DataFusion built {[1, 2, 3]=NULL}.
+    assert_eq!(
+        value("SELECT MAP([1, 2, 3], NULL) IS NULL AS a, MAP(NULL, [1, 2, 3]) IS NULL AS b"),
+        r#"[{"a":true,"b":true}]"#
+    );
+    let e = Engine::open_empty().unwrap();
+    let m = e
+        .sql("SELECT MAP_EXTRACT(MAP([], []), NULL)")
+        .expect_err("a NULL key")
+        .to_string();
+    assert!(m.contains("not supported"), "{m}");
 }

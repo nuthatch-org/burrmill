@@ -2269,6 +2269,66 @@ fn unsupported_function(f: &sq::Function) -> Option<String> {
     })
 }
 
+/// `MAP(k, v)` with a NULL literal for either list is NULL in DuckDB; DataFusion built a map of
+/// the other list's elements to NULL.
+fn null_map(f: &sq::Function) -> Option<SqlExpr> {
+    let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
+        return None;
+    };
+    let sq::FunctionArguments::List(l) = &f.args else {
+        return None;
+    };
+    if !name.value.eq_ignore_ascii_case("map") || f.over.is_some() || f.filter.is_some() {
+        return None;
+    }
+    fn null_literal(e: &SqlExpr) -> bool {
+        match e {
+            SqlExpr::Value(v) => matches!(v.value, sq::Value::Null),
+            SqlExpr::Cast { expr, .. } => null_literal(expr),
+            _ => false,
+        }
+    }
+    let null = |a: &sq::FunctionArg| matches!(a, sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(e)) if null_literal(e));
+    (l.args.len() == 2 && l.args.iter().any(null)).then(|| SqlExpr::Value(sq::Value::Null.into()))
+}
+
+/// `map_extract(m, NULL)` is an empty list in DuckDB; DataFusion answered a list holding a NULL.
+fn null_map_key(f: &sq::Function) -> Option<String> {
+    let [sq::ObjectNamePart::Identifier(name)] = f.name.0.as_slice() else {
+        return None;
+    };
+    let sq::FunctionArguments::List(l) = &f.args else {
+        return None;
+    };
+    if !matches!(
+        name.value.to_ascii_lowercase().as_str(),
+        "map_extract" | "element_at"
+    ) {
+        return None;
+    }
+    let key_is_null = matches!(
+        l.args.get(1),
+        Some(sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(SqlExpr::Value(v))))
+            if matches!(v.value, sq::Value::Null)
+    );
+    // A NULL map is NULL whatever the key.
+    fn null_map_arg(e: &SqlExpr) -> bool {
+        match e {
+            SqlExpr::Value(v) => matches!(v.value, sq::Value::Null),
+            SqlExpr::Cast { expr, .. } => null_map_arg(expr),
+            SqlExpr::Nested(e) => null_map_arg(e),
+            SqlExpr::Function(f) => null_map(f).is_some(),
+            _ => false,
+        }
+    }
+    let map_is_null = matches!(
+        l.args.first(),
+        Some(sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(e))) if null_map_arg(e)
+    );
+    (key_is_null && !map_is_null)
+        .then(|| format!("{} of a NULL key is not supported here", name.value))
+}
+
 /// `list_filter(x, e -> e IS NOT NULL)`: the elements of `x` that are not NULL.
 fn without_nulls(f: &sq::Function, x: &SqlExpr) -> SqlExpr {
     let arg = |e: SqlExpr| sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(e));
@@ -3903,7 +3963,13 @@ impl VisitorMut for Rewriter {
                 self.refused = Some(why);
                 return ControlFlow::Break(());
             }
-            if let Some(case) = if_as_case(f) {
+            if let Some(why) = null_map_key(f) {
+                self.refused = Some(why);
+                return ControlFlow::Break(());
+            }
+            if let Some(null) = null_map(f) {
+                *e = null;
+            } else if let Some(case) = if_as_case(f) {
                 *e = case;
             } else if let Some(case) = null_list_guard(f) {
                 *e = case;
@@ -4782,6 +4848,7 @@ impl AnalyzerRule for DuckSemantics {
                             let t = t.transform_data(|e| modulo_by_zero(e, &schema))?;
                             let t = t.transform_data(|e| concat_of_lists(e, &schema))?;
                             let t = t.transform_data(|e| struct_cast_case(e, &schema))?;
+                            let t = t.transform_data(|e| round_decimal_by_column(e, &schema))?;
                             let t = t.transform_data(|e| timestamp_as_duckdb(e, &schema))?;
                             let t = t.transform_data(|e| {
                                 round_before_int_cast(e, &schema, &self.round)
@@ -4852,6 +4919,7 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
                 | "burrmill_hugeint"
                 | "burrmill_intdiv"
                 | "concat"
+                | "round"
         ),
         // `round_before_int_cast`, `timestamp_as_text`, `case_nullability`, `hugeint_null_test`.
         Expr::Cast(_) | Expr::TryCast(_) | Expr::Case(_) | Expr::IsNull(_) | Expr::IsNotNull(_) => {
@@ -5186,8 +5254,9 @@ fn guard_zero(e: Expr, guarded: bool, schema: &DFSchema) -> DFResult<Transformed
     })
 }
 
-/// `x % 0` beside a float is NULL here, where Arrow's kernel refuses the statement; the divisor
-/// becomes `nullif(y, 0)`, which the kernel skips. A non-zero literal divisor is left as written.
+/// `x % 0` beside a float is NaN, as DuckDB's IEEE default has it, where Arrow's kernel refuses the
+/// statement; the divisor becomes `CASE WHEN y = 0 THEN NaN ELSE y END`, and the kernel computes
+/// `x % NaN`, which is NaN, and NULL for a NULL `x`. A non-zero literal divisor is left as written.
 /// Between exact types the kernel's refusal stands: DuckDB raises `Division by zero` too.
 fn modulo_by_zero(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
     let Expr::BinaryExpr(BinaryExpr {
@@ -5211,9 +5280,28 @@ fn modulo_by_zero(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
             right,
         })));
     };
-    let divisor = Expr::ScalarFunction(datafusion_expr::expr::ScalarFunction::new_udf(
-        datafusion_functions::core::nullif(),
-        vec![*right, Expr::Literal(zero, None)],
+    let nan = if rt == DataType::Float32 {
+        ScalarValue::Float32(Some(f32::NAN))
+    } else {
+        ScalarValue::Float64(Some(f64::NAN))
+    };
+    let nan_type = nan.data_type();
+    let other = if rt == nan_type {
+        (*right).clone()
+    } else {
+        Expr::Cast(Cast::new(Box::new((*right).clone()), nan_type))
+    };
+    let divisor = Expr::Case(datafusion_expr::expr::Case::new(
+        None,
+        vec![(
+            Box::new(Expr::BinaryExpr(BinaryExpr::new(
+                right,
+                Operator::Eq,
+                Box::new(Expr::Literal(zero, None)),
+            ))),
+            Box::new(Expr::Literal(nan, None)),
+        )],
+        Some(Box::new(other)),
     ));
     Ok(Transformed::yes(Expr::BinaryExpr(BinaryExpr::new(
         left,
@@ -5241,6 +5329,36 @@ fn struct_cast_case(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
     if differs {
         return plan_err!(
             "casting a STRUCT to field names that differ from its own in case is not supported here"
+        );
+    }
+    Ok(Transformed::no(e))
+}
+
+/// `round(d, n)` of a DECIMAL with an `n` that is not a constant is refused. DuckDB's result type
+/// is fixed by `n` when it binds, so it has no such function (`No function matches`); DataFusion
+/// rounded each row to its own `n`.
+fn round_decimal_by_column(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::ScalarFunction(f) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    if f.func.name() != "round" || f.args.len() != 2 {
+        return Ok(Transformed::no(e));
+    }
+    let constant = |x: &Expr| {
+        let mut x = x;
+        while let Expr::Cast(c) = x {
+            x = &c.expr;
+        }
+        matches!(x, Expr::Literal(..))
+    };
+    if !constant(&f.args[1])
+        && matches!(
+            f.args[0].get_type(schema)?,
+            DataType::Decimal128(..) | DataType::Decimal256(..)
+        )
+    {
+        return plan_err!(
+            "round of a DECIMAL to a number of places that is not a constant is not supported here"
         );
     }
     Ok(Transformed::no(e))
