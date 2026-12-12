@@ -2893,6 +2893,9 @@ test/sql/function/array/array_length.test	29
 test/sql/function/array/array_length.test	62
 test/sql/function/array/array_length.test	80
 test/sql/function/array/array_length.test	87
+test/sql/function/array/array_size_mismatch_argument.test	5
+test/sql/function/array/array_size_mismatch_argument.test	10
+test/sql/function/array/array_size_mismatch_argument.test	15
 test/sql/function/array/array_size_mismatch_argument.test	20
 test/sql/function/array/array_value_size_mismatch.test	10
 test/sql/function/array/array_value_size_mismatch.test	13
@@ -3164,6 +3167,7 @@ test/sql/function/generic/test_null_if.test	38
 test/sql/function/generic/test_null_if.test	41
 test/sql/function/generic/test_null_if.test	48
 test/sql/function/generic/test_resolve_types.test	11
+test/sql/function/generic/test_resolve_types.test	16
 test/sql/function/generic/test_resolve_types.test	22
 test/sql/function/generic/test_resolve_types.test	44
 test/sql/function/generic/test_set.test	6
@@ -3845,6 +3849,8 @@ test/sql/function/list/list_sort_interval.test	16
 test/sql/function/list/list_sort_interval.test	21
 test/sql/function/list/list_sort_interval.test	26
 test/sql/function/list/list_sort_interval.test	42
+test/sql/function/list/list_sort_interval.test	50
+test/sql/function/list/list_sort_interval.test	55
 test/sql/function/list/list_sort_interval.test	62
 test/sql/function/list/list_sort_interval.test	67
 test/sql/function/list/list_sort_interval.test	76
@@ -3946,6 +3952,7 @@ test/sql/function/numeric/decimal_mod.test	5
 test/sql/function/numeric/decimal_mod.test	10
 test/sql/function/numeric/decimal_mod.test	16
 test/sql/function/numeric/decimal_mod.test	21
+test/sql/function/numeric/decimal_mod.test	32
 test/sql/function/numeric/decimal_mod.test	37
 test/sql/function/numeric/round_null_beyond_width.test	8
 test/sql/function/numeric/round_null_beyond_width.test	11
@@ -4433,6 +4440,7 @@ test/sql/function/string/test_contains.test	101
 test/sql/function/string/test_contains.test	110
 test/sql/function/string/test_contains.test	119
 test/sql/function/string/test_contains.test	127
+test/sql/function/string/test_contains.test	135
 test/sql/function/string/test_contains.test	142
 test/sql/function/string/test_contains_long_almost_matching_needle.test	5
 test/sql/function/string/test_contains_long_almost_matching_needle.test	10
@@ -4770,9 +4778,13 @@ test/sql/function/string/test_pad.test	52
 test/sql/function/string/test_pad.test	55
 test/sql/function/string/test_pad.test	70
 test/sql/function/string/test_pad.test	74
+test/sql/function/string/test_pad.test	78
+test/sql/function/string/test_pad.test	82
 test/sql/function/string/test_pad.test	86
 test/sql/function/string/test_pad.test	90
 test/sql/function/string/test_pad.test	94
+test/sql/function/string/test_pad.test	98
+test/sql/function/string/test_pad.test	102
 test/sql/function/string/test_pad.test	106
 test/sql/function/string/test_pad.test	136
 test/sql/function/string/test_pad.test	141

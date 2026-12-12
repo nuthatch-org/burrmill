@@ -665,6 +665,33 @@ fn need(name: &str, args: &[ColumnarValue], number_rows: usize, limit: usize) ->
 const EDIT_STEPS_PAIR: u128 = 100_000_000;
 const EDIT_STEPS_CALL: u128 = 1_000_000_000;
 
+/// DuckDB's LPAD and RPAD take three arguments, and an empty fill that would have to pad is an
+/// error; DataFusion pads with spaces for two and returns the string unpadded for an empty fill.
+fn pad_arguments(name: &str, args: &[ColumnarValue], number_rows: usize) -> Result<()> {
+    let [s, n, fill] = args else {
+        return Err(DataFusionError::Plan(format!(
+            "{name} takes three arguments: the string, the length and the fill"
+        )));
+    };
+    let rows = if args.iter().any(|x| matches!(x, ColumnarValue::Array(_))) {
+        number_rows
+    } else {
+        1
+    };
+    for i in 0..rows {
+        if text(fill, i) == Some("")
+            && let (Some(t), Some(n)) = (text(s, i), int(n, i))
+            && n > t.chars().count() as i128
+        {
+            return Err(DataFusionError::Execution(format!(
+                "Insufficient padding in {}",
+                name.to_uppercase()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn edit_steps(args: &[ColumnarValue], number_rows: usize) -> Result<()> {
     let [a, b] = args else {
         return Ok(());
@@ -811,6 +838,16 @@ impl ScalarUDFImpl for Bounded {
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
         if self.name() == "levenshtein" {
             edit_steps(&args.args, args.number_rows)?;
+        }
+        if matches!(self.name(), "btrim" | "ltrim" | "rtrim") && args.args.len() > 2 {
+            return Err(DataFusionError::Plan(format!(
+                "{} takes a string and optionally the characters to trim, not {} arguments",
+                self.name(),
+                args.args.len()
+            )));
+        }
+        if matches!(self.name(), "lpad" | "rpad") {
+            pad_arguments(self.name(), &args.args, args.number_rows)?;
         }
         if !builds(args.return_field.data_type()) {
             return self.inner.invoke_with_args(args);

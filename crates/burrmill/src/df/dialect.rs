@@ -4845,8 +4845,11 @@ impl AnalyzerRule for DuckSemantics {
                     guard_zero(e, false, &schema)?.transform_data(|e| {
                         e.transform_up(|e| {
                             let t = divide_as_double(e, &schema)?;
+                            let t = t.transform_data(|e| modulo_common_decimal(e, &schema))?;
                             let t = t.transform_data(|e| modulo_by_zero(e, &schema))?;
                             let t = t.transform_data(|e| concat_of_lists(e, &schema))?;
+                            let t = t.transform_data(|e| array_sizes_differ(e, &schema))?;
+                            let t = t.transform_data(|e| contains_of_nulls(e, &schema))?;
                             let t = t.transform_data(|e| struct_cast_case(e, &schema))?;
                             let t = t.transform_data(|e| round_decimal_by_column(e, &schema))?;
                             let t = t.transform_data(|e| timestamp_as_duckdb(e, &schema))?;
@@ -5254,6 +5257,47 @@ fn guard_zero(e: Expr, guarded: bool, schema: &DFSchema) -> DFResult<Transformed
     })
 }
 
+/// `%` between two DECIMALs is typed as DuckDB types it: both sides widen to the common DECIMAL,
+/// whose scale is the larger scale and whose digits before the point are the larger count
+/// (`DECIMAL(4,1) % DECIMAL(2,0)` is `DECIMAL(4,1)`). DataFusion's own result is the narrower
+/// `DECIMAL(2,1)`. A common type past 38 digits is left to DataFusion.
+fn modulo_common_decimal(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::BinaryExpr(BinaryExpr {
+        left,
+        op: Operator::Modulo,
+        right,
+    }) = e
+    else {
+        return Ok(Transformed::no(e));
+    };
+    let (lt, rt) = (left.get_type(schema)?, right.get_type(schema)?);
+    if let (DataType::Decimal128(lp, ls), DataType::Decimal128(rp, rs)) = (&lt, &rt) {
+        let scale = (*ls).max(*rs);
+        let digits = (i16::from(*lp) - i16::from(*ls)).max(i16::from(*rp) - i16::from(*rs));
+        let precision = digits + i16::from(scale);
+        if (1..=38).contains(&precision) && (lt != rt || precision != i16::from(*lp)) {
+            let to = DataType::Decimal128(precision as u8, scale);
+            let widen = |x: Box<Expr>, t: &DataType| {
+                if *t == to {
+                    x
+                } else {
+                    Box::new(Expr::Cast(Cast::new(x, to.clone())))
+                }
+            };
+            return Ok(Transformed::yes(Expr::BinaryExpr(BinaryExpr::new(
+                widen(left, &lt),
+                Operator::Modulo,
+                widen(right, &rt),
+            ))));
+        }
+    }
+    Ok(Transformed::no(Expr::BinaryExpr(BinaryExpr {
+        left,
+        op: Operator::Modulo,
+        right,
+    })))
+}
+
 /// `x % 0` beside a float is NaN, as DuckDB's IEEE default has it, where Arrow's kernel refuses the
 /// statement; the divisor becomes `CASE WHEN y = 0 THEN NaN ELSE y END`, and the kernel computes
 /// `x % NaN`, which is NaN, and NULL for a NULL `x`. A non-zero literal divisor is left as written.
@@ -5393,6 +5437,76 @@ fn concat_of_lists(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
                 "concat of a list is not supported here; list_concat or || joins lists"
             );
         }
+    }
+    Ok(Transformed::no(e))
+}
+
+/// Arguments of one function that are ARRAYs of different sizes (`greatest`), or lists of arrays of
+/// different sizes, are refused. DuckDB raises a
+/// conversion error (`list_concat([[1,2,3]::INT[3]], [[5]::INT[1]])`); coercion here casts the
+/// fixed-size lists to one list type and answers. The cast is looked through, as in `concat_of_lists`.
+fn array_sizes_differ(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::ScalarFunction(f) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    if f.args.len() < 2 {
+        return Ok(Transformed::no(e));
+    }
+    let (mut whole, mut nested) = (Vec::new(), Vec::new());
+    for a in &f.args {
+        let a = match a {
+            Expr::Cast(c) => c.expr.as_ref(),
+            a => a,
+        };
+        match a.get_type(schema)? {
+            DataType::FixedSizeList(_, n) => whole.push(n),
+            DataType::List(f) | DataType::LargeList(f) => {
+                if let DataType::FixedSizeList(_, n) = f.data_type() {
+                    nested.push(*n);
+                }
+            }
+            _ => {}
+        }
+    }
+    // `list_concat([1]::INT[1], [2, 3]::INT[2])` is a list. The sizes matter where the arrays are
+    // compared (`greatest`) or sit beside a list of arrays, as its elements.
+    let compared = matches!(f.func.name(), "greatest" | "least");
+    let mut found = nested.clone();
+    if compared || !nested.is_empty() {
+        found.extend(whole);
+    }
+    if found.windows(2).any(|w| w[0] != w[1]) {
+        return plan_err!(
+            "Conversion Error: arrays of different sizes ({found:?}) in the arguments of {}",
+            f.func.name()
+        );
+    }
+    Ok(Transformed::no(e))
+}
+
+/// `contains(NULL, NULL)` is refused: DuckDB cannot choose between its string, list and map
+/// overloads for two untyped NULLs and raises a binder error, where coercion here picks text and
+/// answers NULL. A typed NULL (`contains(s, NULL)`) binds in DuckDB and is left alone.
+fn contains_of_nulls(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
+    let Expr::ScalarFunction(f) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    if f.func.name() != "contains" || f.args.len() != 2 {
+        return Ok(Transformed::no(e));
+    }
+    let untyped =
+        |a: &Expr| -> DFResult<bool> {
+            let a = match a {
+                Expr::Cast(c) => c.expr.as_ref(),
+                a => a,
+            };
+            Ok(matches!(a, Expr::Literal(v, _) if v.is_null())
+                && a.get_type(schema)? == DataType::Null)
+        };
+    if untyped(&f.args[0])? && untyped(&f.args[1])? {
+        return plan_err!(
+            "Binder Error: Could not choose a best candidate function for contains(NULL, NULL)"
+        );
     }
     Ok(Transformed::no(e))
 }
