@@ -157,12 +157,13 @@ fn parquet_under(
     Some((scan, config, source))
 }
 
+/// The read the group shares, and the dynamic filters this member applies to what it hands on.
+type Bare = (Arc<dyn ExecutionPlan>, Vec<Arc<dyn PhysicalExpr>>);
+
 /// `filter` with the scan's dynamic filters taken off it and its row filter turned off, which is
 /// the read that is the same for every member of a group, and the dynamic filters that the scan
 /// applied to its rows as it decoded.
-fn bare(
-    node: &Arc<dyn ExecutionPlan>,
-) -> Result<Option<(Arc<dyn ExecutionPlan>, Vec<Arc<dyn PhysicalExpr>>)>> {
+fn bare(node: &Arc<dyn ExecutionPlan>) -> Result<Option<Bare>> {
     let Some(filter) = node.downcast_ref::<FilterExec>() else {
         return Ok(None);
     };
@@ -242,14 +243,13 @@ impl PhysicalOptimizerRule for SharedScans {
                     return Ok(Transformed::no(p));
                 }
                 let group = Arc::clone(groups.entry(k).or_insert_with(|| {
-                    let g = Arc::new(Group {
+                    Arc::new(Group {
                         slots: (0..partitions).map(|_| Mutex::new(Slot::Idle)).collect(),
                         readers: members - 1,
                         held: Arc::new(AtomicU64::new(0)),
                         keep_bytes,
                         pool_cap,
-                    });
-                    g
+                    })
                 }));
                 if group.slots.len() != partitions {
                     return Ok(Transformed::no(p));

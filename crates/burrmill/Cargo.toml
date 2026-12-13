@@ -179,6 +179,11 @@ path = "tests/df_spilljoin.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_sharedscan"
+path = "tests/df_sharedscan.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_lambda"
 path = "tests/df_lambda.rs"
 required-features = ["datafusion"]
