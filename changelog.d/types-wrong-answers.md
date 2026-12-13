@@ -1,1 +1,1 @@
-- `x % 0` beside a float is NaN, as DuckDB's IEEE default has it, not NULL; `MAP(k, v)` with a NULL list is NULL; `map_extract` of a NULL key and `round` of a DECIMAL to a non-constant number of places are refused, not answered wrongly (test/sql/types).
+- A DECIMAL whose scale is its width (`'0.1'::DECIMAL(3,3)::VARCHAR`) is written without the leading zero, `.100`, as DuckDB writes it, where it answered `0.100` (test/sql/types/decimal/test_decimal.test, #419).
