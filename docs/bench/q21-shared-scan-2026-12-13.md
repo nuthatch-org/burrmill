@@ -29,4 +29,4 @@ Not done: the buffer is not given back when another operator asks the pool for m
 
 ## Answers and checks
 
-`burrmill-bench tpch` Q21 at SF10 against DuckDB 2.0.1: same. `crates/burrmill/tests/df_sharedscan.rs` has the Q21 shape on a generated table with the metrics of the shared read. The full `yatr run --agent ci` result is in the PR.
+`burrmill-bench tpch` Q21 at SF10 against DuckDB 2.0.1: same. `two_reads_of_one_table_decode_once` in `crates/burrmill/src/df/sharedscan.rs` has the Q21 shape on a generated table, with the metrics of the shared read. The full `yatr run --agent ci` result is in the PR.
