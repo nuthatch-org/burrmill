@@ -75,3 +75,82 @@ real	0m0.509s
 real	0m0.769s
 load1 end 10.63
 sha_ni
+== recovered from the original run output (load1 15m at that time: 12.78 12.84 14.04); runs 1GB Q1 and Q2, same binary and files
+== 1GB Q1 run1
+T read_file 629.538086ms
+T decode 77.823226ms
+T sniff_done 78.987856ms
+T first_chunk 20.470031ms
+T sha 617.981272ms
+T pass1_parallel_done 571.376968ms
+T before_pass2 571.901459ms
+T ingest 651.75192ms
+T ingest+sha_join 651.759266ms
+count_star()
+8000000
+real	0m1.295s
+== 1GB Q1 run2
+T read_file 85.413922ms
+T decode 66.256587ms
+T sniff_done 67.341238ms
+T first_chunk 19.968636ms
+T sha 626.548041ms
+T pass1_parallel_done 585.406798ms
+T before_pass2 586.364988ms
+T ingest 654.642814ms
+T ingest+sha_join 654.654935ms
+count_star()
+8000000
+real	0m0.755s
+== 1GB Q1 run3
+T read_file 88.968836ms
+T decode 74.447141ms
+T sniff_done 75.539361ms
+T first_chunk 20.190986ms
+T sha 605.686224ms
+T pass1_parallel_done 553.415629ms
+T before_pass2 553.90813ms
+T ingest 630.574622ms
+T ingest+sha_join 630.58192ms
+count_star()
+8000000
+real	0m0.734s
+== 1GB Q2 run1
+T first_chunk 22.357881ms
+T sha 637.480468ms
+T pass1_parallel_done 590.447751ms
+T before_pass2 591.001836ms
+T ingest 1.06387886s
+T ingest+sha_join 1.063891663s
+l_returnflag,l_linestatus,sum(l_quantity),count_star()
+A,F,50327010.00,1973053
+N,F,1318949.00,51571
+N,O,102093519.00,4004091
+R,F,50292450.00,1971285
+real	0m1.218s
+== 1GB Q2 run2
+T first_chunk 19.958427ms
+T sha 628.720181ms
+T pass1_parallel_done 585.729726ms
+T before_pass2 586.25805ms
+T ingest 1.053610878s
+T ingest+sha_join 1.053623458s
+l_returnflag,l_linestatus,sum(l_quantity),count_star()
+A,F,50327010.00,1973053
+N,F,1318949.00,51571
+N,O,102093519.00,4004091
+R,F,50292450.00,1971285
+real	0m1.202s
+== 1GB Q2 run3
+T first_chunk 20.601047ms
+T sha 600.543298ms
+T pass1_parallel_done 569.624108ms
+T before_pass2 570.166272ms
+T ingest 1.05248608s
+T ingest+sha_join 1.052499922s
+l_returnflag,l_linestatus,sum(l_quantity),count_star()
+A,F,50327010.00,1973053
+N,F,1318949.00,51571
+N,O,102093519.00,4004091
+R,F,50292450.00,1971285
+real	0m1.236s
