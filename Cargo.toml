@@ -46,6 +46,13 @@ hashbrown = "0.17"
 rayon = "1"
 sqlparser = "0.62"
 
+# The library's tests are about 90 integration binaries that each link DataFusion. With full debuginfo
+# one is 1,177 MB (357 MB without; df_names), so the `burrmill` CI job's test step filled the runner's
+# disk ("No space left on device" inside the spill and cancel tests). `test` inherits `dev`; release and
+# the other profiles are untouched. Panic backtraces keep function names, not file and line.
+[profile.dev]
+debug = false
+
 # Gzip size of the ingest reader. Selected by hand. Does not change `release`.
 [profile.wasm-size]
 inherits = "release"
