@@ -119,6 +119,62 @@ fn constraint(op: &sq::JoinOperator) -> Option<(&sq::JoinConstraint, Kind)> {
     })
 }
 
+/// Whether the projected copies of a column are all connected by joins that merge that column.
+pub(super) fn share_column(
+    from: &[sq::TableWithJoins],
+    tables: &[String],
+    name: &sq::Ident,
+) -> bool {
+    fn bindings(from: &sq::TableWithJoins, tables: &[String], name: &sq::Ident) -> (usize, usize) {
+        let relation = |t: &sq::TableFactor| {
+            let q = match t {
+                sq::TableFactor::NestedJoin {
+                    table_with_joins,
+                    alias: None,
+                } => {
+                    return bindings(table_with_joins, tables, name);
+                }
+                sq::TableFactor::NestedJoin { alias: Some(a), .. }
+                | sq::TableFactor::TableFunction { alias: Some(a), .. } => {
+                    Some(sq::ObjectName::from(vec![a.name.clone()]))
+                }
+                _ => qualifier(t),
+            };
+            let count = usize::from(q.is_some_and(|q| {
+                q.0.last()
+                    .and_then(sq::ObjectNamePart::as_ident)
+                    .is_some_and(|q| tables.contains(&q.value.to_lowercase()))
+            }));
+            (count, count)
+        };
+        let (mut matched, mut groups) = relation(&from.relation);
+        for join in &from.joins {
+            let (right_matched, right_groups) = relation(&join.relation);
+            matched += right_matched;
+            let merges = groups == 1
+                && right_groups == 1
+                && constraint(&join.join_operator).is_some_and(|(c, kind)| {
+                    kind != Kind::Other
+                        && match c {
+                            sq::JoinConstraint::Natural => true,
+                            sq::JoinConstraint::Using(cols) => cols.iter().any(|c| {
+                                c.0.len() == 1
+                                    && c.0[0]
+                                        .as_ident()
+                                        .is_some_and(|c| c.value.eq_ignore_ascii_case(&name.value))
+                            }),
+                            _ => false,
+                        }
+                });
+            groups += right_groups - usize::from(merges);
+        }
+        (matched, groups)
+    }
+
+    from.iter()
+        .any(|from| bindings(from, tables, name) == (tables.len(), 1))
+}
+
 fn join_constraint(op: &mut sq::JoinOperator) -> Option<(&mut sq::JoinConstraint, Kind)> {
     Some(match op {
         sq::JoinOperator::Join(c) | sq::JoinOperator::Inner(c) => (c, Kind::Inner),

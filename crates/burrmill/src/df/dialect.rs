@@ -557,7 +557,7 @@ impl sq::Visitor for EmptyColumnAlias {
 
 /// `SELECT a.x, b.x ... ORDER BY x`: two outputs named `x`, each a column of a different table
 /// and neither aliased. DuckDB then binds `x` as a column of the FROM clause, which both tables
-/// have, and refuses it as ambiguous; DataFusion takes the first output
+/// have, and refuses it as ambiguous unless the join merges their copies; DataFusion takes the first output
 /// (test/sql/binder/column_ref_as_alias.test).
 struct AmbiguousOrderBy;
 
@@ -577,13 +577,11 @@ impl sq::Visitor for AmbiguousOrderBy {
                 continue;
             };
             let mut tables: Vec<String> = Vec::new();
-            let mut named = 0;
             for item in &select.projection {
                 match item {
                     sq::SelectItem::UnnamedExpr(SqlExpr::CompoundIdentifier(parts))
                         if parts.len() == 2 && parts[1].value.eq_ignore_ascii_case(&name.value) =>
                     {
-                        named += 1;
                         let t = parts[0].value.to_lowercase();
                         if !tables.contains(&t) {
                             tables.push(t);
@@ -593,14 +591,13 @@ impl sq::Visitor for AmbiguousOrderBy {
                         if alias.value.eq_ignore_ascii_case(&name.value) =>
                     {
                         // An explicit alias is what DuckDB binds the key to.
-                        named = 0;
                         tables.clear();
                         break;
                     }
                     _ => {}
                 }
             }
-            if named >= 2 && tables.len() >= 2 {
+            if tables.len() >= 2 && !super::usingjoins::share_column(&select.from, &tables, name) {
                 return ControlFlow::Break(());
             }
         }
@@ -7147,6 +7144,34 @@ fn fold_frame_offsets(w: &mut sq::WindowSpec) {
 #[cfg(test)]
 mod tests {
     use super::Known;
+
+    #[test]
+    fn duckdb_binder_refusals() {
+        for (sql, message) in [
+            (
+                "SELECT * FROM (VALUES (1)) t(\"\")",
+                "column alias cannot be empty",
+            ),
+            ("SELECT 1 'x'", "a string alias needs AS"),
+            (
+                "SELECT a.x, b.x FROM a, b ORDER BY x",
+                "Ambiguous reference to column name in ORDER BY",
+            ),
+        ] {
+            let err = super::parse_statements(sql).unwrap_err().to_string();
+            assert!(err.contains(message), "{sql}: {err}");
+        }
+
+        let engine = crate::Engine::open_empty().unwrap();
+        let err = engine
+            .sql("SELECT s < DATE '2000-01-02' FROM (VALUES ('2000-01-01')) t(s)")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("Cannot compare values of type VARCHAR and type DATE"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn a_parse_stops_once_its_token_is_cancelled() {

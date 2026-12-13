@@ -1,0 +1,1 @@
+- Allow unqualified ORDER BY on columns merged by USING and NATURAL joins (#615).
