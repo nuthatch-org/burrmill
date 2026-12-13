@@ -37,6 +37,7 @@ datafusion = [
     "dep:tokio",
     "arrow/ipc",
     "dep:arrow-schema",
+    "dep:unicode-segmentation",
     "dep:datafusion-catalog",
     "dep:datafusion-common",
     "dep:datafusion-datasource",
@@ -79,6 +80,8 @@ regex = { version = "1", optional = true }
 burrmill-ingest = { path = "../burrmill-ingest", version = "0.0.1", features = ["json"], optional = true }
 # Receipts' content hashes; already in DataFusion's graph, and pure Rust for the tab.
 sha2 = { version = "0.11", optional = true }
+# `reverse` keeps a grapheme cluster whole, as DuckDB's does; already in the graph through comfy-table.
+unicode-segmentation = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 futures = { version = "0.3", optional = true }
 indexmap = { version = "2", optional = true }

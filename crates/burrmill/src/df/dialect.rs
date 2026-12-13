@@ -4310,6 +4310,18 @@ impl VisitorMut for Rewriter {
                     access_chain,
                 };
             }
+            // DuckDB's `<=>` is the cosine distance of two lists; the parser reads it as a NULL-safe
+            // equality, which answered a boolean where DuckDB answers a distance.
+            SqlExpr::BinaryOp {
+                op: BinaryOperator::Spaceship,
+                ..
+            } => {
+                self.refused = Some(
+                    "<=> is the cosine distance of two lists in DuckDB, which is not supported here"
+                        .into(),
+                );
+                return ControlFlow::Break(());
+            }
             // DuckDB's `^` is the power of two DOUBLEs; the parser reads it as bitwise XOR.
             SqlExpr::BinaryOp {
                 left,
@@ -4431,6 +4443,18 @@ impl VisitorMut for Rewriter {
                     self.refused = Some(why);
                     return ControlFlow::Break(());
                 }
+            }
+            // `TRIM(x, 'a', 'b')`: DuckDB has no trim of three arguments; DataFusion's planner
+            // read the first character list and dropped the rest.
+            SqlExpr::Trim {
+                trim_characters: Some(chars),
+                ..
+            } if chars.len() > 1 => {
+                self.binder = Some(
+                    "Binder Error: No function matches the given name and argument types 'trim()'"
+                        .into(),
+                );
+                return ControlFlow::Break(());
             }
             SqlExpr::Cast { data_type, .. } => {
                 if let Some(why) = type_error(data_type) {

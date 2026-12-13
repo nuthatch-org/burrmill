@@ -4040,6 +4040,7 @@ test/sql/function/numeric/test_round_integers.test	85
 test/sql/function/numeric/test_round_integers.test	89
 test/sql/function/numeric/test_round_integers.test	93
 test/sql/function/numeric/test_round_integers.test	97
+test/sql/function/numeric/test_round_integers.test	101
 test/sql/function/numeric/test_round_integers.test	105
 test/sql/function/numeric/test_round_integers.test	109
 test/sql/function/numeric/test_trunc.test	5
@@ -4382,6 +4383,10 @@ test/sql/function/string/test_caseconvert.test	43
 test/sql/function/string/test_complex_unicode.test	22
 test/sql/function/string/test_complex_unicode.test	27
 test/sql/function/string/test_complex_unicode.test	32
+test/sql/function/string/test_complex_unicode.test	49
+test/sql/function/string/test_complex_unicode.test	54
+test/sql/function/string/test_complex_unicode.test	59
+test/sql/function/string/test_complex_unicode.test	64
 test/sql/function/string/test_complex_unicode.test	69
 test/sql/function/string/test_concat_function.test	5
 test/sql/function/string/test_concat_function.test	8
@@ -4491,6 +4496,7 @@ test/sql/function/string/test_format.test	73
 test/sql/function/string/test_format.test	79
 test/sql/function/string/test_format.test	85
 test/sql/function/string/test_format.test	90
+test/sql/function/string/test_format.test	95
 test/sql/function/string/test_format.test	102
 test/sql/function/string/test_format.test	106
 test/sql/function/string/test_format.test	111
@@ -4498,6 +4504,9 @@ test/sql/function/string/test_format.test	117
 test/sql/function/string/test_format.test	121
 test/sql/function/string/test_format_extensions.test	6
 test/sql/function/string/test_format_extensions.test	11
+test/sql/function/string/test_format_extensions.test	22
+test/sql/function/string/test_format_extensions.test	32
+test/sql/function/string/test_format_extensions.test	37
 test/sql/function/string/test_format_extensions.test	42
 test/sql/function/string/test_format_extensions.test	95
 test/sql/function/string/test_format_extensions.test	126
@@ -5095,6 +5104,7 @@ test/sql/function/string/test_trim.test	110
 test/sql/function/string/test_trim.test	115
 test/sql/function/string/test_trim.test	120
 test/sql/function/string/test_trim.test	125
+test/sql/function/string/test_trim.test	135
 test/sql/function/string/test_unicode.test	12
 test/sql/function/string/test_unicode.test	15
 test/sql/function/string/test_unicode.test	44

@@ -546,6 +546,9 @@ impl MiniSession {
         if let Some(inner) = scalar.get("overlay").cloned() {
             scalar.insert("overlay".into(), super::duckfns::Overlay::udf(inner));
         }
+        if let Some(inner) = scalar.get("reverse").cloned() {
+            scalar.insert("reverse".into(), super::duckfns::Reverse::udf(inner));
+        }
         if let Some(inner) = scalar.get("split_part").cloned() {
             scalar.insert("split_part".into(), super::duckfns::SplitPart::udf(inner));
         }
