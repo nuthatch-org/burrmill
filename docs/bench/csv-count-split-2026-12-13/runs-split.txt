@@ -1,0 +1,77 @@
+load1 start 11.54
+== 1GB Q3 run1
+T read_file 88.227394ms
+T decode 72.05803ms
+T sniff_done 73.203973ms
+T first_chunk 20.363352ms
+T sha 601.203301ms
+T pass1_parallel_done 603.639883ms
+T before_pass2 604.165429ms
+T ingest 1.095424617s
+T ingest+sha_join 1.095439474s
+real	0m1.218s
+== 1GB Q3 run2
+T read_file 113.984581ms
+T decode 68.055553ms
+T sniff_done 69.138767ms
+T first_chunk 19.947712ms
+T sha 622.056063ms
+T pass1_parallel_done 612.727326ms
+T before_pass2 613.264494ms
+T ingest 1.096955016s
+T ingest+sha_join 1.0969695s
+real	0m1.245s
+== 1GB Q3 run3
+T read_file 93.486733ms
+T decode 69.111089ms
+T sniff_done 70.230125ms
+T first_chunk 19.967094ms
+T sha 604.926307ms
+T pass1_parallel_done 594.773044ms
+T before_pass2 595.239681ms
+T ingest 1.095407038s
+T ingest+sha_join 1.0954183s
+real	0m1.217s
+== 5GB Q1 run1
+T read_file 3.169069526s
+T decode 329.070034ms
+T sniff_done 330.164673ms
+T first_chunk 19.999334ms
+T pass1_parallel_done 2.848186994s
+T before_pass2 2.85054512s
+T ingest 3.182277036s
+T sha 3.205427206s
+T ingest+sha_join 3.205701473s
+real	0m6.510s
+== 5GB Q1 run2
+T read_file 510.342955ms
+T decode 361.642662ms
+T sniff_done 362.944028ms
+T first_chunk 24.196042ms
+T pass1_parallel_done 2.858253141s
+T before_pass2 2.861593094s
+T ingest 3.226051203s
+T sha 3.264459145s
+T ingest+sha_join 3.264756051s
+real	0m3.908s
+== 5GB Q1 run3
+T read_file 527.817014ms
+T decode 350.507065ms
+T sniff_done 351.773376ms
+T first_chunk 24.065813ms
+T pass1_parallel_done 2.878619813s
+T before_pass2 2.882844303s
+T ingest 3.236089354s
+T sha 3.255583533s
+T ingest+sha_join 3.255932407s
+real	0m3.921s
+== 1GB Q1 duckdb run1
+real	0m0.796s
+== 1GB Q1 duckdb run2
+real	0m0.469s
+== 1GB Q1 duckdb run3
+real	0m0.509s
+== sha256sum 1GB
+real	0m0.769s
+load1 end 10.63
+sha_ni
