@@ -187,6 +187,20 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
         )));
     }
+    // A DECIMAL whose scale is its width has no integer digit, and DuckDB writes none: `.100`.
+    if is_text(field.data_type())
+        && let DataType::Decimal128(p, s) = expr.get_type(schema)?
+        && s > 0
+        && i16::from(p) == i16::from(s)
+    {
+        let udf = Arc::new(ScalarUDF::from(FractionOnlyToText {
+            sig: Signature::any(1, Volatility::Immutable),
+            to: field.data_type().clone(),
+        }));
+        return Ok(Transformed::yes(Expr::ScalarFunction(
+            ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
+        )));
+    }
     if !is_text(&expr.get_type(schema)?) {
         return Ok(Transformed::no(e));
     }
@@ -212,6 +226,54 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
     Ok(Transformed::yes(Expr::ScalarFunction(
         ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
     )))
+}
+
+/// `burrmill_fraction_text(x)`: `CAST(x AS VARCHAR)` for a DECIMAL(s,s), written without the `0`
+/// before the point, as DuckDB writes it (`.100`, `-.100`).
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct FractionOnlyToText {
+    sig: Signature,
+    to: DataType,
+}
+
+impl ScalarUDFImpl for FractionOnlyToText {
+    fn name(&self) -> &str {
+        "burrmill_fraction_text"
+    }
+    fn signature(&self) -> &Signature {
+        &self.sig
+    }
+    fn return_type(&self, _: &[DataType]) -> Result<DataType> {
+        Ok(self.to.clone())
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let scalar = matches!(args.args[0], ColumnarValue::Scalar(_));
+        let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
+        let text = cast_with_options(&a, &DataType::Utf8, &CastOptions::default())?;
+        let mut out = arrow::array::StringBuilder::new();
+        for v in text.as_string::<i32>() {
+            match v {
+                Some(v) => match v.strip_prefix("-0.") {
+                    Some(rest) => out.append_value(format!("-.{rest}")),
+                    None => match v.strip_prefix("0.") {
+                        Some(rest) => out.append_value(format!(".{rest}")),
+                        None => out.append_value(v),
+                    },
+                },
+                None => out.append_null(),
+            }
+        }
+        let arr: ArrayRef = cast_with_options(
+            &(Arc::new(out.finish()) as ArrayRef),
+            &self.to,
+            &CastOptions::default(),
+        )?;
+        if scalar {
+            Ok(ColumnarValue::Scalar(ScalarValue::try_from_array(&arr, 0)?))
+        } else {
+            Ok(ColumnarValue::Array(arr))
+        }
+    }
 }
 
 /// `burrmill_text_to_decimal(x)`: `CAST(x AS DECIMAL(p,0))`, with the common case parsed directly.

@@ -1,0 +1,1 @@
+- A DECIMAL whose scale is its width (`'0.1'::DECIMAL(3,3)::VARCHAR`) is written without the leading zero, `.100`, as DuckDB writes it, where it answered `0.100` (test/sql/types/decimal/test_decimal.test, #419).
