@@ -303,3 +303,66 @@ fn order_by_or_limit_on_a_recursive_union_is_refused() {
     );
     assert_eq!(got, vec![json!({"x": 1}), json!({"x": 2})]);
 }
+
+#[test]
+fn order_by_accepts_a_merged_join_column() {
+    use arrow::array::Int32Array;
+
+    let mut e = Engine::open_empty().unwrap();
+    table(&mut e, "a", &[("x", &[Some(2), Some(1)])]);
+    table(&mut e, "b", &[("x", &[Some(2), Some(1)])]);
+    for join in [
+        "a JOIN b USING (x)",
+        "a INNER JOIN b USING (x)",
+        "a NATURAL JOIN b",
+        "a LEFT JOIN b USING (x)",
+        "a RIGHT JOIN b USING (x)",
+        "a FULL JOIN b USING (x)",
+        "a NATURAL LEFT JOIN b",
+        "a NATURAL RIGHT JOIN b",
+        "a NATURAL FULL JOIN b",
+    ] {
+        let sql = format!("SELECT a.x, b.x FROM {join} ORDER BY x");
+        let batches = e.sql(&sql).unwrap_or_else(|err| panic!("{sql}: {err}"));
+        let got: Vec<_> = batches
+            .iter()
+            .flat_map(|batch| {
+                let left = batch
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<Int32Array>()
+                    .unwrap();
+                let right = batch
+                    .column(1)
+                    .as_any()
+                    .downcast_ref::<Int32Array>()
+                    .unwrap();
+                left.iter().zip(right.iter())
+            })
+            .collect();
+        assert_eq!(got, [(Some(1), Some(1)), (Some(2), Some(2))], "{sql}");
+    }
+}
+
+#[test]
+fn order_by_refuses_unmerged_join_columns() {
+    let mut e = Engine::open_empty().unwrap();
+    for name in ["a", "b", "c"] {
+        table(&mut e, name, &[("x", &[Some(1)]), ("y", &[Some(1)])]);
+    }
+    for sql in [
+        "SELECT a.x, b.x FROM a, b ORDER BY x",
+        "SELECT a.x, b.x FROM a CROSS JOIN b ORDER BY x",
+        "SELECT a.x, b.x FROM a JOIN b ON a.x = b.x ORDER BY x",
+        "SELECT a.x, b.x FROM a JOIN b USING (y) ORDER BY x",
+        "SELECT a.x, c.x FROM a JOIN b USING (x), c ORDER BY x",
+        "SELECT a.x, c.x FROM a NATURAL JOIN b JOIN c ON a.x = c.x ORDER BY x",
+        "SELECT a.x, b.x, c.x FROM a JOIN b USING (x) CROSS JOIN c ORDER BY x",
+    ] {
+        let err = e.sql(sql).unwrap_err().to_string();
+        assert!(
+            err.contains("Ambiguous reference to column name in ORDER BY"),
+            "{sql}: {err}"
+        );
+    }
+}
