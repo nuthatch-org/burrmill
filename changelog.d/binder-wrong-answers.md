@@ -1,1 +1,0 @@
-- An empty column alias (`t('')`, `WITH x('') AS ...`), a string alias with no `AS` (`SELECT i 'x'`, `FROM t 'x'`), `ORDER BY x` over two unaliased outputs `a.x, b.x` of different tables, and an ordering comparison of a VARCHAR column with a DATE or TIMESTAMP are refused, as DuckDB refuses them, where they were answered (test/sql/binder).

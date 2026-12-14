@@ -1,1 +1,0 @@
-- `LPAD` and `RPAD` with two arguments or an empty fill that has to pad, `greatest` and a list of arrays over arrays of different sizes, and `contains(NULL, NULL)` are refused, not answered; `%` of two DECIMALs has DuckDB's result type; an INTERVAL inside a list is quoted as a string in the sqllogictest runner's output (test/sql/function).
