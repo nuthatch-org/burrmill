@@ -1,1 +1,0 @@
-- `x % 0` beside a float is NaN, as DuckDB's IEEE default has it, not NULL; `MAP(k, v)` with a NULL list is NULL; `map_extract` of a NULL key and `round` of a DECIMAL to a non-constant number of places are refused, not answered wrongly (test/sql/types).
