@@ -10512,6 +10512,7 @@ test/sql/types/decimal/test_decimal.test	24
 test/sql/types/decimal/test_decimal.test	30
 test/sql/types/decimal/test_decimal.test	42
 test/sql/types/decimal/test_decimal.test	48
+test/sql/types/decimal/test_decimal.test	54
 test/sql/types/decimal/test_decimal.test	71
 test/sql/types/decimal/test_decimal.test	77
 test/sql/types/decimal/test_decimal.test	82
