@@ -110,6 +110,7 @@ mod rowcounts;
 mod rule;
 mod sequential;
 mod session;
+mod sharedscan;
 mod sharing;
 mod smallinputs;
 mod spillingjoins;

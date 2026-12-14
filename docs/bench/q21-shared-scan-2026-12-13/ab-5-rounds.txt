@@ -1,0 +1,18 @@
+main 0 cpu/run 6.70 s wall(best of 4) 1011 ms pool peak 228 MiB load1 13.0
+shared 0 cpu/run 4.86 s wall(best of 4) 731 ms pool peak 809 MiB load1 12.8
+main 1 cpu/run 6.80 s wall(best of 4) 1021 ms pool peak 228 MiB load1 12.1
+shared 1 cpu/run 4.80 s wall(best of 4) 707 ms pool peak 809 MiB load1 12.0
+main 2 cpu/run 6.66 s wall(best of 4) 1019 ms pool peak 228 MiB load1 11.9
+shared 2 cpu/run 5.34 s wall(best of 4) 831 ms pool peak 809 MiB load1 11.6
+main 3 cpu/run 7.01 s wall(best of 4) 1073 ms pool peak 228 MiB load1 11.6
+shared 3 cpu/run 4.92 s wall(best of 4) 697 ms pool peak 809 MiB load1 11.0
+main 4 cpu/run 6.80 s wall(best of 4) 1032 ms pool peak 228 MiB load1 10.4
+shared 4 cpu/run 4.61 s wall(best of 4) 728 ms pool peak 809 MiB load1 10.0
+main cpu s min 6.66 median 6.80 max 7.01
+main wall ms min 1011.00 median 1021.00 max 1073.00
+main pool MiB min 228.00 median 228.00 max 228.00
+main load1 min 10.41 median 11.85 max 12.97
+shared cpu s min 4.61 median 4.86 max 5.34
+shared wall ms min 697.00 median 728.00 max 831.00
+shared pool MiB min 809.00 median 809.00 max 809.00
+shared load1 min 9.98 median 11.62 max 12.81
