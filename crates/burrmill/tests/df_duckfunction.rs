@@ -191,3 +191,33 @@ fn refusals_duckdb_makes() {
     );
     assert_eq!(got, vec![json!({"a": 3, "b": 127, "c": "A"})]);
 }
+
+/// The last of test/sql/function's wrong answers: `reverse` keeps a grapheme cluster whole
+/// (test_complex_unicode.test:49-64), `round` of an integer past its type is an error
+/// (test_round_integers.test:101), `printf` groups with `'`, `_` and `.` (test_format_extensions.test:22),
+/// `{:.3}` of 0.0 is `0.00` (test_format.test:95), `TRIM` of three arguments and `<=>` are refused.
+#[test]
+fn grapheme_reverse_integer_round_and_separators() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT reverse('S\u{0308}a') AS a, reverse('\u{1F926}\u{1F3FC}\u{200D}\u{2642}\u{FE0F}') AS b, \
+         round(4000000000000000000::BIGINT, -19) AS c, round(124::TINYINT, -1) AS d, \
+         printf('%.d', 123456789) AS e, printf('%_d', 123456789) AS f, printf('%''d', 123456789) AS g, \
+         printf('%.0d', 123456789) AS h, format('{:.3}', 0.0) AS i",
+    );
+    assert_eq!(
+        got,
+        vec![json!({
+            "a": "aS\u{0308}",
+            "b": "\u{1F926}\u{1F3FC}\u{200D}\u{2642}\u{FE0F}",
+            "c": 0, "d": 120,
+            "e": "123.456.789", "f": "123_456_789", "g": "123'456'789", "h": "123456789",
+            "i": "0.00"
+        })]
+    );
+    fails(&e, "SELECT round(9223372036854775807::BIGINT, -19)");
+    fails(&e, "SELECT round(127::TINYINT, -1)");
+    fails(&e, "SELECT TRIM('hello', 'world', 'aaa')");
+    fails(&e, "SELECT [1.0, 2.0] <=> [2.0, 4.0]");
+}

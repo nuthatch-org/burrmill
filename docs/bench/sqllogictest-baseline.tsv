@@ -24,7 +24,7 @@ explain	17	2	0	0	154
 export	4	0	0	0	337
 extensions	0	1	0	0	232
 filter	122	20	0	11	280
-function	2397	2183	18	282	4710
+function	2407	2184	9	280	4710
 generated_columns	21	15	0	0	254
 index	333	2	0	9	1604
 insert	47	0	0	0	116

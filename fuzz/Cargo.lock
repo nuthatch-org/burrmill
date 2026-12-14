@@ -425,6 +425,7 @@ dependencies = [
  "sha2",
  "sqlparser",
  "tokio",
+ "unicode-segmentation",
  "uuid",
 ]
 
