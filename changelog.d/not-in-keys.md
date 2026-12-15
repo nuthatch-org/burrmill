@@ -1,0 +1,1 @@
+- Reduce repeated matches in NULL-aware `NOT IN` anti-joins by grouping equal subquery keys once (#622).
