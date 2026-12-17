@@ -120,3 +120,18 @@ fn a_38_digit_fraction_rounds_to_a_whole_number() {
         assert_eq!(one(&e, sql).unwrap(), want, "{sql}");
     }
 }
+
+/// A DECIMAL whose scale is its width is written without the leading zero, as DuckDB writes it
+/// (#419); one with an integer digit keeps it.
+#[test]
+fn a_decimal_with_no_integer_digit_is_written_without_a_zero() {
+    let e = Engine::builder().open().unwrap();
+    for (sql, want) in [
+        ("SELECT '0.1'::DECIMAL(3, 3)::VARCHAR", ".100"),
+        ("SELECT '-0.1'::DECIMAL(3, 3)::VARCHAR", "-.100"),
+        ("SELECT '0.1'::DECIMAL(4, 3)::VARCHAR", "0.100"),
+        ("SELECT '0'::DECIMAL(3, 3)::VARCHAR", ".000"),
+    ] {
+        assert_eq!(one(&e, sql).unwrap(), want, "{sql}");
+    }
+}
