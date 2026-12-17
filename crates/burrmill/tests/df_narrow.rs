@@ -439,3 +439,26 @@ fn a_page_derives_only_the_rows_it_keeps() {
     let whole = most_rows(&e, "SELECT * FROM entity ORDER BY id", "AggregateExec");
     assert!(whole >= 900, "without a limit every id is grouped, {whole}");
 }
+
+#[test]
+fn not_in_keys() {
+    let (_tmp, e) = engine();
+    for (rhs, expected) in [
+        ("VALUES (1),(1)", vec!["2", "2"]),
+        ("VALUES (1),(NULL),(NULL)", vec![]),
+        ("VALUES (NULL::BIGINT),(NULL)", vec![]),
+        ("SELECT 1 WHERE false", vec!["1", "2", "2", "NULL"]),
+    ] {
+        let sql = format!(
+            "SELECT x FROM (VALUES (1),(2),(2),(NULL)) a(x) WHERE x NOT IN \
+            (SELECT y FROM ({rhs}) b(y)) ORDER BY x NULLS LAST"
+        );
+        assert_eq!(rows(&e, &sql), expected);
+    }
+    // Time with burrmill-bench dialect-latency. Without grouping, 100M pairs match.
+    let sql = "SELECT count(*) AS n FROM (SELECT x % 100 AS k FROM range(100000) t(x)) a WHERE k NOT IN (SELECT nullif(y % 50, -1) FROM range(100000) s(y))";
+    let start = std::time::Instant::now();
+    assert_eq!(rows(&e, sql), ["50000"]);
+    eprintln!("NOT IN took {:?}", start.elapsed());
+    assert_eq!(most_rows(&e, sql, "AggregateExec"), 50);
+}

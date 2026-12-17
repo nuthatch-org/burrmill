@@ -64,11 +64,25 @@ struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    fn at(&mut self, n: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+    fn at(&mut self, mut n: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
         // A recursive term is run once per round over that round's rows: nothing in it is computed
         // once for the statement.
         if let LogicalPlan::RecursiveQuery(_) = n {
             return Ok(Transformed::new(n, false, TreeNodeRecursion::Jump));
+        }
+        // A NULL-aware anti join hashes the left side. Each repeated probe key
+        // walks every matching left row again (#622). Grouping the sole right
+        // column retains one NULL if present and leaves an empty input empty.
+        if let LogicalPlan::Join(j) = &mut n
+            && j.null_aware
+            && j.join_type == JoinType::LeftAnti
+            && j.filter.is_none()
+            && j.right.schema().fields().len() == 1
+            && let [(_, key @ Expr::Column(_))] = j.on.as_slice()
+        {
+            let groups = Aggregate::try_new(j.right.clone(), vec![key.clone()], vec![])?;
+            j.right = Arc::new(LogicalPlan::Aggregate(groups));
+            return Ok(Transformed::yes(n));
         }
         let (input, order, rows) = match &n {
             LogicalPlan::Sort(Sort {
