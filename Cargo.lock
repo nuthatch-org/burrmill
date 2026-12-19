@@ -767,6 +767,7 @@ dependencies = [
  "arrow 59.3.3",
  "arrow-schema 59.3.3",
  "async-trait",
+ "burrmill-arith",
  "burrmill-ingest",
  "burrmill-parquet-source",
  "bytes",
@@ -810,6 +811,10 @@ dependencies = [
  "unicode-segmentation",
  "uuid",
 ]
+
+[[package]]
+name = "burrmill-arith"
+version = "0.1.0"
 
 [[package]]
 name = "burrmill-bench"

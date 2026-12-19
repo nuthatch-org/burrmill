@@ -1,0 +1,14 @@
+[package]
+name = "burrmill-arith"
+version = "0.1.0"
+description = "Burrmill's exact integer kernel: checked 64/128-bit arithmetic and 128-320-bit two's complement limbs that refuse rather than wrap."
+keywords = ["integer", "overflow", "checked", "bignum", "no-std"]
+categories = ["mathematics", "no-std"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No dependencies, on purpose: Rattle builds the same src/*.rs (see README.md), and a Rattle crate
+# can name only Rattle crates.
+[dependencies]

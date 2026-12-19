@@ -26,6 +26,7 @@ use datafusion_expr::{
 };
 
 use super::wide::Wide;
+use burrmill_arith::Limbs;
 
 /// `exact_wide`'s output: a 320-bit value, little-endian.
 const WIDE_BYTES: i32 = 40;
@@ -242,7 +243,10 @@ fn exec(msg: String) -> DataFusionError {
     DataFusionError::Execution(msg)
 }
 
-impl<const N: usize> Groups<N> {
+impl<const N: usize> Groups<N>
+where
+    [u64; N]: Limbs,
+{
     fn new(spec: Spec) -> Self {
         Self {
             spec,
@@ -599,7 +603,10 @@ impl<const N: usize> Groups<N> {
     }
 }
 
-impl<const N: usize> GroupsAccumulator for Groups<N> {
+impl<const N: usize> GroupsAccumulator for Groups<N>
+where
+    [u64; N]: Limbs,
+{
     fn update_batch(
         &mut self,
         values: &[ArrayRef],
@@ -699,7 +706,10 @@ impl<const N: usize> std::fmt::Debug for Single<N> {
     }
 }
 
-impl<const N: usize> Accumulator for Single<N> {
+impl<const N: usize> Accumulator for Single<N>
+where
+    [u64; N]: Limbs,
+{
     fn update_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
         let idx = vec![0usize; values[0].len()];
         self.0.update_batch(values, &idx, None, 1)

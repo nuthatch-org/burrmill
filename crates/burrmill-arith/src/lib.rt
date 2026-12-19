@@ -1,0 +1,19 @@
+//! Exact integer arithmetic that refuses rather than wraps: Burrmill's overflow kernel.
+//!
+//! This file is the crate's root for Rattle. Cargo builds the same `checked.rs` and `limbs.rs` from
+//! `lib.rs`; keep the two roots' module lists and exports the same. A `.rs` file is read in Rattle's
+//! Rust dialect and can hold no contract, but the crate's marks apply to it. So `#![total]` here asks
+//! the proof to show that no function in either file can panic, loop forever or reach undefined
+//! behaviour: each check that the dialect adds to an operator, an index or a slice must be
+//! unreachable. See the README.
+
+#![total]
+
+mod checked;
+mod limbs;
+
+pub use checked::{
+    SumI128, checked_add_i64, checked_add_i128, checked_mul_i64, checked_mul_i128, checked_neg_i64,
+    checked_neg_i128, checked_sub_i64, checked_sub_i128,
+};
+pub use limbs::Limbs;
