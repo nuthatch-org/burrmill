@@ -18,9 +18,10 @@ or `String`: the error messages, the `i256` bridge, text parsing and `Display`.
 | File | Cargo | Rattle |
 |---|---|---|
 | `src/lib.rs` | the crate root: `#![no_std]`, `mod checked; mod limbs;` | not read |
-| `src/lib.rt` | not read | the crate root: `#![total]`, `mod checked; mod limbs;` |
+| `src/lib.rt` | not read | the crate root with `#![total]` |
 | `src/checked.rs`, `src/limbs.rs` | compiled | compiled, in Rattle's Rust dialect |
-| `tests/kernel.rs` | `cargo test` | not read |
+| `src/limbs_proof.rt` | not compiled | decision branches with contracts |
+| `tests/kernel.rs`, `tests/proof_source.rs` | `cargo test` | not read |
 | `specs/`, `proofs/` | not read | AnTT, checked by the build |
 | `Cargo.toml` | workspace member | not read |
 | `BUILD.bazel`, `MODULE.bazel`, `.bazelrc`, `.bazelversion`, `Rattle.toml` | not read | the `rattle_library` and its module |
@@ -44,7 +45,7 @@ unreachable. The sources are written to make those goals small:
 
 Things that need care when editing:
 
-- Keep the two roots' `mod` lines and `pub use` lists the same.
+- Keep the roots’ shared modules and exports in sync. Only Rattle loads `limbs_proof`.
 - `BUILD.bazel` sets `root = "src/lib.rt"`. Without it Rattle's rule refuses the package, since
   `src/` holds both `lib.rs` and `lib.rt`.
 - `crate_edition = "2021"` matches the workspace's edition. Rattle's dialect defaults to 2024 rules.
@@ -63,6 +64,13 @@ closes every goal; `proofs/` names no goal by hand, and nothing is assumed. A go
 leaves open fails the build, which prints it with what is known at that point, and it then goes in
 `proofs/` by name. For example, `Some(a * b)` in place of `a.checked_mul(b)` fails the build with
 an open `mul-allowed` goal.
+
+**Proved for the decision branches.** `src/limbs_proof.rt` takes the signs, flags and helper
+results as inputs at each width. Addition refuses exactly when equal operand signs differ from
+the sum’s sign. Negation refuses exactly when the minimum flag is set. Subtraction passes through
+the checked sum if negation succeeded. Otherwise it returns the sign-flipped value for a negative
+left operand and refuses for a nonnegative one. `tests/proof_source.rs` compares these branches
+with the Rust bodies after substituting names for the helper calls.
 
 **Stated in `specs/Lib.antt`, not yet proved: refusal soundness.** `Checked k exact result` says
 that a checked operation at `64 k` bits returns `some r` only when the exact integer `exact` fits,
@@ -116,7 +124,7 @@ Two things the Cargo build accepts and Rattle's doesn't, found by the first prov
 
 ## Next
 
-1. Prove refusal soundness. A `.rs` file can't carry the `ensures` clauses, so this needs a
-   `.rt` twin of `limbs.rs` (Rattle only) with `ensures { specs.AddRefuses 2 self o result }` and the
-   like, or Cargo reading clauses out of a `.rt` source. Either way the claims are already written in
-   `specs/Lib.antt`.
+To prove `AddRefuses`, `SubRefuses` and `NegRefuses`, relate the helper results to `signed`.
+For example, the proof needs to know that `is_min` recognizes exactly `least k` and that
+`wrapping_neg` computes the two’s complement. Rattle takes method contracts from the trait,
+so a width-specific implementation cannot add its own `ensures` clause.

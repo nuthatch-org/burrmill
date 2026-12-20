@@ -11,6 +11,8 @@
 
 mod checked;
 mod limbs;
+// Check the refusal branches separately from the shared arithmetic.
+mod limbs_proof;
 
 pub use checked::{
     SumI128, checked_add_i64, checked_add_i128, checked_mul_i64, checked_mul_i128, checked_neg_i64,
