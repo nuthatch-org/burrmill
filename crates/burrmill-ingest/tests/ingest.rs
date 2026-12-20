@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use arrow::array::{Array, AsArray};
 use arrow::datatypes::{DataType, Date32Type, TimestampMicrosecondType};
 use burrmill_ingest::{
-    Budget, BudgetBreach, EncodingKind, FormatHint, InferredType, IngestError, Issue, Locale,
-    MAX_ISSUES, ReadSource, Table, ingest, ingest_bytes,
+    Budget, BudgetBreach, EncodingKind, FormatHint, Header, InferredType, IngestError, Issue,
+    Locale, MAX_ISSUES, ReadSource, Table, ingest, ingest_bytes, ingest_parallel_with,
 };
 
 fn corpus(name: &str) -> Vec<u8> {
@@ -165,16 +165,17 @@ fn parquet_zip_and_gzip_are_refused_before_parse() {
 #[test]
 fn broken_quoting_is_one_field_and_a_row_number() {
     let table = go(&corpus("broken-quoting.csv"));
-    assert!(!table.report().header);
-    assert_eq!(table.preview(2)[1], vec![Some("Ivan,Sofia".into()), None]);
+    // `name,city` over text is a header (#569), so the broken row is data row 1.
+    assert!(table.report().header);
+    assert_eq!(table.preview(1)[0], vec![Some("Ivan,Sofia".into()), None]);
     assert!(
         table
             .report()
             .rejected
             .iter()
             .any(|i| i.reason == Issue::UnclosedQuote
-                && i.row == 2
-                && i.column.as_deref() == Some("column_1"))
+                && i.row == 1
+                && i.column.as_deref() == Some("name"))
     );
     assert!(table.report().rejected.iter().any(|i| {
         i.reason
@@ -182,7 +183,7 @@ fn broken_quoting_is_one_field_and_a_row_number() {
                 expected: 2,
                 got: 1,
             }
-            && i.column.as_deref() == Some("column_2")
+            && i.column.as_deref() == Some("city")
     }));
     assert!(!shown(&table).contains("Ivan"));
 }
@@ -230,7 +231,7 @@ fn a_short_row_is_padded_and_reported_once() {
 #[test]
 fn a_mid_file_bom_is_data_and_a_leading_bom_is_not() {
     let table = go(&corpus("mid-file-bom.csv"));
-    assert_eq!(table.preview(2)[1][1].as_deref(), Some("\u{feff}Sofia"));
+    assert_eq!(table.preview(1)[0][1].as_deref(), Some("\u{feff}Sofia"));
     assert!(!shown(&table).contains("Sofia"));
 
     let table = go(b"\xef\xbb\xbfa,b\n1,2\n");
@@ -254,9 +255,9 @@ fn html_and_a_formula_are_text() {
     assert!(!shown(&html).contains("CANARY_VALUE_991"));
 
     let formula = go(&corpus("formula.csv"));
-    assert_eq!(formula.preview(2)[1][0].as_deref(), Some("rent"));
+    assert_eq!(formula.preview(1)[0][0].as_deref(), Some("rent"));
     assert_eq!(
-        formula.preview(2)[1][1].as_deref(),
+        formula.preview(1)[0][1].as_deref(),
         Some("=cmd|'/C calc'!A0")
     );
     assert!(matches!(col_type(&formula, 1), InferredType::Text));
@@ -345,7 +346,7 @@ fn windows_1251_semicolon_and_windows_1252_cafe() {
 
     let cafe = go(b"name\ncaf\xe9\n");
     assert_eq!(cafe.report().dialect.encoding, EncodingKind::Windows1252);
-    assert_eq!(cafe.preview(2)[1][0].as_deref(), Some("café"));
+    assert_eq!(cafe.preview(1)[0][0].as_deref(), Some("café"));
     assert!(!shown(&cafe).contains("caf"));
 }
 
@@ -410,23 +411,46 @@ fn a_header_is_names_over_a_column_that_is_not_text() {
         vec![vec![Some("Ivan".into()), Some("Sofia".into())]]
     );
 
-    // Text over text cannot be told from data, so the first row stays a row.
+    // Text over text is a header when every first-row cell is a valid, unique identifier (#569):
+    // `Ivan,Petrov,Sofia` reads as names, and `--no-header` is how to say it is not.
     let contacts = text("Ivan,Petrov,Sofia\nMaria,Ivanova,Varna\n");
-    assert!(!contacts.report().header);
-    assert_eq!(contacts.report().rows, 2);
+    assert!(contacts.report().header);
+    assert_eq!(contacts.report().rows, 1);
     let names: Vec<_> = contacts
         .report()
         .columns
         .iter()
         .map(|c| c.name.as_str())
         .collect();
-    assert_eq!(names, ["column_1", "column_2", "column_3"]);
-    assert_eq!(contacts.preview(1)[0][0].as_deref(), Some("Ivan"));
-    let shown = contacts.report().to_string();
+    assert_eq!(names, ["Ivan", "Petrov", "Sofia"]);
+    let no = ingest_parallel_with(
+        b"Ivan,Petrov,Sofia\nMaria,Ivanova,Varna\n",
+        FormatHint::Csv,
+        &Budget::untrusted(),
+        1,
+        Header::No,
+    )
+    .unwrap();
+    assert!(!no.report().header);
+    assert_eq!(no.report().rows, 2);
+    assert_eq!(no.report().columns[0].name, "column_1");
+    assert_eq!(no.preview(1)[0][0].as_deref(), Some("Ivan"));
+    let shown = no.report().to_string();
     assert!(
         !shown.contains("Ivan") && !shown.contains("Petrov"),
         "{shown}"
     );
+
+    // A first row that is not all identifiers, or repeats a name, stays data.
+    for rows in [
+        "Ivan Petrov,Sofia\nMaria Ivanova,Varna\n",
+        "ivan@example.com,Sofia\nmaria@example.com,Varna\n",
+        "a,A\nb,c\n",
+        "a,\nb,c\n",
+        "1st,b\nc,d\n",
+    ] {
+        assert!(!text(rows).report().header, "{rows:?}");
+    }
 
     let two = text("name,city,age\nIvan,Sofia,31\nMaria,Varna,28\n");
     assert!(two.report().header);
@@ -645,7 +669,7 @@ fn utf16_bom_roundtrips() {
     let table = go(&le);
     assert_eq!(table.report().dialect.encoding, EncodingKind::Utf16Le);
     assert_eq!(
-        table.preview(2)[1],
+        table.preview(1)[0],
         vec![Some("Ivan".into()), Some("Sofia".into())]
     );
 
@@ -653,7 +677,7 @@ fn utf16_bom_roundtrips() {
     be.extend(text.encode_utf16().flat_map(|u| u.to_be_bytes()));
     let table = go(&be);
     assert_eq!(table.report().dialect.encoding, EncodingKind::Utf16Be);
-    assert_eq!(table.preview(2)[1][1].as_deref(), Some("Sofia"));
+    assert_eq!(table.preview(1)[0][1].as_deref(), Some("Sofia"));
 }
 
 #[test]
@@ -677,8 +701,8 @@ fn a_sniff_window_that_splits_a_character_is_still_utf8() {
     assert_eq!(table.report().dialect.encoding, EncodingKind::Utf8);
     let rows = table.preview(usize::MAX);
     assert_eq!(rows.len() as u64, table.report().rows);
-    assert_eq!(rows[0], vec![Some("who".into()), Some("city".into())]);
-    for row in rows.into_iter().skip(1) {
+    assert_eq!(table.report().columns[0].name, "who");
+    for row in rows {
         assert_eq!(row, vec![Some("Иван".into()), Some("София".into())]);
     }
 }
@@ -1129,4 +1153,104 @@ fn a_cell_that_contradicts_its_column_far_into_the_file_is_reported_at_its_row()
         assert_eq!(r.rejected[0].column.as_deref(), Some("n"));
         assert_eq!(r.rejected[0].reason, Issue::TypeMismatch);
     }
+}
+
+fn with(s: &str, header: Header) -> Table {
+    ingest_parallel_with(
+        s.as_bytes(),
+        FormatHint::Csv,
+        &Budget::untrusted(),
+        1,
+        header,
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_all_text_csv_has_its_header_read_as_one() {
+    let t = text("name,city\nann,sofia\nbob,varna\n");
+    assert!(t.report().header);
+    assert_eq!(t.report().rows, 2);
+    assert_eq!(t.report().columns[0].name, "name");
+    assert_eq!(t.report().columns[1].name, "city");
+    assert_eq!(
+        t.preview(1)[0],
+        vec![Some("ann".into()), Some("sofia".into())]
+    );
+}
+
+#[test]
+fn header_and_no_header_override_what_the_file_says() {
+    // Not an identifier: auto keeps it as data, --header names the columns after it.
+    let s = "full name,city\nann,sofia\n";
+    assert!(!with(s, Header::Auto).report().header);
+    let yes = with(s, Header::Yes);
+    assert!(yes.report().header);
+    assert_eq!(yes.report().columns[0].name, "full name");
+    assert_eq!(yes.report().rows, 1);
+    // An identifier header over text: --no-header keeps it as a row.
+    let s = "name,city\nann,sofia\n";
+    let no = with(s, Header::No);
+    assert!(!no.report().header);
+    assert_eq!(no.report().columns[0].name, "column_1");
+    assert_eq!(no.report().rows, 2);
+    // A header over numbers is a header whatever is said of a first row of numbers.
+    assert!(with("1,2\n3,4\n", Header::Yes).report().header);
+}
+
+#[test]
+fn a_bad_cell_in_a_short_csv_is_refused_at_its_row() {
+    for s in [
+        "who,amount\nann,10\nbob,5\ncy,3\ndee,x\n",
+        "who,amount\nann,10\nbob,5\ndee,x\n",
+    ] {
+        let t = text(s);
+        assert!(t.report().header, "{s:?}");
+        assert!(matches!(col_type(&t, 1), InferredType::Integer), "{s:?}");
+        let bad: Vec<_> = t.report().rejected.iter().collect();
+        assert_eq!(bad.len(), 1, "{s:?}");
+        assert_eq!(bad[0].row, s.lines().count() as u64 - 1);
+        assert_eq!(bad[0].column.as_deref(), Some("amount"));
+        assert_eq!(bad[0].reason, Issue::TypeMismatch);
+    }
+    // One number and one word is not a number column with a bad cell.
+    let t = text("who,amount\nann,10\nbob,x\n");
+    assert!(t.report().rejected.is_empty());
+}
+
+#[test]
+fn a_long_row_is_reported_at_its_own_row() {
+    let mut s = String::from("who,amount\n");
+    for i in 1..=100 {
+        if i == 50 {
+            s.push_str("p50,50,extra\n");
+        } else {
+            s.push_str(&format!("p{i},{i}\n"));
+        }
+    }
+    let t = text(&s);
+    let rejected = &t.report().rejected;
+    assert_eq!(rejected.len(), 1, "{rejected:?}");
+    assert_eq!(rejected[0].row, 50);
+    assert_eq!(rejected[0].column.as_deref(), Some("column_3"));
+    assert_eq!(
+        rejected[0].reason,
+        Issue::Ragged {
+            expected: 2,
+            got: 3
+        }
+    );
+    assert_eq!(t.report().rejected_omitted, 0);
+
+    // With no header to take the width from, the most common one is.
+    let t = text("1,2\n3,4,5\n6,7\n8,9\n");
+    assert_eq!(t.report().rejected.len(), 1);
+    assert_eq!(t.report().rejected[0].row, 2);
+    assert_eq!(
+        t.report().rejected[0].reason,
+        Issue::Ragged {
+            expected: 2,
+            got: 3
+        }
+    );
 }

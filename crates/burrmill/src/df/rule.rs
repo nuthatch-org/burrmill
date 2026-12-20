@@ -400,9 +400,19 @@ impl CheckedArithmetic {
                     ScalarFunction::new_udf(Arc::clone(&self.rem), vec![*left, *right]),
                 )))
             }
-            Expr::Negative(inner) if is_exact(&inner.get_type(schema)?) => Ok(Transformed::yes(
-                Expr::ScalarFunction(ScalarFunction::new_udf(Arc::clone(&self.neg), vec![*inner])),
-            )),
+            // A float's negation is checked too, to give a NaN its sign back: Arrow orders a
+            // negative NaN below every number, and DuckDB has one NaN, above them all.
+            Expr::Negative(inner)
+                if is_exact(&inner.get_type(schema)?)
+                    || matches!(
+                        inner.get_type(schema)?,
+                        DataType::Float32 | DataType::Float64
+                    ) =>
+            {
+                Ok(Transformed::yes(Expr::ScalarFunction(
+                    ScalarFunction::new_udf(Arc::clone(&self.neg), vec![*inner]),
+                )))
+            }
             Expr::WindowFunction(wf) => match super::windowedge::rewrite(*wf) {
                 t if t.transformed => Ok(t),
                 Transformed {

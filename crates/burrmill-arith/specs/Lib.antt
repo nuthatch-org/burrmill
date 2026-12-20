@@ -1,0 +1,79 @@
+-- SPDX-License-Identifier: MIT OR Apache-2.0
+
+-- What burrmill_arith means, for the claims about it.
+--
+-- A contract sees a `[u64; K]` as the list of its limbs, the lowest first, each a ℕ below 2 ^ 64.
+-- `unsigned` reads such a list as a number and `signed k` as a two's complement integer of 64 k
+-- bits. `Checked k exact result` is the refusal claim of every checked operation in the crate:
+-- `some r` only when the exact integer fits in 64 k bits, and then `r` is that integer; `none` only
+-- when it does not fit. So an operation that meets it can never return a wrapped value.
+--
+-- The `.rs` sources can't name these yet: Rattle's Rust dialect holds no contract. Today a passing
+-- local build shows that the crate is total (README.md). These definitions are the statements that the
+-- next step proves, once the limb kernel has a `.rt` twin with clauses (README.md, "Next").
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from native.Bool use ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The number that little-endian 64-bit limbs spell.
+abbrev pub unsigned : List ℕ → ℕ
+unsigned [] = 0
+unsigned (limb ∷ rest) = limb + 2 ^ 64 * unsigned rest
+
+-- Half the range of 64 k bits: 2 ^ (64 k - 1).
+abbrev pub half : ℕ → ℕ
+half k = 2 ^ (64 * k - 1)
+
+-- The least integer of 64 k bits, - 2 ^ (64 k - 1).
+abbrev pub least : ℕ → ℤ
+least k = pos 0 -ℤ pos (half k)
+
+-- The two's complement reading of limbs at 64 k bits.
+abbrev pub signed : ℕ → List ℕ → ℤ
+signed k limbs = cond (ltb (unsigned limbs) (half k)) (pos (unsigned limbs)) (pos (unsigned limbs) -ℤ pos (2 ^ (64 * k)))
+
+-- Limbs that are a value of 64 k bits: k of them, each below 2 ^ 64.
+abbrev pub IsLimbs : ℕ → List ℕ → Type 0
+IsLimbs k limbs = (length limbs ≡ k) × (unsigned limbs < 2 ^ (64 * k))
+
+-- An integer that 64 k bits hold.
+abbrev pub Fits : ℕ → ℤ → Type 0
+Fits k z = (least k ≤ℤ z) × (z <ℤ pos (half k))
+
+-- An integer that 64 k bits don't hold.
+abbrev pub Overflows : ℕ → ℤ → Type 0
+Overflows k z = (z <ℤ least k) ⊎ (pos (half k) ≤ℤ z)
+
+-- The refusal claim: a checked operation whose exact answer is `exact` returns `result`.
+abbrev pub Checked : ℕ → ℤ → Option (List ℕ) → Type 0
+Checked k exact result = elim result [
+  | some r ↦ Fits k exact × IsLimbs k r × (signed k r ≡ exact)
+  | none ↦ Overflows k exact
+]
+
+-- The claims of the limb kernel, at k limbs (k from 2 to 5), for limbs `a` and `b`.
+abbrev pub AddRefuses : ℕ → List ℕ → List ℕ → Option (List ℕ) → Type 0
+AddRefuses k a b result = Checked k (signed k a +ℤ signed k b) result
+
+abbrev pub SubRefuses : ℕ → List ℕ → List ℕ → Option (List ℕ) → Type 0
+SubRefuses k a b result = Checked k (signed k a -ℤ signed k b) result
+
+abbrev pub NegRefuses : ℕ → List ℕ → Option (List ℕ) → Type 0
+NegRefuses k a result = Checked k (pos 0 -ℤ signed k a) result
+
+-- The carry chain's bound: one step of `limb + other + carry` with a carry of 0 or 1 is below
+-- 2 ^ 65, so it splits into a limb and a carry of 0 or 1 again.
+abbrev pub CarryStep : ℕ → ℕ → ℕ → Type 0
+CarryStep x y carry = (x < 2 ^ 64) × (y < 2 ^ 64) × (carry < 2) → x + y + carry < 2 ^ 65
+
+-- The small multiply's bound: (2 ^ 64 - 1) ^ 2 + (2 ^ 64 - 1) < 2 ^ 128, so its `wrapping_` steps
+-- never wrap.
+abbrev pub MulStep : ℕ → ℕ → ℕ → Type 0
+MulStep limb m carry = (limb < 2 ^ 64) × (m < 2 ^ 64) × (carry < 2 ^ 64) → limb * m + carry < 2 ^ 128

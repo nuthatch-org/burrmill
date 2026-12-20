@@ -121,6 +121,32 @@ const PLANS_KEPT: usize = 128;
 /// A statement longer than this is not kept: a long one is seldom run twice.
 const PLANNED_SQL_BYTES: usize = 64 << 10;
 
+/// How often a Parquet scan decodes a row group one column at a time, so `EXPLAIN ANALYZE`
+/// can say which column the decode time went to: one row group in this many, zero for none.
+/// It rides in the session config, where the scan's table provider reads it at plan time.
+#[derive(Clone, Debug, Default)]
+pub struct ColumnDecodeSample(Arc<std::sync::atomic::AtomicUsize>);
+
+impl ColumnDecodeSample {
+    /// Starts at `$BURRMILL_COLUMN_DECODE_SAMPLE`, if set to a number, for a run that cannot call
+    /// [`Engine::set_column_decode_sample`].
+    fn from_env() -> Self {
+        let every = std::env::var("BURRMILL_COLUMN_DECODE_SAMPLE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        Self(Arc::new(std::sync::atomic::AtomicUsize::new(every)))
+    }
+
+    fn set(&self, every: usize) {
+        self.0.store(every, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(super) fn every(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 pub struct MiniSession {
     session_id: String,
     config: SessionConfig,
@@ -130,6 +156,8 @@ pub struct MiniSession {
     one_pass: Arc<ConfigOptions>,
     /// A statement scanning fewer bytes than this is planned in `one_partition`; zero, none is.
     small_bytes: std::sync::atomic::AtomicU64,
+    /// One Parquet row group in this many is decoded column by column for `EXPLAIN ANALYZE`.
+    decode_sample: ColumnDecodeSample,
     runtime: Arc<RuntimeEnv>,
     footers: Arc<Footers>,
     _local_share: LocalShare,
@@ -363,11 +391,16 @@ impl MemoryPool for LendingSpillPool {
         // at least as large as a starting sort's merge reservation, on a reservation
         // still under that, may use what is actually free. A narrow sort's next 32 KiB
         // batch stays on the ordinary path and cannot nibble the reserve.
-        if borrows
-            && additional > available
-            && r.size() < REPLAY_BATCH
-            && additional >= REPLAY_BATCH
-        {
+        //
+        // The batches after the first are asked of a reservation that holds the one before, and
+        // may be narrow (a replay's rows are few columns). A refusal fails the statement with the
+        // other spillers holding the rest (tpq 098), so a reservation already holding something
+        // may reach into the reserve up to an eighth of it, and no further: a sixteenth of a pool
+        // is more than eight such reservations, and the loans above still stop short of it.
+        let replay_start = r.size() < REPLAY_BATCH && additional >= REPLAY_BATCH;
+        let replay_next = r.size() > 0
+            && r.size() + additional <= REPLAY_BATCH.min(self.pool_size / SPILL_RESERVE / 8);
+        if borrows && additional > available && (replay_start || replay_next) {
             available = self
                 .pool_size
                 .saturating_sub(s.spillable.saturating_add(s.unspillable));
@@ -405,10 +438,12 @@ impl MiniSession {
         cancel: crate::CancelToken,
     ) -> DFResult<Self> {
         // The token rides in the config too, for an owned operator that loops inside one poll.
+        let decode_sample = ColumnDecodeSample::from_env();
         let mut config = SessionConfig::new()
             .with_target_partitions(threads.max(1))
             .with_collect_statistics(false)
-            .with_extension(Arc::new(cancel.clone()));
+            .with_extension(Arc::new(cancel.clone()))
+            .with_extension(Arc::new(decode_sample.clone()));
         config.options_mut().sql_parser.enable_ident_normalization = false;
         // At one target partition an InterleaveExec keeps nothing apart, and DataFusion's sort
         // enforcement can then drop a one-partition repartition under one it already built, which
@@ -510,6 +545,9 @@ impl MiniSession {
         }
         if let Some(inner) = scalar.get("overlay").cloned() {
             scalar.insert("overlay".into(), super::duckfns::Overlay::udf(inner));
+        }
+        if let Some(inner) = scalar.get("reverse").cloned() {
+            scalar.insert("reverse".into(), super::duckfns::Reverse::udf(inner));
         }
         if let Some(inner) = scalar.get("split_part").cloned() {
             scalar.insert("split_part".into(), super::duckfns::SplitPart::udf(inner));
@@ -655,12 +693,23 @@ impl MiniSession {
                 build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
             }) as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
         });
+        let keys_first = budget.filter(|b| b.spill.is_some()).map(|b| {
+            Arc::new(super::otherkeys::KeysFirst {
+                build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
+            }) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+        });
+        let shared_scans = budget.map(|b| {
+            Arc::new(super::sharedscan::SharedScans {
+                pool_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64,
+            }) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+        });
         Ok(Self {
             session_id: "s".into(),
             config,
             one_partition,
             one_pass: Arc::new(one_pass),
             small_bytes: std::sync::atomic::AtomicU64::new(super::smallinputs::SMALL_BYTES),
+            decode_sample,
             runtime,
             footers,
             _local_share: LocalShare::new(footer_limit),
@@ -748,6 +797,10 @@ impl MiniSession {
                         flag: Arc::clone(&strict),
                         refuse_only: true,
                     }) as Arc<dyn AnalyzerRule + Send + Sync>,
+                    // After the rules that read a grouping set's keys as columns.
+                    Arc::new(super::nullsub::NullableGroupingSets::default()),
+                    // After coercion, so the constant is the cast's type; before the optimizer.
+                    Arc::new(super::trycast::OpaqueTryCasts::default()),
                     // Last of the rewrites, so the orders it completes are the plan's own.
                     Arc::new(super::deterministic::Deterministic(Arc::clone(
                         &deterministic,
@@ -785,6 +838,8 @@ impl MiniSession {
                         // Once the filters are down and the joins are joins, so it can tell a
                         // filtered dimension; the next pass pushes projections into its semi join.
                         Arc::new(super::transitivekeys::TransitiveKeys),
+                        // Once the joins are joins; the next pass pushes its projections down.
+                        Arc::new(super::joinedpredicates::JoinedPredicates),
                         Arc::new(super::bound::BoundValues(Arc::clone(&limits))),
                         // Once the constants are folded, which leaves the timestamp it reads.
                         Arc::new(super::datebounds::DateBounds),
@@ -837,6 +892,8 @@ impl MiniSession {
                     }))
                     // Once the build sides are chosen; only where a join that can spill may.
                     .chain(after_selection.then_some(spilling_joins.clone()).flatten())
+                    // After the groups are placed, so it can take the ones it can do without.
+                    .chain(after_selection.then_some(keys_first.clone()).flatten())
             })
             .chain([
                 Arc::new(super::topkfilter::TopKFilters)
@@ -853,7 +910,12 @@ impl MiniSession {
                 // After the filters a scan will hold have been chosen, so this replaces the
                 // `FilterExec` that evaluates them, including one lifted out of the reader.
                 Arc::new(super::progressive::ProgressiveFilters),
+                // After the filters a scan will hold are chosen: a partial aggregate over a
+                // `FilterExec` that stayed takes its predicate as a selection.
+                Arc::new(super::fusedpartial::FusedPartial),
             ])
+            // Once every filter is where it stays, so two reads match on what they hold.
+            .chain(shared_scans)
             // Only a bounded pool charges the views; unbounded, the copy buys nothing.
             .chain(budget.is_some().then(|| {
                 Arc::new(super::compactviews::CompactViews)
@@ -1002,6 +1064,10 @@ impl MiniSession {
             return self.query_planner.create_physical_plan(plan, &one).await;
         }
         self.query_planner.create_physical_plan(plan, self).await
+    }
+
+    pub fn set_column_decode_sample(&self, every: usize) {
+        self.decode_sample.set(every);
     }
 
     pub fn set_small_bytes(&self, bytes: u64) {
@@ -1802,6 +1868,45 @@ mod lending_pool {
             "the table itself should be at the reserve wall"
         );
         table.new_empty().try_grow(batch).unwrap();
+    }
+
+    #[test]
+    fn a_replay_reads_a_small_batch_while_the_other_spillers_hold_the_pool() {
+        // Two partitions' final aggregates over 800,000 keys at 28 MB, with a repartition between
+        // them: one aggregate has spilled and replays; the others hold the pool to the reserve's
+        // wall. The replay's batch is narrower than a sort's merge reservation, and was refused
+        // (tpq 098).
+        let pool_size = 24 << 20;
+        let p = pool(pool_size);
+        let table = spiller(&p, "FinalHashAggregateStream[0]");
+        let other = spiller(&p, "FinalHashAggregateStream[1]");
+        let repartitions: Vec<_> = (0..4)
+            .map(|i| spiller(&p, &format!("RepartitionExec[{i}]")))
+            .collect();
+        table.try_grow(2 << 20).unwrap();
+        // The other aggregate borrows first, leaving a share free; the repartitions, which do not
+        // borrow, then fill that to the reserve's wall.
+        for r in [&other].into_iter().chain(&repartitions) {
+            while r.try_grow(64 << 10).is_ok() {}
+        }
+        // The table is spilled: its reservation is empty and its replay reads on a fresh one.
+        table.shrink(2 << 20);
+        // What it freed goes to the others at once, as the next batches they ask for.
+        for r in [&other].into_iter().chain(&repartitions) {
+            while r.try_grow(64 << 10).is_ok() {}
+        }
+        let replay = table.new_empty();
+        // Each batch is narrower than a sort's merge reservation. The first comes as a spiller
+        // holding nothing; the later are asked of one that holds the first.
+        let batch = 64 << 10;
+        assert!(batch < REPLAY_BATCH);
+        replay.try_grow(batch).unwrap();
+        for i in 0..8 {
+            replay
+                .try_grow(batch)
+                .unwrap_or_else(|e| panic!("batch {i}: {e}"));
+            replay.shrink(batch);
+        }
     }
 
     #[test]

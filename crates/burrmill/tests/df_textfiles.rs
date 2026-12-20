@@ -387,7 +387,7 @@ fn a_malformed_file_is_refused_at_its_row_and_column() {
         (
             "short.csv",
             "a,b,c\n1,2,3\n4,5\n6,7,8\n",
-            "refused at row 2, column 3 (c): 2 fields where the widest row has 3",
+            "refused at row 2, column 3 (c): 2 fields where the other rows have 3",
         ),
         (
             "typed.csv",

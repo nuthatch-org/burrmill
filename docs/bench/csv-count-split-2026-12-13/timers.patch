@@ -1,0 +1,93 @@
+diff --git a/crates/burrmill-ingest/src/csv.rs b/crates/burrmill-ingest/src/csv.rs
+index e596150..41c07af 100644
+--- a/crates/burrmill-ingest/src/csv.rs
++++ b/crates/burrmill-ingest/src/csv.rs
+@@ -605,7 +605,9 @@ fn read_in(
+     };
+ 
+     // The first chunk alone, and from it a guess at the plan.
++    let tc = std::time::Instant::now();
+     let first_chunk = count(&p, 0, stop(0), clock, None, None).1;
++    eprintln!("T first_chunk {:?}", tc.elapsed());
+     let first_chunk = first_chunk.map_err(|f| failed(0, f))?;
+     let held = AtomicU64::new(0);
+     // The columns to read, where the caller named some: those it named, found in the header row
+@@ -663,6 +665,7 @@ fn read_in(
+             read.as_deref(),
+         )
+     });
++    eprintln!("T pass1_parallel_done {:?}", tc.elapsed());
+     let mut chunks: Vec<Counted> = Vec::with_capacity(jobs);
+     let mut at = first_chunk.walked.end;
+     let mut rows = first_chunk.walked.rows;
+@@ -792,6 +795,7 @@ fn read_in(
+         physical_before += c.walked.physical;
+     }
+ 
++    eprintln!("T before_pass2 {:?}", tc.elapsed());
+     // Second pass: a batch for each chunk with rows that has none yet.
+     let mut built: Vec<Option<(RecordBatch, Issues)>> =
+         chunks.iter_mut().map(|c| c.built.take()).collect();
+diff --git a/crates/burrmill-ingest/src/lib.rs b/crates/burrmill-ingest/src/lib.rs
+index bc71b3c..b98e4dd 100644
+--- a/crates/burrmill-ingest/src/lib.rs
++++ b/crates/burrmill-ingest/src/lib.rs
+@@ -243,6 +243,7 @@ fn read(
+         return Err(IngestError::Unsupported { format });
+     }
+ 
++    let tl = std::time::Instant::now();
+     let sample_end = (budget.sniff_bytes as usize).min(raw.len());
+     let encoding = sniff::sniff_encoding(&raw[..sample_end]);
+     let text = sniff::decode_borrowed(&raw, encoding);
+@@ -279,7 +280,9 @@ fn read(
+     if hint == FormatHint::Json {
+         return Err(IngestError::Unsupported { format: "json" });
+     }
++    eprintln!("T decode {:?}", tl.elapsed());
+     let dialect = sniff::sniff_dialect(&text, encoding);
++    eprintln!("T sniff_done {:?}", tl.elapsed());
+     let (batches, report) = csv::read(
+         &text,
+         dialect,
+diff --git a/crates/burrmill/src/df/textfiles.rs b/crates/burrmill/src/df/textfiles.rs
+index 418e90e..0581e52 100644
+--- a/crates/burrmill/src/df/textfiles.rs
++++ b/crates/burrmill/src/df/textfiles.rs
+@@ -94,6 +94,7 @@ pub(super) fn read(
+     if len > max_bytes {
+         return Err(too_big(len));
+     }
++    let t0 = std::time::Instant::now();
+     let raw = match read_ranges(&file, len, threads) {
+         Some(raw) => raw.map_err(io)?,
+         None => {
+@@ -107,10 +108,11 @@ pub(super) fn read(
+             raw
+         }
+     };
+-    // The hash on a thread of its own beside the parse, which then has one fewer.
++    eprintln!("T read_file {:?}", t0.elapsed());
++    let t1 = std::time::Instant::now();
+     let threads = threads.max(1);
+     let (sha, table) = std::thread::scope(|s| {
+-        let hasher = (threads > 1).then(|| s.spawn(|| Sha256::digest(&raw)));
++        let hasher = (threads > 1).then(|| s.spawn(|| { let t = std::time::Instant::now(); let d = Sha256::digest(&raw); eprintln!("T sha {:?}", t.elapsed()); d }));
+         let parsers = if hasher.is_some() { threads - 1 } else { 1 };
+         let header = match header {
+             None => Header::Auto,
+@@ -125,12 +127,14 @@ pub(super) fn read(
+                 burrmill_ingest::ingest_parallel_with(&raw, format.hint(), &budget, parsers, header)
+             }
+         };
++        eprintln!("T ingest {:?}", t1.elapsed());
+         let sha = match hasher {
+             Some(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+             None => Sha256::digest(&raw),
+         };
+         (sha, table)
+     });
++    eprintln!("T ingest+sha_join {:?}", t1.elapsed());
+     let table = table.map_err(|e| refused(path, e))?;
+     clean(path, &table)?;
+     let batches = table.batches().to_vec();

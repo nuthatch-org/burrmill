@@ -1,0 +1,52 @@
+load1 before: 11.79
+DuckDB: CLI /home/grokbot/burrmill-orchestra/bin/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to /home/grokbot/orchestra/tmp/job-20261211-061432-341/.tmpbiaZZW, best of 1, engines: both
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+Q1: Burrmill's pool held at most 11 MiB; the process held 161 MiB before
+| 1 | 604 | 772 | 951 | 310 | 0 | 1.57x | - | same |
+Q2: Burrmill's pool held at most 6 MiB; the process held 311 MiB before
+| 2 | 173 | 424 | 156 | 330 | 0 | 0.90x | - | same |
+Q3: Burrmill's pool held at most 70 MiB; the process held 330 MiB before
+| 3 | 532 | 535 | 715 | 441 | 0 | 1.34x | - | same |
+Q4: Burrmill's pool held at most 42 MiB; the process held 441 MiB before
+| 4 | 232 | 438 | 305 | 462 | 0 | 1.31x | - | same |
+Q5: Burrmill's pool held at most 36 MiB; the process held 426 MiB before
+| 5 | 553 | 561 | 698 | 428 | 0 | 1.26x | - | same |
+Q6: Burrmill's pool held at most 0 MiB; the process held 412 MiB before
+| 6 | 257 | 409 | 410 | 409 | 0 | 1.59x | - | same |
+Q7: Burrmill's pool held at most 62 MiB; the process held 388 MiB before
+| 7 | 572 | 620 | 904 | 436 | 0 | 1.58x | - | same |
+Q8: Burrmill's pool held at most 61 MiB; the process held 432 MiB before
+| 8 | 662 | 795 | 817 | 448 | 0 | 1.23x | - | same |
+Q9: Burrmill's pool held at most 1252 MiB; the process held 439 MiB before
+| 9 | 1184 | 1342 | 1035 | 1931 | 0 | 0.87x | - | same |
+Q10: Burrmill's pool held at most 320 MiB; the process held 646 MiB before
+| 10 | 407 | 1020 | 594 | 871 | 0 | 1.46x | - | same |
+Q11: Burrmill's pool held at most 23 MiB; the process held 732 MiB before
+| 11 | 100 | 729 | 66 | 729 | 0 | 0.66x | - | same |
+Q12: Burrmill's pool held at most 25 MiB; the process held 684 MiB before
+| 12 | 215 | 681 | 277 | 681 | 0 | 1.29x | - | same |
+Q13: Burrmill's pool held at most 100 MiB; the process held 648 MiB before
+| 13 | 569 | 1348 | 465 | 664 | 0 | 0.82x | - | same |
+Q14: Burrmill's pool held at most 155 MiB; the process held 651 MiB before
+| 14 | 324 | 646 | 312 | 688 | 0 | 0.96x | - | same |
+Q15: Burrmill's pool held at most 55 MiB; the process held 585 MiB before
+| 15 | 308 | 608 | 325 | 581 | 0 | 1.05x | - | same |
+Q16: Burrmill's pool held at most 177 MiB; the process held 508 MiB before
+| 16 | 153 | 590 | 114 | 624 | 0 | 0.75x | - | same |
+Q17: Burrmill's pool held at most 13 MiB; the process held 612 MiB before
+| 17 | 375 | 607 | 445 | 607 | 0 | 1.19x | - | same |
+Q18: Burrmill's pool held at most 96 MiB; the process held 527 MiB before
+| 18 | 455 | 1327 | 607 | 553 | 0 | 1.33x | - | same |
+Q19: Burrmill's pool held at most 4 MiB; the process held 553 MiB before
+| 19 | 304 | 549 | 443 | 549 | 0 | 1.46x | - | same |
+Q20: Burrmill's pool held at most 10 MiB; the process held 523 MiB before
+| 20 | 355 | 578 | 365 | 518 | 0 | 1.03x | - | same |
+Q21: Burrmill's pool held at most 1669 MiB; the process held 441 MiB before
+| 21 | 878 | 2359 | 1179 | 2419 | 0 | 1.34x | - | same |
+Q22: Burrmill's pool held at most 19 MiB; the process held 642 MiB before
+| 22 | 128 | 636 | 173 | 637 | 0 | 1.35x | - | same |
+
+22 the same as DuckDB, 0 refused, 0 different
+load1 after: 11.13

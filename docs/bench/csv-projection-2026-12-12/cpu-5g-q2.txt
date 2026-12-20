@@ -1,0 +1,8 @@
+Q2 run1 branch wall=7.191 user=43.417 sys=3.323 load1=16.46
+Q2 run1 main wall=10.275 user=56.297 sys=6.342 load1=16.90
+Q2 run2 main wall=13.424 user=55.158 sys=9.777 load1=16.26
+Q2 run2 branch wall=11.467 user=52.370 sys=5.965 load1=17.77
+Q2 run3 branch wall=11.237 user=64.293 sys=5.187 load1=18.12
+Q2 run3 main wall=18.215 user=104.189 sys=11.631 load1=17.55
+Q2 run4 main wall=18.685 user=86.466 sys=12.773 load1=18.66
+Q2 run4 branch wall=9.777 user=42.019 sys=6.200 load1=18.61

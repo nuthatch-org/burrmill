@@ -493,3 +493,28 @@ fn struct_cast_to_names_in_another_case_is_refused() {
         vec![json!({"s": 84})]
     );
 }
+
+/// test/sql/function: LPAD/RPAD with two arguments or an empty fill that must pad, arrays of
+/// different sizes beside each other and `contains(NULL, NULL)` are refused; `%` of two DECIMALs
+/// is typed as DuckDB types it.
+#[test]
+fn function_edge_cases_answer_or_refuse_as_duckdb() {
+    let e = Engine::open_empty().unwrap();
+    for sql in [
+        "SELECT LPAD(1, 2)",
+        "SELECT RPAD('Hello', 10, '')",
+        "SELECT LPAD('Hello', 10, '')",
+        "SELECT greatest([5,9]::INT[2], [1,2,3]::INT[3])",
+        "SELECT list_append([[1]::INT[1]], [9,8]::INT[2])",
+        "SELECT contains(NULL, NULL)",
+    ] {
+        error(&e, sql);
+    }
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT LPAD('Base', 2, '') AS p, typeof(10.0 % 2.0) AS t, typeof(10.5::DECIMAL(4,1) % 3::DECIMAL(2,0)) AS u"
+        ),
+        vec![json!({"p": "Ba", "t": "DECIMAL(3,1)", "u": "DECIMAL(4,1)"})]
+    );
+}

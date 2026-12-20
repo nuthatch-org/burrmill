@@ -189,7 +189,7 @@ fn another_value_of_the_key_joins_the_keys_smallest_and_largest() {
     let odd = 3 * (KEYS / 2);
     let budget = 32 << 20;
     assert!(std::fs::metadata(&file).unwrap().len() > budget as u64);
-    let e = engine_on(&file, budget, Some(&spill), 1);
+    let e = engine(&file, budget, Some(&spill));
     // The files are in key order, so the `<>` is put to each key's smallest and largest supplier.
     for sql in [EXISTS, NOT_EXISTS] {
         let p = plan(&e, sql);
@@ -199,6 +199,42 @@ fn another_value_of_the_key_joins_the_keys_smallest_and_largest() {
     assert_eq!(count(&e, NOT_EXISTS).unwrap(), 3 * KEYS - odd);
     // Every odd key's three rows have suppliers 0, 1 and 2, so each has another one; no even key.
     // Nulls and equal values are covered by the comparison itself.
+}
+
+#[test]
+fn another_value_of_the_key_builds_on_the_asking_rows_where_they_fit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("t.parquet");
+    write_sorted(&file);
+    let spill = tmp.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let budget = 32 << 20;
+    let e = engine(&file, budget, Some(&spill));
+    // A few rows of a thousand keys ask: the join's table is theirs, and no key's smallest and
+    // largest are held.
+    for (sql, want) in [
+        (
+            "SELECT count(*) AS n FROM t a WHERE a.k < 1000 AND a.s = 2 AND EXISTS \
+            (SELECT 1 FROM t b WHERE b.k = a.k AND b.s <> a.s)",
+            // One row of each odd key has supplier 2, and the key has others.
+            500,
+        ),
+        (
+            "SELECT count(*) AS n FROM t a WHERE a.k < 1000 AND a.s = 5 AND NOT EXISTS \
+            (SELECT 1 FROM t b WHERE b.k = a.k AND b.s <> a.s)",
+            // Every row of an even key has supplier 5, and the key has no other.
+            1500,
+        ),
+    ] {
+        let p = plan(&e, sql);
+        // The logical plan still groups; the physical plan joins the rows.
+        assert!(!p.contains("__other_smallest@"), "{p}");
+        assert!(
+            p.contains("CollectLeft") && p.contains("filter=s@0 != s@1"),
+            "{p}"
+        );
+        assert_eq!(count(&e, sql).unwrap(), want, "{p}");
+    }
 }
 
 /// The rows of `write` with a larger supplier on another row of their key: an odd key's three rows
@@ -242,7 +278,7 @@ fn a_join_building_on_groups_keeps_its_hash_join() {
         .parquet(&outer, "u")
         .budget(Budget {
             memory_bytes: 32 << 20,
-            threads: 1,
+            threads: 2,
             spill: Some((spill, 4 << 30)),
         })
         .open()

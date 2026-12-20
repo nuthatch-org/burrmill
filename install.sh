@@ -42,7 +42,8 @@ case "$tag" in *[!0-9A-Za-z._-]*) die "bad version '$tag'" ;; esac
 
 name=burrmill-$tag-$target
 base=https://github.com/$repo/releases/download/$tag
-tmp=$(mktemp -d)
+# A TMPDIR that does not exist makes mktemp fail; fall back to /tmp rather than stop there.
+tmp=$(mktemp -d 2> /dev/null) || tmp=$(TMPDIR=/tmp mktemp -d) || die "could not make a temporary directory"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 say "downloading $name.tar.gz"

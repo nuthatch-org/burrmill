@@ -1,0 +1,103 @@
+diff --git a/crates/burrmill-bench/src/tpch.rs b/crates/burrmill-bench/src/tpch.rs
+index a56c4a4..0b0ad0d 100644
+--- a/crates/burrmill-bench/src/tpch.rs
++++ b/crates/burrmill-bench/src/tpch.rs
+@@ -252,0 +253,12 @@ pub fn run() -> anyhow::Result<()> {
++    if crate::env_flag("PAIRED_BASELINE") {
++        let bin = duck_cli.as_deref().expect("DuckDB CLI");
++        crate::duckcli::pinned_version(bin)?;
++        println!("paired TPC-H over {} at {threads} threads, budget {budget} bytes, warm rounds={runs}", dir.display());
++        let bin = bin.to_owned();
++        return std::thread::spawn(move || {
++            paired(&engine, &bin, &duck_setup, spill.as_deref(), budget, &which, runs)
++        })
++        .join()
++        .expect("paired runner");
++    }
++
+@@ -398,0 +411,85 @@ pub fn run() -> anyhow::Result<()> {
++
++fn paired(
++    engine: &burrmill::Engine,
++    bin: &str,
++    setup: &str,
++    spill: Option<&Path>,
++    budget: usize,
++    which: &[usize],
++    runs: usize,
++) -> anyhow::Result<()> {
++    use std::io::{BufRead, BufReader, Write};
++    use std::process::{Command, Stdio};
++
++    let mut cli = Command::new("stdbuf")
++        .args(["-oL", bin, "-no-agent", "-batch", "-bail", "-init", "/dev/null"])
++        .stdin(Stdio::piped())
++        .stdout(Stdio::piped())
++        .spawn()?;
++    let mut input = cli.stdin.take().expect("piped stdin");
++    let mut output = BufReader::new(cli.stdout.take().expect("piped stdout"));
++    let spill = spill.expect("spill enabled").join("duckdb");
++    writeln!(
++        input,
++        "SET memory_limit = '{budget} B';\nSET temp_directory = '{}';\n{setup}\n.mode trash\n.timer on",
++        spill.display()
++    )?;
++    let mut duck = |sql: &str| -> anyhow::Result<String> {
++        writeln!(input, "{};\n.print __sample_end__", sql.replace('\n', " "))?;
++        input.flush()?;
++        let mut line = String::new();
++        let mut timing = None;
++        loop {
++            line.clear();
++            anyhow::ensure!(output.read_line(&mut line)? > 0, "DuckDB CLI exited early");
++            if line.trim() == "__sample_end__" {
++                break;
++            }
++            if let Some(sample) = line.strip_prefix("Run Time (s): real ") {
++                timing = Some(sample.trim().to_owned());
++            }
++        }
++        timing.ok_or_else(|| anyhow::anyhow!("DuckDB CLI did not report a timing"))
++    };
++
++    let queries = which.iter().map(|&n| query(n).map(|sql| (n, sql)))
++        .collect::<anyhow::Result<Vec<_>>>()?;
++    let max_wait = crate::env_usize("LOAD_WAIT_S", 1200).min(1200);
++    for round in 0..=runs {
++        let wait_limit = Duration::from_secs(if round == 0 { 0 } else { max_wait as u64 });
++        let start = Instant::now();
++        loop {
++            let loadavg = std::fs::read_to_string("/proc/loadavg")?;
++            let load1 = loadavg.split_whitespace().next().expect("load1");
++            if load1.parse::<f64>()? < 2.0 || start.elapsed() >= wait_limit {
++                println!("round={round} load1={load1} wait_s={}", start.elapsed().as_secs());
++                break;
++            }
++            std::thread::sleep(Duration::from_secs(5));
++        }
++        for (n, sql) in &queries {
++            let burrmill = || -> anyhow::Result<()> {
++                let start = Instant::now();
++                crate::fuzz::burrmill_rows(engine, sql)
++                    .map_err(|err| anyhow::anyhow!("Burrmill Q{n}: {err}"))?;
++                println!("round={round} query={n} burrmill_ns={}", start.elapsed().as_nanos());
++                Ok(())
++            };
++            let mut duckdb = || -> anyhow::Result<()> {
++                let timing = duck(sql).map_err(|err| anyhow::anyhow!("DuckDB Q{n}: {err}"))?;
++                println!("round={round} query={n} duckdb_timer={timing}");
++                Ok(())
++            };
++            if (round + n) % 2 == 0 {
++                burrmill()?;
++                duckdb()?;
++            } else {
++                duckdb()?;
++                burrmill()?;
++            }
++        }
++    }
++    drop(input);
++    anyhow::ensure!(cli.wait()?.success(), "DuckDB CLI exited unsuccessfully");
++    Ok(())
++}

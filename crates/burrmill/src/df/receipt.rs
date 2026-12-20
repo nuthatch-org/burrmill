@@ -112,7 +112,8 @@ impl Receipt {
     }
 }
 
-pub(super) fn engine_version() -> String {
+/// The engine as a receipt names it: `burrmill X.Y.Z, datafusion N`.
+pub fn engine_version() -> String {
     format!(
         "burrmill {}, datafusion {DATAFUSION}",
         env!("CARGO_PKG_VERSION")

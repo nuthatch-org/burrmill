@@ -266,10 +266,20 @@ fn moved(e: &Expr, schema: &DFSchema) -> Result<Option<Expr>> {
                 });
             }
             let op = if inner < 0 { flip(op) } else { op };
-            return Ok(Some(match fit(outer / inner, &outer_type) {
-                Some(c) => Expr::BinaryExpr(BinaryExpr::new(Box::new(x), op, Box::new(c))),
-                None => or_null(x, false)?,
-            }));
+            return Ok(match fit(outer / inner, &outer_type) {
+                Some(c) => Some(Expr::BinaryExpr(BinaryExpr::new(
+                    Box::new(x),
+                    op,
+                    Box::new(c),
+                ))),
+                // No value of the type satisfies `=`, every one satisfies `<>`; an ordered
+                // comparison or IS [NOT] DISTINCT FROM is evaluated as written.
+                None => match op {
+                    Operator::Eq => Some(or_null(x, false)?),
+                    Operator::NotEq => Some(or_null(x, true)?),
+                    _ => None,
+                },
+            });
         }
     };
     Ok(match fit(value, &outer_type) {

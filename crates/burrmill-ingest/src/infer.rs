@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    ArrayRef, AsArray, BooleanBuilder, Date32Builder, Decimal128Builder, Int64Builder, RecordBatch,
-    StringBuilder, TimestampMicrosecondBuilder,
+    ArrayRef, AsArray, BooleanBuilder, Date32Builder, Decimal128Builder, Int64Builder, NullArray,
+    RecordBatch, StringBuilder, TimestampMicrosecondBuilder,
 };
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 
@@ -127,7 +127,11 @@ impl Tally {
         let n = self.non_empty as f64;
         let (bools, ints, decs, dates, stamps) =
             (self.bools, self.ints, self.decs, self.dates, self.stamps);
-        let ok = |matched: u64| matched as f64 / n >= TYPE_CONFIDENCE;
+        // A single cell that does not read keeps the type when two or more do: a short file's bad
+        // cell is then refused at its row, as a long file's is (#569).
+        let ok = |matched: u64| {
+            matched as f64 / n >= TYPE_CONFIDENCE || (matched >= 2 && self.non_empty - matched == 1)
+        };
 
         if ok(bools) && ints == 0 && decs == 0 {
             return (InferredType::Boolean, bools);
@@ -200,9 +204,19 @@ impl ColumnTally {
         }
         // A cell votes only for a mark it can be read under alone: `1,5` and `1.234,56` say comma,
         // `1.234` and `1,234` say nothing, and `items 1,2,3` is not a number at all.
-        let fixed = classify_fixed(cell);
         let point = parse_number(cell, Locale::Point);
-        let comma = parse_number(cell, Locale::Comma);
+        // A cell that reads as a number under the point is none of a boolean, timestamp or date,
+        // which need a letter, a `-` or `:`, or two points.
+        let fixed = if point.is_some() {
+            None
+        } else {
+            classify_fixed(cell)
+        };
+        let comma = if comma_may_read(cell) {
+            parse_number(cell, Locale::Comma)
+        } else {
+            None
+        };
         match (point.is_some(), comma.is_some()) {
             (true, true) => self.votes.ambiguous += 1,
             (true, false) => self.votes.point += 1,
@@ -216,6 +230,28 @@ impl ColumnTally {
         self.point.add(point, cell);
         self.comma.add(comma, cell);
         (point, comma)
+    }
+
+    /// What `observe` adds to the votes on the decimal mark and nothing else: the one thing a
+    /// column that is not read says about how the columns that are read are typed.
+    fn vote(&mut self, raw: &str) {
+        let cell = trim(raw);
+        if cell.is_empty() || !cell.bytes().any(|b| b == b'.' || b == b',') {
+            return;
+        }
+        let point = parse_number(cell, Locale::Point).is_some();
+        let comma = comma_may_read(cell) && parse_number(cell, Locale::Comma).is_some();
+        match (point, comma) {
+            (true, true) => self.votes.ambiguous += 1,
+            (true, false) => self.votes.point += 1,
+            (false, true) => self.votes.comma += 1,
+            (false, false) => {}
+        }
+    }
+
+    /// Whether the cells counted so far read as something other than text under `locale`.
+    pub fn typed(&self, locale: Locale) -> bool {
+        !matches!(self.under(locale).choose().0, InferredType::Text)
     }
 
     pub fn merge(&mut self, o: &ColumnTally) {
@@ -248,9 +284,26 @@ pub(crate) fn tally_row(tallies: &mut Vec<ColumnTally>, row: &impl Cells) {
     }
 }
 
-/// Names over a column that is not text. Text over text (`Ivan,Petrov` / `Maria,Ivanova`) cannot
-/// be told from data, and a value taken as a name would leave in the schema. `rest` is every row
-/// after the first, of which there are `rows_after`.
+/// As [`tally_row`], reading only the columns `read` marks: the others add their votes on the
+/// decimal mark and are not typed.
+pub(crate) fn tally_row_masked(tallies: &mut Vec<ColumnTally>, row: &impl Cells, read: &[bool]) {
+    if tallies.len() < row.len() {
+        tallies.resize_with(row.len(), ColumnTally::default);
+    }
+    for (i, t) in tallies.iter_mut().enumerate().take(row.len()) {
+        if read.get(i).copied().unwrap_or(false) {
+            t.observe(row.cell(i));
+        } else {
+            t.vote(row.cell(i));
+        }
+    }
+}
+
+/// Names over a column that is not text, or text over text where every first-row cell is a valid
+/// identifier and none repeats (#569). Text over text cannot be told from data by its shape
+/// (`Ivan,Petrov` / `Maria,Ivanova` is read as a header, which `--no-header` overrides); a name
+/// that is not an identifier (`Ivan Petrov`, `a@b.c`) keeps the first row as data. `rest` is every
+/// row after the first, of which there are `rows_after`.
 pub(crate) fn is_header(
     first: &[String],
     rest: &[ColumnTally],
@@ -263,12 +316,33 @@ pub(crate) fn is_header(
     if !first.iter().all(|c| c.is_empty() || is_name(c, locale)) {
         return false;
     }
-    first.iter().enumerate().any(|(i, cell)| {
-        !cell.is_empty()
-            && rest
-                .get(i)
-                .is_some_and(|t| !matches!(t.under(locale).choose().0, InferredType::Text))
-    })
+    let typed = |t: &ColumnTally| !matches!(t.under(locale).choose().0, InferredType::Text);
+    let under_a_name = first
+        .iter()
+        .enumerate()
+        .any(|(i, cell)| !cell.is_empty() && rest.get(i).is_some_and(typed));
+    under_a_name || (!rest.iter().any(typed) && all_identifiers(first))
+}
+
+/// Every cell a letter or `_` and then letters, digits or `_`, and no two the same ignoring case.
+fn all_identifiers(first: &[String]) -> bool {
+    let ident = |c: &str| {
+        let mut chars = c.chars();
+        chars.next().is_some_and(|f| f.is_alphabetic() || f == '_')
+            && chars.all(|c| c.is_alphanumeric() || c == '_')
+    };
+    let mut seen: Vec<String> = Vec::with_capacity(first.len());
+    for cell in first {
+        if !ident(cell) {
+            return false;
+        }
+        let lower = cell.to_lowercase();
+        if seen.contains(&lower) {
+            return false;
+        }
+        seen.push(lower);
+    }
+    !first.is_empty()
 }
 
 fn is_name(cell: &str, locale: Locale) -> bool {
@@ -317,6 +391,11 @@ pub(crate) struct Plan {
     pub schema: SchemaRef,
     /// The file's decimal mark, as the report gives it.
     pub locale: Locale,
+    /// The width a CSV row should have, the most common: a row of another is ragged. Without a
+    /// say it is the number of columns.
+    expected: usize,
+    /// Columns that are not read: no type chosen, none built, a null column in the schema.
+    skipped: Vec<bool>,
 }
 
 impl Plan {
@@ -370,13 +449,77 @@ impl Plan {
             });
             locales.push(column_locale.unwrap_or(locale));
         }
+        let names_len = names.len();
         Self {
             names,
             schema: schema(&columns),
             columns,
             locales,
             locale,
+            expected: names_len,
+            skipped: Vec::new(),
         }
+    }
+
+    /// As this, with the columns `read` does not mark left unread. They are still in the schema,
+    /// as null columns, so the table has the file's width.
+    pub fn reading(mut self, read: &[bool]) -> Self {
+        self.skipped = (0..self.columns.len())
+            .map(|i| !read.get(i).copied().unwrap_or(false))
+            .collect();
+        for (c, _) in self
+            .columns
+            .iter_mut()
+            .zip(&self.skipped)
+            .filter(|(_, skip)| **skip)
+        {
+            c.note = Some(NOTE_NOT_READ);
+        }
+        let fields: Vec<Field> = self
+            .columns
+            .iter()
+            .zip(&self.skipped)
+            .map(|(c, skip)| {
+                let t = if *skip {
+                    DataType::Null
+                } else {
+                    arrow_type(&c.inferred)
+                };
+                Field::new(&c.name, t, true)
+            })
+            .collect();
+        self.schema = Arc::new(Schema::new(fields));
+        self
+    }
+
+    /// Whether no column is built, so that rows need not be read again for a batch.
+    pub fn reads_nothing(&self) -> bool {
+        !self.skipped.is_empty() && self.skipped.iter().all(|s| *s)
+    }
+
+    /// A batch of `rows` rows of a plan that [`Plan::reads_nothing`], and no issues.
+    pub fn null_batch(&self, rows: usize) -> (RecordBatch, Issues) {
+        let arrays = self
+            .columns
+            .iter()
+            .map(|_| Arc::new(NullArray::new(rows)) as ArrayRef)
+            .collect();
+        let batch = RecordBatch::try_new(Arc::clone(&self.schema), arrays)
+            .expect("null columns match a schema of null columns");
+        let issues = Issues {
+            by_column: vec![(Vec::new(), 0); self.columns.len()],
+        };
+        (batch, issues)
+    }
+
+    fn skips(&self, i: usize) -> bool {
+        self.skipped.get(i).copied().unwrap_or(false)
+    }
+
+    /// As this, with rows of `width` fields expected, though a wider row may widen the table.
+    pub fn expecting(mut self, width: usize) -> Self {
+        self.expected = width;
+        self
     }
 
     /// As this, with every decimal at precision 38: a batch built under it holds the same values
@@ -444,6 +587,9 @@ impl Plan {
     pub fn estimate(&self, rows: u64, batches: u64, tallies: &[ColumnTally]) -> u64 {
         let mut total = 0u64;
         for (i, c) in self.columns.iter().enumerate() {
+            if self.skips(i) {
+                continue;
+            }
             let fixed = match c.inferred {
                 InferredType::Integer | InferredType::Timestamp => rows * 8,
                 InferredType::Decimal { .. } => rows * 16,
@@ -518,6 +664,8 @@ enum ColumnBuilder {
     Date(Date32Builder),
     Timestamp(TimestampMicrosecondBuilder),
     Text(StringBuilder),
+    /// A column that is not read: the rows it has had.
+    Skipped(usize),
 }
 
 impl ColumnBuilder {
@@ -539,6 +687,10 @@ impl ColumnBuilder {
     /// Appends `cell`, or a null where the row has no such field. False where the cell does not
     /// read as the column's type, and a null went in for it.
     fn push(&mut self, cell: Option<&str>, locale: Locale) -> bool {
+        if let Self::Skipped(n) = self {
+            *n += 1;
+            return true;
+        }
         let Some(cell) = cell else {
             self.push_null();
             return true;
@@ -606,6 +758,10 @@ impl ColumnBuilder {
 
     /// `cell`, already read as `kind` under the column's locale.
     fn push_kind(&mut self, cell: &str, kind: Kind) -> bool {
+        if let Self::Skipped(n) = self {
+            *n += 1;
+            return true;
+        }
         if let Self::Text(b) = self {
             match cell {
                 "" => b.append_null(),
@@ -657,6 +813,7 @@ impl ColumnBuilder {
             Self::Date(b) => b.append_null(),
             Self::Timestamp(b) => b.append_null(),
             Self::Text(b) => b.append_null(),
+            Self::Skipped(n) => *n += 1,
         }
     }
 
@@ -672,6 +829,7 @@ impl ColumnBuilder {
             Self::Date(mut b) => Arc::new(b.finish()),
             Self::Timestamp(mut b) => Arc::new(b.finish()),
             Self::Text(mut b) => Arc::new(b.finish()),
+            Self::Skipped(n) => Arc::new(NullArray::new(n)),
         }
     }
 }
@@ -693,6 +851,9 @@ impl<'a> BatchBuilder<'a> {
             .iter()
             .enumerate()
             .map(|(i, c)| {
+                if plan.skips(i) {
+                    return ColumnBuilder::Skipped(0);
+                }
                 let b = bytes.get(i).copied().unwrap_or(0) as usize;
                 ColumnBuilder::new(&c.inferred, rows, b)
             })
@@ -747,9 +908,9 @@ impl<'a> BatchBuilder<'a> {
             };
             let reason = if !fits {
                 Issue::TypeMismatch
-            } else if i == len && self.ragged {
+            } else if self.ragged && len != self.plan.expected && i == len.min(self.plan.expected) {
                 Issue::Ragged {
-                    expected: self.plan.columns.len(),
+                    expected: self.plan.expected,
                     got: len,
                 }
             } else {
@@ -864,6 +1025,53 @@ fn classify_fixed(cell: &str) -> Option<Kind> {
     None
 }
 
+/// False where `cell` cannot read as a number under the comma locale. A cell with no comma reads
+/// there only as an integer grouped by points, so its last group, after its last point, is of
+/// three digits; `17.00` and `33078.94` are not, and need not be parsed to say so.
+#[inline]
+fn comma_may_read(cell: &str) -> bool {
+    let b = cell.as_bytes();
+    if b.contains(&b',') {
+        return true;
+    }
+    match b.iter().rposition(|&c| c == b'.') {
+        Some(dot) => b.len() - dot - 1 == 3,
+        None => true,
+    }
+}
+
+/// A number's digits as they are read: in a `u64` for the first 18, which every cell of an ordinary
+/// column fits in, and in an `i128` only past them, as `i128` multiplication is the dearer.
+#[derive(Default)]
+struct Digits {
+    n: usize,
+    small: u64,
+    wide: i128,
+}
+
+impl Digits {
+    #[inline(always)]
+    fn push(&mut self, d: u8) {
+        if self.n < 18 {
+            self.small = self.small * 10 + u64::from(d);
+        } else {
+            if self.n == 18 {
+                self.wide = i128::from(self.small);
+            }
+            self.wide = self.wide * 10 + i128::from(d);
+        }
+        self.n += 1;
+    }
+
+    fn value(&self) -> i128 {
+        if self.n <= 18 {
+            i128::from(self.small)
+        } else {
+            self.wide
+        }
+    }
+}
+
 /// The number `cell` reads as under `locale`, without allocating: `parse_number_reference` is the
 /// same rule written plainly.
 fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
@@ -880,7 +1088,7 @@ fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
     if !s.first()?.is_ascii_digit() {
         return None;
     }
-    let mut unscaled: i128 = 0;
+    let mut acc = Digits::default();
     let mut digits = 0usize;
     let mut i = 0;
     // Digits since the last grouping mark, and whether the groups so far are of three.
@@ -893,7 +1101,7 @@ fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
             if digits > 38 {
                 return None;
             }
-            unscaled = unscaled * 10 + i128::from(c - b'0');
+            acc.push(c - b'0');
             run += 1;
         } else if c == group {
             let fits = if grouped {
@@ -928,10 +1136,11 @@ fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
             if digits > 38 {
                 return None;
             }
-            unscaled = unscaled * 10 + i128::from(c - b'0');
+            acc.push(c - b'0');
             scale += 1;
         }
     }
+    let mut unscaled = acc.value();
     if neg {
         unscaled = -unscaled;
     }
@@ -957,7 +1166,10 @@ fn parse_date(cell: &str) -> Option<i32> {
     if let Some(days) = parse_iso_date(cell) {
         return Some(days);
     }
-    // DD.MM.YYYY, the form Bulgarian exports use.
+    // DD.MM.YYYY, the form Bulgarian exports use: two dots, which `33078.94` and `1.5` lack.
+    if cell.bytes().filter(|&b| b == b'.').count() != 2 {
+        return None;
+    }
     let mut parts = cell.split('.');
     let d: i32 = parts.next()?.parse().ok()?;
     let m: i32 = parts.next()?.parse().ok()?;
@@ -1059,6 +1271,7 @@ fn digits<T: std::str::FromStr>(text: &str) -> Option<T> {
 
 const NOTE_NESTED: &str = "kept as text: a value is a JSON object or array";
 const NOTE_LEADING_ZERO: &str = "kept as text: a value has a leading zero";
+const NOTE_NOT_READ: &str = "not read: the statement does not use it";
 const NOTE_AMBIGUOUS_MARK: &str = "kept as text: every number reads both as 1.234 and as 1,234, and nothing in the file says which";
 
 #[derive(Default, Clone)]
@@ -1224,6 +1437,72 @@ mod tests {
                     "{cell:?} under {locale:?}"
                 );
             }
+        }
+    }
+
+    fn key(k: Kind) -> String {
+        match k {
+            Kind::Empty => "empty".into(),
+            Kind::Bool(v) => format!("bool {v}"),
+            Kind::Int(v) => format!("int {v}"),
+            Kind::Decimal { unscaled, scale } => format!("dec {unscaled} {scale}"),
+            Kind::Date(v) => format!("date {v}"),
+            Kind::Timestamp(v) => format!("ts {v}"),
+            Kind::Text => "text".into(),
+        }
+    }
+
+    #[test]
+    fn a_cell_with_a_mark_reads_as_it_did_before_the_shortcuts() {
+        let alphabet = [
+            "1", "0", "9", ".", ",", "-", ":", "T", " ", "x", "123", "2024",
+        ];
+        let mut cells = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..5 {
+            let mut next = Vec::new();
+            for s in &frontier {
+                for a in alphabet {
+                    next.push(format!("{s}{a}"));
+                }
+            }
+            cells.extend(next.iter().cloned());
+            frontier = next;
+        }
+        for c in [
+            "17.00",
+            "33078.94",
+            "1.234",
+            "12.345.678",
+            "01.02.2024",
+            "1.1.2024",
+            "31.12.2024",
+            "2024-01-01 10:00:00.123",
+            "2024-01-01T10:00:00.5",
+            "1,5",
+            "1.234,56",
+            "1,234.56",
+            "true",
+            "No",
+            "-0.5",
+            "+1.250",
+        ] {
+            cells.push(c.to_string());
+        }
+        for cell in &cells {
+            let cell = trim(cell);
+            if cell.is_empty() || !cell.bytes().any(|b| b == b'.' || b == b',') {
+                continue;
+            }
+            let fixed = classify_fixed(cell);
+            let point = fixed
+                .or(parse_number(cell, Locale::Point))
+                .unwrap_or(Kind::Text);
+            let comma = fixed
+                .or(parse_number(cell, Locale::Comma))
+                .unwrap_or(Kind::Text);
+            let (p, c) = ColumnTally::default().observe(cell);
+            assert_eq!((key(p), key(c)), (key(point), key(comma)), "{cell:?}");
         }
     }
 }

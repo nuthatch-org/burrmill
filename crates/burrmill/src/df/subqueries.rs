@@ -66,6 +66,21 @@ fn set_expr(b: &mut SetExpr, known: &Known, ctes: &mut Ctes, rename: bool) -> Op
     }
 }
 
+/// `t(x)` over two columns renames the first and keeps the second's name in DuckDB; DataFusion
+/// wants a name for each, so the rest are spelled out.
+fn pad_aliases(alias: &mut sq::TableAlias, columns: Option<&[String]>) {
+    let Some(columns) = columns else { return };
+    if alias.columns.is_empty() || alias.columns.len() >= columns.len() {
+        return;
+    }
+    for c in &columns[alias.columns.len()..] {
+        alias.columns.push(sq::TableAliasColumnDef {
+            name: Ident::with_quote('"', c.clone()),
+            data_type: None,
+        });
+    }
+}
+
 fn with_column_aliases(
     names: Option<Vec<String>>,
     aliases: &[sq::TableAliasColumnDef],
@@ -121,10 +136,13 @@ fn factor(t: &mut TableFactor, known: &Known, ctes: &mut Ctes, out: &mut Vec<Rel
                 known.columns(&lower)
             };
             let (qualifier, columns) = match alias {
-                Some(a) => (
-                    a.name.value.clone(),
-                    with_column_aliases(columns, &a.columns),
-                ),
+                Some(a) => {
+                    pad_aliases(a, columns.as_deref());
+                    (
+                        a.name.value.clone(),
+                        with_column_aliases(columns, &a.columns),
+                    )
+                }
                 None => (table.trim_matches('"').to_string(), columns),
             };
             out.push(Relation {
@@ -137,10 +155,30 @@ fn factor(t: &mut TableFactor, known: &Known, ctes: &mut Ctes, out: &mut Vec<Rel
         } => {
             let names = query(subquery, known, ctes, true);
             match alias {
-                Some(a) => out.push(Relation {
-                    qualifier: Some(a.name.value.clone()),
-                    columns: with_column_aliases(names, &a.columns),
-                }),
+                Some(a) => {
+                    pad_aliases(a, names.as_deref());
+                    out.push(Relation {
+                        qualifier: Some(a.name.value.clone()),
+                        columns: with_column_aliases(names, &a.columns),
+                    });
+                }
+                // Named, so that a `*` over it can be spelled out when a repeated name is renamed.
+                None if names.is_some() => {
+                    static NEXT: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let qualifier = format!("__derived_{n}");
+                    *alias = Some(sq::TableAlias {
+                        name: Ident::new(qualifier.clone()),
+                        columns: vec![],
+                        at: None,
+                        explicit: true,
+                    });
+                    out.push(Relation {
+                        qualifier: Some(qualifier),
+                        columns: names,
+                    });
+                }
                 None => out.push(Relation {
                     qualifier: None,
                     columns: names,

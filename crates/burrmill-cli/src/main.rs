@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
-//!                [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
+//!                [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
 //! burrmill verify RECEIPT [NAME=]PATH... [--threads N] [--memory BYTES]
 //! burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--threads N] [--memory BYTES]
 //! ```
@@ -24,17 +24,21 @@ use std::process::ExitCode;
 use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, Engine, EngineBuilder, Receipt};
 
+mod http;
 mod shell;
 
 const USAGE: &str = "usage:
   burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
-                 [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
-  burrmill verify RECEIPT [NAME=]PATH... [--threads N] [--memory BYTES]
-  burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--threads N] [--memory BYTES]
+                 [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
+  burrmill verify RECEIPT [NAME=]PATH... [--header | --no-header] [--threads N] [--memory BYTES]
+  burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--header | --no-header]
+                 [--threads N] [--memory BYTES]
                  a shell over the tables; .help in it lists its commands
 
-A PATH is a Parquet file or directory, a nest, or a .csv, .json, .ndjson or .jsonl file.
-CSV and JSON are read into memory, out of --memory.";
+A PATH is a Parquet file or directory, a nest, or a .csv, .json, .ndjson or .jsonl file, or the
+https:// URL of one .parquet file, read by byte ranges (the server must answer Range with 206).
+CSV and JSON are read into memory, out of --memory. A CSV's header is found from the file;
+--header and --no-header say it has one or has none.";
 
 #[derive(Debug, Default)]
 struct Args {
@@ -48,6 +52,8 @@ struct Args {
     out: Option<PathBuf>,
     threads: Option<usize>,
     memory: Option<usize>,
+    /// `--header` or `--no-header`: whether a CSV's first row is its header; unset to decide.
+    header: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -71,6 +77,8 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--strict" => a.strict = true,
+            "--header" => a.header = Some(true),
+            "--no-header" => a.header = Some(false),
             "--deterministic" => a.deterministic = true,
             "--receipt" => a.receipt = Some(value(&mut it, x)?.into()),
             "--out" | "-o" => a.out = Some(value(&mut it, x)?.into()),
@@ -111,6 +119,16 @@ fn parse(argv: &[String]) -> Result<Args, String> {
 fn tables(mut b: EngineBuilder, paths: &[String]) -> Result<EngineBuilder, String> {
     let mut nest = false;
     for p in paths {
+        if let Some((given, url)) = url_table(p) {
+            let (store, dir) = http::HttpStore::new(url)?;
+            let name = match given {
+                Some(n) => n.to_string(),
+                None => http::HttpStore::stem(url)
+                    .ok_or_else(|| format!("{url}: no file name to give a table"))?,
+            };
+            b = b.parquet_store(store, &dir, &name);
+            continue;
+        }
         let (given, pattern) = match p.split_once('=').filter(|(n, _)| !n.contains('/')) {
             Some((name, path)) => (Some(name), path),
             None => (None, p.as_str()),
@@ -168,6 +186,30 @@ fn tables(mut b: EngineBuilder, paths: &[String]) -> Result<EngineBuilder, Strin
         }
     }
     Ok(b)
+}
+
+/// `[NAME=]URL` for an `https://` (or `http://`) path: the name given, and the URL.
+fn url_table(p: &str) -> Option<(Option<&str>, &str)> {
+    if http::is_url(p) {
+        return Some((None, p));
+    }
+    p.split_once('=')
+        .filter(|(n, u)| !n.contains('/') && http::is_url(u))
+        .map(|(n, u)| (Some(n), u))
+}
+
+/// A tokio runtime that outlives the open: the connections a URL's reads reuse are driven by it.
+fn http_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    if let Some(rt) = RT.get() {
+        return Ok(rt);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(RT.get_or_init(|| rt))
 }
 
 /// One table over every file `pattern` matches, sorted and each once, named `name` or else the
@@ -241,6 +283,15 @@ fn kind(p: &Path) -> Kind {
 
 /// The table `name` over the file or directory at `path`, read as its extension says.
 fn file(b: EngineBuilder, path: &Path, name: &str) -> EngineBuilder {
+    // A Parquet path with no directory part is read as an object-store key and not found, so
+    // `my.parquet` is opened as `./my.parquet`.
+    let dotted;
+    let path = if path.is_relative() && path.components().count() == 1 {
+        dotted = Path::new(".").join(path);
+        dotted.as_path()
+    } else {
+        path
+    };
     match kind(path) {
         Kind::Csv => b.csv(path, name),
         Kind::Json => b.json(path, name),
@@ -270,12 +321,52 @@ fn budget(a: &Args) -> Budget {
 }
 
 fn engine(a: &Args) -> Result<Engine, String> {
-    let e = tables(Engine::builder().budget(budget(a)), &a.paths)?
-        .open()
-        .map_err(|e| e.to_string())?;
+    let mut b = Engine::builder().budget(budget(a)).csv_header(a.header);
+    // The one statement `q` runs, so a CSV is read for the columns it names.
+    if a.command == "q" {
+        b = b.csv_statement(&a.first);
+    }
+    let b = tables(b, &a.paths)?;
+    let e = if a.paths.iter().any(|p| url_table(p).is_some()) {
+        http_runtime()?.block_on(b.open_async())
+    } else {
+        b.open()
+    }
+    .map_err(|e| e.to_string())?;
     e.set_strict_decimals(a.strict);
     e.set_deterministic(a.deterministic);
     Ok(e)
+}
+
+/// An engine error, with what to do instead when the refusal is one the user can act on.
+fn explain(e: impl std::fmt::Display) -> String {
+    let m = e.to_string();
+    if m.contains("exact arithmetic overflow, refused") {
+        format!(
+            "{m}\n  hint: the result does not fit its type and Burrmill will not wrap it. Cast an \
+             operand to a wider type (CAST(x AS HUGEINT) or DECIMAL(38,0)), or filter out the rows \
+             that are out of range; TRY_CAST gives NULL instead of an error."
+        )
+    } else {
+        m
+    }
+}
+
+/// A write failure, with what to do instead when the format cannot hold a nested column.
+fn explain_write(e: &str, format: Format) -> String {
+    if e.contains("Nested type") {
+        let hint = match format {
+            Format::Csv => {
+                "use --format json, parquet or arrow, which keep list and struct columns, or flatten them in the SQL (a[1], s.field, or CAST(x AS VARCHAR))"
+            }
+            _ => {
+                "use --format parquet, which keeps list and struct columns, or flatten them in the SQL (a[1], s.field, or CAST(x AS VARCHAR))"
+            }
+        };
+        format!("{e}\n  hint: this format cannot hold a list or struct column. To keep one, {hint}")
+    } else {
+        e.to_string()
+    }
 }
 
 fn write(
@@ -331,27 +422,35 @@ fn run(a: &Args) -> Result<(), String> {
         let text = std::fs::read_to_string(&a.first).map_err(|x| format!("{}: {x}", a.first))?;
         let r = Receipt::parse(text.trim()).map_err(|x| x.to_string())?;
         e.set_strict_decimals(r.strict_decimals);
-        e.verify_receipt(&r).map_err(|x| x.to_string())?;
+        e.verify_receipt(&r).map_err(explain)?;
         eprintln!("verified: {}", r.statement);
         return Ok(());
     }
     let batches = match &a.receipt {
         Some(path) => {
-            let (batches, r) = e.sql_receipt(&a.first).map_err(|x| x.to_string())?;
+            let (batches, r) = e.sql_receipt(&a.first).map_err(explain)?;
             std::fs::write(path, r.to_json() + "\n")
                 .map_err(|x| format!("{}: {x}", path.display()))?;
             batches
         }
-        None => e.sql(&a.first).map_err(|x| x.to_string())?,
+        None => e.sql(&a.first).map_err(explain)?,
     };
     match &a.out {
         Some(path) => {
             let f = std::fs::File::create(path).map_err(|x| format!("{}: {x}", path.display()))?;
             write(a.format, &batches, &mut std::io::BufWriter::new(f))
+                .map_err(|x| explain_write(&x, a.format))
         }
         None => {
             let mut out = std::io::BufWriter::new(std::io::stdout());
-            write(a.format, &batches, &mut out)?;
+            write(a.format, &batches, &mut out).map_err(|x| explain_write(&x, a.format))?;
+            if a.format == Format::Json && !batches.is_empty() {
+                out.write_all(
+                    b"
+",
+                )
+                .map_err(|x| x.to_string())?;
+            }
             out.flush().map_err(|x| x.to_string())
         }
     }
@@ -387,6 +486,8 @@ fn parse_shell(argv: &[String]) -> Result<Args, String> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--strict" => a.strict = true,
+            "--header" => a.header = Some(true),
+            "--no-header" => a.header = Some(false),
             "--deterministic" => a.deterministic = true,
             "--threads" => a.threads = Some(value(&mut it, x)?.parse().map_err(|_| "--threads N")?),
             "--memory" => {
@@ -444,6 +545,10 @@ fn run_shell(a: &Args) -> ExitCode {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|x| x == "--version" || x == "-V") {
+        println!("{}", burrmill::engine_version());
+        return ExitCode::SUCCESS;
+    }
     let help = argv.iter().any(|x| x == "-h" || x == "--help");
     if !help && !matches!(command(&argv), Some("q" | "verify")) {
         return match parse_shell(&argv) {
@@ -457,6 +562,10 @@ fn main() -> ExitCode {
     let a = match parse(&argv) {
         Ok(a) => a,
         Err(m) => {
+            if m.is_empty() && help {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
             if !m.is_empty() {
                 eprintln!("burrmill: {m}");
             }

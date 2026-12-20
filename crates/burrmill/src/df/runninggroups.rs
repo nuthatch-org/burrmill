@@ -1179,7 +1179,7 @@ impl RunningStream {
     }
 }
 
-fn column(value: &ColumnarValue, rows: usize) -> Result<ArrayRef> {
+pub(super) fn column(value: &ColumnarValue, rows: usize) -> Result<ArrayRef> {
     match value {
         ColumnarValue::Array(a) => Ok(Arc::clone(a)),
         ColumnarValue::Scalar(s) => s.to_array_of_size(rows),

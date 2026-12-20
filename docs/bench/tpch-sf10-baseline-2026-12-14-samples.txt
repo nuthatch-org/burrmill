@@ -1,0 +1,279 @@
+2026-12-14T10:46:29+02:00
+22ab70feffa95b0716a4f5e840db435e05dc6cc0
+153eae9306f8e5d595683580e65930a5216d8fa9ee167a2974a2af267d768207  /home/grokbot/orchestra/worktrees/q-20261214-092246-95e/.tpch-session/driver.patch
+47d96c334a04beb3b6b9d6571eb49b97af9f6ab2d4f96d4d8eb9a3f406962117  /home/grokbot/orchestra/worktrees/q-20261214-092246-95e/.tpch-session/duckdb
+b71e402a8213d443722c92f1e40535124ac426262abae178f7d4ffb7bf49fd14  /home/grokbot/orchestra/worktrees/q-20261214-092246-95e/.tpch-session/burrmill-bench
+Policy: wait up to 420 seconds each measured round, sampling load1 every 5 seconds.
+DuckDB: CLI /home/grokbot/orchestra/worktrees/q-20261214-092246-95e/.tpch-session/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+paired TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2147483648 bytes, warm rounds=5
+round=0 load1=49.05 wait_s=0
+round=0 query=1 duckdb_timer=1.834 user 5.400459 sys 0.690039
+round=0 query=1 burrmill_ns=3075581682
+round=0 query=2 burrmill_ns=743713386
+round=0 query=2 duckdb_timer=0.685 user 1.032934 sys 0.116602
+round=0 query=3 duckdb_timer=1.807 user 3.563067 sys 1.046396
+round=0 query=3 burrmill_ns=2853774308
+round=0 query=4 burrmill_ns=1057240729
+round=0 query=4 duckdb_timer=0.547 user 1.669354 sys 0.242276
+round=0 query=5 duckdb_timer=1.282 user 3.607321 sys 0.584536
+round=0 query=5 burrmill_ns=1898897461
+round=0 query=6 burrmill_ns=1390134610
+round=0 query=6 duckdb_timer=0.562 user 1.817551 sys 0.193286
+round=0 query=7 duckdb_timer=1.450 user 4.145277 sys 0.540791
+round=0 query=7 burrmill_ns=2063885487
+round=0 query=8 burrmill_ns=2373811570
+round=0 query=8 duckdb_timer=2.906 user 5.584663 sys 0.679322
+round=0 query=9 duckdb_timer=3.479 user 10.447925 sys 2.311553
+round=0 query=9 burrmill_ns=7699116935
+round=0 query=10 burrmill_ns=4486683772
+round=0 query=10 duckdb_timer=2.041 user 4.639256 sys 0.655493
+round=0 query=11 duckdb_timer=0.428 user 1.045333 sys 0.125099
+round=0 query=11 burrmill_ns=419480924
+round=0 query=12 burrmill_ns=1672088356
+round=0 query=12 duckdb_timer=1.568 user 2.485660 sys 0.352591
+round=0 query=13 duckdb_timer=2.860 user 7.435698 sys 0.708395
+round=0 query=13 burrmill_ns=2387138528
+round=0 query=14 burrmill_ns=1894015373
+round=0 query=14 duckdb_timer=1.391 user 3.816956 sys 0.483726
+round=0 query=15 duckdb_timer=1.188 user 3.042524 sys 0.449081
+round=0 query=15 burrmill_ns=1917152501
+round=0 query=16 burrmill_ns=589979346
+round=0 query=16 duckdb_timer=0.624 user 1.263589 sys 0.122843
+round=0 query=17 duckdb_timer=1.562 user 5.253507 sys 0.742662
+round=0 query=17 burrmill_ns=2167057544
+round=0 query=18 burrmill_ns=2088558109
+round=0 query=18 duckdb_timer=3.174 user 6.957156 sys 0.993319
+round=0 query=19 duckdb_timer=1.167 user 3.743277 sys 0.498190
+round=0 query=19 burrmill_ns=1579548717
+round=0 query=20 burrmill_ns=1610155100
+round=0 query=20 duckdb_timer=0.836 user 3.533105 sys 0.527901
+round=0 query=21 duckdb_timer=2.182 user 9.307687 sys 2.183272
+round=0 query=21 burrmill_ns=1773866196
+round=0 query=22 burrmill_ns=479194734
+round=0 query=22 duckdb_timer=0.438 user 1.303108 sys 0.160268
+round=1 load1=10.22 wait_s=420
+round=1 query=1 burrmill_ns=807003030
+round=1 query=1 duckdb_timer=0.432 user 3.028346 sys 0.438149
+round=1 query=2 duckdb_timer=0.111 user 0.726380 sys 0.089391
+round=1 query=2 burrmill_ns=132536990
+round=1 query=3 burrmill_ns=568473091
+round=1 query=3 duckdb_timer=0.363 user 2.496464 sys 0.500851
+round=1 query=4 duckdb_timer=0.257 user 1.582700 sys 0.193112
+round=1 query=4 burrmill_ns=296474401
+round=1 query=5 burrmill_ns=591960667
+round=1 query=5 duckdb_timer=0.442 user 2.848049 sys 0.681242
+round=1 query=6 duckdb_timer=0.178 user 1.196557 sys 0.225937
+round=1 query=6 burrmill_ns=288357228
+round=1 query=7 burrmill_ns=676484275
+round=1 query=7 duckdb_timer=0.502 user 3.301956 sys 0.715528
+round=1 query=8 duckdb_timer=0.519 user 3.364498 sys 0.707911
+round=1 query=8 burrmill_ns=659417135
+round=1 query=9 burrmill_ns=1405264220
+round=1 query=9 duckdb_timer=1.046 user 7.230780 sys 0.981649
+round=1 query=10 duckdb_timer=0.484 user 3.371919 sys 0.480813
+round=1 query=10 burrmill_ns=740327956
+round=1 query=11 burrmill_ns=84973723
+round=1 query=11 duckdb_timer=0.110 user 0.754641 sys 0.120184
+round=1 query=12 duckdb_timer=0.259 user 1.797050 sys 0.231898
+round=1 query=12 burrmill_ns=343757642
+round=1 query=13 burrmill_ns=626715127
+round=1 query=13 duckdb_timer=0.712 user 5.054497 sys 0.468255
+round=1 query=14 duckdb_timer=0.315 user 2.139312 sys 0.392579
+round=1 query=14 burrmill_ns=341203930
+round=1 query=15 burrmill_ns=371555157
+round=1 query=15 duckdb_timer=0.337 user 2.397033 sys 0.441413
+round=1 query=16 duckdb_timer=0.120 user 0.757678 sys 0.064206
+round=1 query=16 burrmill_ns=125262321
+round=1 query=17 burrmill_ns=505924588
+round=1 query=17 duckdb_timer=0.499 user 3.511061 sys 0.566069
+round=1 query=18 duckdb_timer=0.645 user 4.486572 sys 0.682472
+round=1 query=18 burrmill_ns=341338214
+round=1 query=19 burrmill_ns=577977309
+round=1 query=19 duckdb_timer=0.395 user 2.796563 sys 0.405382
+round=1 query=20 duckdb_timer=0.363 user 2.321985 sys 0.473306
+round=1 query=20 burrmill_ns=432522861
+round=1 query=21 burrmill_ns=1020402211
+round=1 query=21 duckdb_timer=1.424 user 6.746110 sys 2.612234
+round=1 query=22 duckdb_timer=0.189 user 1.000579 sys 0.432294
+round=1 query=22 burrmill_ns=198525280
+round=2 load1=5.91 wait_s=420
+round=2 query=1 duckdb_timer=0.401 user 2.677255 sys 0.522020
+round=2 query=1 burrmill_ns=625787242
+round=2 query=2 burrmill_ns=113800558
+round=2 query=2 duckdb_timer=0.093 user 0.614167 sys 0.157559
+round=2 query=3 duckdb_timer=0.291 user 1.911267 sys 0.455917
+round=2 query=3 burrmill_ns=445323588
+round=2 query=4 burrmill_ns=236840420
+round=2 query=4 duckdb_timer=0.158 user 0.984354 sys 0.162926
+round=2 query=5 duckdb_timer=0.352 user 2.391616 sys 0.468060
+round=2 query=5 burrmill_ns=475841464
+round=2 query=6 burrmill_ns=246407163
+round=2 query=6 duckdb_timer=0.153 user 1.128738 sys 0.204667
+round=2 query=7 duckdb_timer=0.375 user 2.441785 sys 0.519616
+round=2 query=7 burrmill_ns=591827515
+round=2 query=8 burrmill_ns=568881957
+round=2 query=8 duckdb_timer=0.444 user 2.820873 sys 0.721447
+round=2 query=9 duckdb_timer=0.751 user 4.954123 sys 0.940575
+round=2 query=9 burrmill_ns=1167276305
+round=2 query=10 burrmill_ns=633632211
+round=2 query=10 duckdb_timer=0.389 user 2.603333 sys 0.489307
+round=2 query=11 duckdb_timer=0.076 user 0.559754 sys 0.078397
+round=2 query=11 burrmill_ns=74526551
+round=2 query=12 burrmill_ns=290611713
+round=2 query=12 duckdb_timer=0.225 user 1.596900 sys 0.164615
+round=2 query=13 duckdb_timer=0.569 user 3.988450 sys 0.512549
+round=2 query=13 burrmill_ns=472488982
+round=2 query=14 burrmill_ns=315402743
+round=2 query=14 duckdb_timer=0.326 user 2.160616 sys 0.450253
+round=2 query=15 duckdb_timer=0.230 user 1.504841 sys 0.396962
+round=2 query=15 burrmill_ns=277684496
+round=2 query=16 burrmill_ns=103512065
+round=2 query=16 duckdb_timer=0.103 user 0.617017 sys 0.088524
+round=2 query=17 duckdb_timer=0.384 user 2.592119 sys 0.538525
+round=2 query=17 burrmill_ns=420835750
+round=2 query=18 burrmill_ns=316078974
+round=2 query=18 duckdb_timer=0.504 user 3.422897 sys 0.635826
+round=2 query=19 duckdb_timer=0.294 user 2.089986 sys 0.304125
+round=2 query=19 burrmill_ns=448704773
+round=2 query=20 burrmill_ns=324826862
+round=2 query=20 duckdb_timer=0.295 user 1.872573 sys 0.520963
+round=2 query=21 duckdb_timer=0.978 user 5.521210 sys 1.376990
+round=2 query=21 burrmill_ns=792049448
+round=2 query=22 burrmill_ns=151675341
+round=2 query=22 duckdb_timer=0.119 user 0.728197 sys 0.125001
+round=3 load1=7.68 wait_s=420
+round=3 query=1 burrmill_ns=607210374
+round=3 query=1 duckdb_timer=0.417 user 2.919753 sys 0.458826
+round=3 query=2 duckdb_timer=0.092 user 0.643876 sys 0.079139
+round=3 query=2 burrmill_ns=112308844
+round=3 query=3 burrmill_ns=426990286
+round=3 query=3 duckdb_timer=0.320 user 2.266269 sys 0.361466
+round=3 query=4 duckdb_timer=0.166 user 1.058227 sys 0.166098
+round=3 query=4 burrmill_ns=277016470
+round=3 query=5 burrmill_ns=496387140
+round=3 query=5 duckdb_timer=0.358 user 2.347223 sys 0.498033
+round=3 query=6 duckdb_timer=0.173 user 1.196343 sys 0.153603
+round=3 query=6 burrmill_ns=226864788
+round=3 query=7 burrmill_ns=632616303
+round=3 query=7 duckdb_timer=0.356 user 2.255859 sys 0.653267
+round=3 query=8 duckdb_timer=0.439 user 3.015229 sys 0.565482
+round=3 query=8 burrmill_ns=555346350
+round=3 query=9 burrmill_ns=1164060642
+round=3 query=9 duckdb_timer=0.887 user 5.923061 sys 0.874920
+round=3 query=10 duckdb_timer=0.377 user 2.558297 sys 0.435394
+round=3 query=10 burrmill_ns=622627767
+round=3 query=11 burrmill_ns=72285592
+round=3 query=11 duckdb_timer=0.079 user 0.548783 sys 0.103782
+round=3 query=12 duckdb_timer=0.179 user 1.319820 sys 0.144852
+round=3 query=12 burrmill_ns=267577666
+round=3 query=13 burrmill_ns=497452592
+round=3 query=13 duckdb_timer=0.632 user 4.457655 sys 0.559919
+round=3 query=14 duckdb_timer=0.255 user 1.769245 sys 0.393689
+round=3 query=14 burrmill_ns=329259685
+round=3 query=15 burrmill_ns=297106524
+round=3 query=15 duckdb_timer=0.247 user 1.510767 sys 0.567886
+round=3 query=16 duckdb_timer=0.095 user 0.609149 sys 0.052862
+round=3 query=16 burrmill_ns=121370207
+round=3 query=17 burrmill_ns=422849864
+round=3 query=17 duckdb_timer=0.472 user 3.325881 sys 0.551838
+round=3 query=18 duckdb_timer=0.495 user 3.366367 sys 0.527568
+round=3 query=18 burrmill_ns=295709666
+round=3 query=19 burrmill_ns=446559176
+round=3 query=19 duckdb_timer=0.282 user 1.775358 sys 0.567996
+round=3 query=20 duckdb_timer=0.355 user 2.338210 sys 0.347757
+round=3 query=20 burrmill_ns=366926649
+round=3 query=21 burrmill_ns=854658785
+round=3 query=21 duckdb_timer=1.013 user 5.665807 sys 1.610413
+round=3 query=22 duckdb_timer=0.116 user 0.761985 sys 0.058842
+round=3 query=22 burrmill_ns=163353390
+round=4 load1=7.13 wait_s=420
+round=4 query=1 duckdb_timer=0.431 user 3.030080 sys 0.451042
+round=4 query=1 burrmill_ns=660677747
+round=4 query=2 burrmill_ns=125690005
+round=4 query=2 duckdb_timer=0.102 user 0.722083 sys 0.099101
+round=4 query=3 duckdb_timer=0.317 user 2.076459 sys 0.568426
+round=4 query=3 burrmill_ns=492928582
+round=4 query=4 burrmill_ns=264804375
+round=4 query=4 duckdb_timer=0.179 user 1.175624 sys 0.160202
+round=4 query=5 duckdb_timer=0.396 user 2.699522 sys 0.507282
+round=4 query=5 burrmill_ns=550225703
+round=4 query=6 burrmill_ns=258486431
+round=4 query=6 duckdb_timer=0.155 user 1.248040 sys 0.188505
+round=4 query=7 duckdb_timer=0.435 user 2.866815 sys 0.519069
+round=4 query=7 burrmill_ns=609888958
+round=4 query=8 burrmill_ns=625630165
+round=4 query=8 duckdb_timer=0.485 user 3.196378 sys 0.595137
+round=4 query=9 duckdb_timer=0.873 user 5.891664 sys 1.006070
+round=4 query=9 burrmill_ns=1182120802
+round=4 query=10 burrmill_ns=606808747
+round=4 query=10 duckdb_timer=0.380 user 2.401325 sys 0.528339
+round=4 query=11 duckdb_timer=0.078 user 0.560476 sys 0.101191
+round=4 query=11 burrmill_ns=106577192
+round=4 query=12 burrmill_ns=290313604
+round=4 query=12 duckdb_timer=0.203 user 1.482162 sys 0.169842
+round=4 query=13 duckdb_timer=0.584 user 4.144004 sys 0.505646
+round=4 query=13 burrmill_ns=490035369
+round=4 query=14 burrmill_ns=308418530
+round=4 query=14 duckdb_timer=0.341 user 2.495101 sys 0.430579
+round=4 query=15 duckdb_timer=0.262 user 1.626757 sys 0.371029
+round=4 query=15 burrmill_ns=290506125
+round=4 query=16 burrmill_ns=112855172
+round=4 query=16 duckdb_timer=0.106 user 0.654900 sys 0.075968
+round=4 query=17 duckdb_timer=0.367 user 2.366360 sys 0.668021
+round=4 query=17 burrmill_ns=434639839
+round=4 query=18 burrmill_ns=333800609
+round=4 query=18 duckdb_timer=0.523 user 3.562329 sys 0.570198
+round=4 query=19 duckdb_timer=0.271 user 1.794746 sys 0.474957
+round=4 query=19 burrmill_ns=508554512
+round=4 query=20 burrmill_ns=353295052
+round=4 query=20 duckdb_timer=0.332 user 2.229843 sys 0.510043
+round=4 query=21 duckdb_timer=0.992 user 5.647130 sys 1.319522
+round=4 query=21 burrmill_ns=800695469
+round=4 query=22 burrmill_ns=227444394
+round=4 query=22 duckdb_timer=0.135 user 0.868203 sys 0.126860
+round=5 load1=13.94 wait_s=420
+round=5 query=1 burrmill_ns=639697920
+round=5 query=1 duckdb_timer=0.417 user 2.872158 sys 0.446348
+round=5 query=2 duckdb_timer=0.082 user 0.547368 sys 0.126867
+round=5 query=2 burrmill_ns=130579012
+round=5 query=3 burrmill_ns=482890616
+round=5 query=3 duckdb_timer=0.319 user 2.132067 sys 0.432501
+round=5 query=4 duckdb_timer=0.189 user 1.134567 sys 0.153774
+round=5 query=4 burrmill_ns=248794653
+round=5 query=5 burrmill_ns=478010388
+round=5 query=5 duckdb_timer=0.319 user 2.101383 sys 0.561063
+round=5 query=6 duckdb_timer=0.176 user 1.195373 sys 0.169600
+round=5 query=6 burrmill_ns=257341950
+round=5 query=7 burrmill_ns=604260613
+round=5 query=7 duckdb_timer=0.394 user 2.341035 sys 0.751090
+round=5 query=8 duckdb_timer=0.453 user 3.037527 sys 0.599060
+round=5 query=8 burrmill_ns=581535214
+round=5 query=9 burrmill_ns=1151879843
+round=5 query=9 duckdb_timer=0.801 user 5.330147 sys 0.984917
+round=5 query=10 duckdb_timer=0.366 user 2.504961 sys 0.362690
+round=5 query=10 burrmill_ns=580523130
+round=5 query=11 burrmill_ns=68587845
+round=5 query=11 duckdb_timer=0.090 user 0.604734 sys 0.126374
+round=5 query=12 duckdb_timer=0.191 user 1.294159 sys 0.203576
+round=5 query=12 burrmill_ns=256884616
+round=5 query=13 burrmill_ns=516537411
+round=5 query=13 duckdb_timer=0.579 user 4.058853 sys 0.526476
+round=5 query=14 duckdb_timer=0.278 user 1.813767 sys 0.408602
+round=5 query=14 burrmill_ns=336856222
+round=5 query=15 burrmill_ns=291844006
+round=5 query=15 duckdb_timer=0.244 user 1.653594 sys 0.525165
+round=5 query=16 duckdb_timer=0.117 user 0.668937 sys 0.057870
+round=5 query=16 burrmill_ns=158595047
+round=5 query=17 burrmill_ns=443629296
+round=5 query=17 duckdb_timer=0.381 user 2.637371 sys 0.495882
+round=5 query=18 duckdb_timer=0.480 user 3.214344 sys 0.558756
+round=5 query=18 burrmill_ns=319909055
+round=5 query=19 burrmill_ns=476018620
+round=5 query=19 duckdb_timer=0.301 user 1.983871 sys 0.425933
+round=5 query=20 duckdb_timer=0.300 user 1.976197 sys 0.416576
+round=5 query=20 burrmill_ns=348961271
+round=5 query=21 burrmill_ns=800150341
+round=5 query=21 duckdb_timer=1.021 user 5.472433 sys 1.540534
+round=5 query=22 duckdb_timer=0.091 user 0.662432 sys 0.043961
+round=5 query=22 burrmill_ns=151348412
+2026-12-14T11:24:19+02:00
