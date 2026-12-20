@@ -1,0 +1,1 @@
+- Rattle checks the add, subtract and negate decisions at every limb width given the helper results. The proof build accepts a local checkout via `--override_module`.
