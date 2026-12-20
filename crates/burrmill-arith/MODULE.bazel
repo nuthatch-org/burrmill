@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+"""burrmill_arith: Burrmill's exact integer kernel, proved total by Rattle.
+
+`bazel build //:burrmill_arith` in this folder builds the crate and checks its proofs. Rattle is not
+on the Bazel Central Registry, so this module points at a local checkout, as Rattle's own
+`tests/outside` does. Cargo builds the same `src/*.rs` as a workspace member; see README.md.
+"""
+
+module(
+    name = "burrmill_arith",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "/home/grokbot/rattle-spike/rattle/rattle",  # .bazelrc has this path too.
+)

@@ -1,0 +1,20 @@
+# The shed manifest. `shed check` validates the layout offline, and `shed prove` builds and proves.
+# MODULE.bazel and BUILD.bazel are written by hand, so don't `shed sync` over them: BUILD.bazel needs
+# `root = "src/lib.rt"`, since src/ also holds lib.rs, Cargo's root for the same sources.
+
+[package]
+name = "burrmill_arith"
+version = "0.1.0"
+edition = "2021"
+proved = true
+description = "Burrmill's exact integer kernel: checked 64/128-bit arithmetic and 128-320-bit two's complement limbs, proved total"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nuthatch-org/burrmill"
+rattle = { path = "/home/grokbot/rattle-spike/rattle/rattle" }
+
+[dependencies]
+
+[build]
+o3 = false
+with_tests = false
+proves_on_build = true

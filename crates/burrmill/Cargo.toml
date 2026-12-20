@@ -63,6 +63,8 @@ datafusion = [
 sqllogictest = ["datafusion"]
 
 [dependencies]
+# The overflow kernel: checked integers and fixed-width limbs, proved total by Rattle. No dependencies.
+burrmill-arith = { path = "../burrmill-arith", version = "0.1.0" }
 arrow.workspace = true
 parquet.workspace = true
 rustc-hash.workspace = true
