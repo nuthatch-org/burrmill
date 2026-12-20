@@ -60,7 +60,10 @@ pub fn checked_mul_i64(a: i64, b: i64) -> Option<i64> {
 /// An accumulator that refuses to leave `i128`.
 ///
 /// On a refused add the running value is unchanged, so a caller can report it.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+///
+/// Its `Debug` impl is in `lib.rs`, Cargo's root: Rattle's `core` has no `Debug`, so this shared
+/// file can't derive it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct SumI128 {
     value: i128,
 }

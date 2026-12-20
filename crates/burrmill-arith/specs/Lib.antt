@@ -18,6 +18,7 @@ from native.Bool use ltb
 from native.List use length
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 

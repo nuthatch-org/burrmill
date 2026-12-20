@@ -24,3 +24,13 @@ pub use checked::{
     checked_neg_i64, checked_sub_i128, checked_sub_i64, SumI128,
 };
 pub use limbs::Limbs;
+
+// Cargo only: Rattle's `core` has no `fmt`, so `checked.rs`, which Rattle builds too, can't derive
+// `Debug`. This prints what `#[derive(Debug)]` printed, `SumI128 { value: 0 }`.
+impl core::fmt::Debug for SumI128 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SumI128")
+            .field("value", &self.value())
+            .finish()
+    }
+}

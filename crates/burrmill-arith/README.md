@@ -58,9 +58,11 @@ Things that need care when editing:
 **Proved by a passing `bazel build`: the crate is total.** No function in `checked.rs` or
 `limbs.rs` can panic or loop forever, and none has undefined behaviour. That covers every
 `Limbs` method at every width and every checked function, including the trait's default methods,
-which Rattle verifies for each impl that inherits them. The default tactic
-(`proofs/Lib.antt`) is expected to close the index and offset goals. Any goal it leaves is printed
-by the build with what is known at that point, and goes in `proofs/` by name.
+which Rattle verifies for each impl that inherits them. The default tactic (`proofs/Lib.antt`)
+closes every goal; `proofs/` names no goal by hand, and nothing is assumed. A goal that an edit
+leaves open fails the build, which prints it with what is known at that point, and it then goes in
+`proofs/` by name. For example, `Some(a * b)` in place of `a.checked_mul(b)` fails the build with
+an open `mul-allowed` goal.
 
 **Stated in `specs/Lib.antt`, not yet proved: refusal soundness.** `Checked k exact result` says
 that a checked operation at `64 k` bits returns `some r` only when the exact integer `exact` fits,
@@ -85,23 +87,35 @@ CARGO_BUILD_JOBS=4 cargo test -p burrmill-arith
 CARGO_BUILD_JOBS=4 cargo clippy -p burrmill-arith --all-targets
 ```
 
-Rattle, once `/home/grokbot/rattle-spike/rattle/rattle/build/rattle` exists (its `bootstrap.sh` has
-finished). From the workspace root:
+### Proving it
+
+You need a finished Rattle checkout (its `bootstrap.sh` has built `build/rattle`) and Bazel 9
+(`.bazelversion`). Run Bazel from this folder, which holds the crate's `MODULE.bazel`:
 
 ```sh
 cd crates/burrmill-arith
-bazel build //:burrmill_arith            # builds and proves; fails unless every goal is closed
-bazel run //:burrmill_arith.dev          # rechecks only what changed, and prints open goals
-shed check                               # validates Rattle.toml and the layout, offline
+bazel build //... --override_module=rattle=/path/to/rattle   # builds and proves
 ```
 
-`MODULE.bazel` and `.bazelrc` point at the Rattle checkout by absolute path, as Rattle's
-`tests/outside` does with a relative one. Change both for another machine.
+The build passes only if every goal is closed. Its proof steps are the `Checking the contracts`
+and `Checking the theorem` actions of `//:burrmill_arith` and `//:burrmill_arith.tests`; after a
+`bazel clean` they all run again. `bazel run //:burrmill_arith.dev` (same flag) rechecks only what
+changed and prints open goals, and `shed check` validates `Rattle.toml` and the layout, offline.
+
+`MODULE.bazel`, `.bazelrc` and `Rattle.toml` point at one machine's Rattle checkout by absolute
+path, as Rattle's `tests/outside` does with a relative one. `--override_module` takes the place of
+that path for a checkout anywhere else, with no edit.
+
+Two things the Cargo build accepts and Rattle's doesn't, found by the first proved build:
+
+- Rattle's `core` has no `fmt`, so a shared `.rs` file can't derive or name `Debug`. `SumI128`'s
+  `Debug` is written out in `lib.rs`, Cargo's root, and prints what the derive printed (a test in
+  `tests/kernel.rs` holds it to that).
+- Every operator in an `.antt` spec is imported, `◌⊎◌` from `std.Logic` included.
 
 ## Next
 
-1. Run `bazel build //:burrmill_arith` and close any goals that the default tactic leaves.
-2. Prove refusal soundness. A `.rs` file can't carry the `ensures` clauses, so this needs a
+1. Prove refusal soundness. A `.rs` file can't carry the `ensures` clauses, so this needs a
    `.rt` twin of `limbs.rs` (Rattle only) with `ensures { specs.AddRefuses 2 self o result }` and the
    like, or Cargo reading clauses out of a `.rt` source. Either way the claims are already written in
    `specs/Lib.antt`.

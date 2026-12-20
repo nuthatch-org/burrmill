@@ -1,0 +1,3 @@
+# Bazel output links and the lock it writes, as in Rattle's tests/outside.
+/bazel-*
+/MODULE.bazel.lock

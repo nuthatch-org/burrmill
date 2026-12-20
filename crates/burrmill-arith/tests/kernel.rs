@@ -90,6 +90,19 @@ fn a_refused_sum_keeps_its_value() {
     assert_eq!(s.value(), 999_999_999_999_999_999_999_999_999_999);
 }
 
+/// `SumI128`'s hand-written `Debug` (lib.rs) prints what `#[derive(Debug)]` printed.
+#[test]
+fn a_sum_debugs_as_the_derive_did() {
+    assert_eq!(
+        format!("{:?}", SumI128::from_value(-5)),
+        "SumI128 { value: -5 }"
+    );
+    assert_eq!(
+        format!("{:#?}", SumI128::new()),
+        "SumI128 {\n    value: 0,\n}"
+    );
+}
+
 /// At 128 bits the limbs are exactly `i128`, so every operation must agree with it.
 #[test]
 fn two_limbs_are_exactly_i128() {
