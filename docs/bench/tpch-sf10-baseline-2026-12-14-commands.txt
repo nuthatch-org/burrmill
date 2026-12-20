@@ -1,0 +1,127 @@
+Benchmark commands (run from the repository root)
+
+Base verified against origin/main:
+    git rev-parse HEAD
+    git ls-remote origin refs/heads/main
+
+DuckDB 2.0.1 CLI:
+    mkdir -p .tpch-session
+    curl -fsSL -o .tpch-session/duckdb-cli-linux-amd64.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
+    echo 'b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  .tpch-session/duckdb-cli-linux-amd64.tar.gz' | sha256sum -c
+    tar -xzf .tpch-session/duckdb-cli-linux-amd64.tar.gz -C .tpch-session duckdb
+    .tpch-session/duckdb -no-agent --version
+
+To recreate the temporary driver edit from the published artifact, apply it on the measured base:
+    git apply --unidiff-zero /path/to/tpch-sf10-baseline-2026-12-14-driver.patch
+
+Temporary yatr config at .tpch-session/yatr.toml:
+    [tasks.build]
+    run = ["cargo build --locked --release -p burrmill-bench"]
+    no_cache = true
+
+Build:
+    yatr --config .tpch-session/yatr.toml --cwd "$PWD" run --agent build
+Build output:
+    ok   build 830.43s
+    OK: 1 ok, 830.43s
+
+Preserve the measured driver patch and binary, then run:
+    git diff --unified=0 -- crates/burrmill-bench/src/tpch.rs > .tpch-session/driver.patch
+    cp --reflink=auto target/release/burrmill-bench .tpch-session/burrmill-bench
+    bash .tpch-session/run.sh
+
+Contents of .tpch-session/run.sh:
+#!/usr/bin/env bash
+set -euo pipefail
+
+session="$PWD/.tpch-session"
+mkdir -p "$session/tmp"
+{
+  date --iso-8601=seconds
+  git rev-parse HEAD
+  sha256sum "$session/driver.patch" "$session/duckdb" "$session/burrmill-bench"
+  printf '%s\n' 'Policy: wait up to 420 seconds each measured round, sampling load1 every 5 seconds.'
+  env -u ENGINE -u QUERIES -u ANALYZE -u ANSWERS -u DFCLI -u SPILL -u SPILL_CAP \
+    TMPDIR="$session/tmp" DIR="$HOME/burrmill-orchestra/data/tpch/sf10" \
+    THREADS=8 BUDGET=2147483648 RUNS=5 PAIRED_BASELINE=1 LOAD_WAIT_S=420 \
+    DUCKDB="$session/duckdb" "$session/burrmill-bench" tpch
+  date --iso-8601=seconds
+} 2>&1 | tee "$session/samples.txt"
+
+Restore the temporary edit:
+    git restore -- crates/burrmill-bench/src/tpch.rs
+
+Calculate the tables from the sample log:
+    python3 .tpch-session/render.py .tpch-session/samples.txt
+
+Contents of .tpch-session/render.py:
+from collections import defaultdict
+from decimal import Decimal
+from pathlib import Path
+import re
+import sys
+
+log = Path(sys.argv[1]).read_text()
+loads = {}
+times = defaultdict(list)
+order = defaultdict(list)
+for line in log.splitlines():
+    if m := re.fullmatch(r"round=(\d+) load1=(\S+) wait_s=(\d+)", line):
+        round_number, load, wait = m.groups()
+        assert int(round_number) not in loads
+        loads[int(round_number)] = (load, wait)
+    elif m := re.fullmatch(r"round=(\d+) query=(\d+) (burrmill_ns|duckdb_timer)=([0-9.]+)(?: user [0-9.]+ sys [0-9.]+)?", line):
+        round_number, query, engine, value = m.groups()
+        round_number, query = int(round_number), int(query)
+        assert round_number in loads and 1 <= query <= 22
+        order[round_number].append((query, engine))
+        if round_number:
+            ms = Decimal(value) / 1_000_000 if engine == "burrmill_ns" else Decimal(value) * 1000
+            times[(query, engine)].append(ms)
+
+assert list(loads) == list(range(6))
+for round_number in loads:
+    expected = []
+    for query in range(1, 23):
+        engines = ("burrmill_ns", "duckdb_timer")
+        if (round_number + query) % 2:
+            engines = engines[::-1]
+        expected += [(query, engine) for engine in engines]
+    assert order[round_number] == expected, (round_number, order[round_number])
+
+def ratio(duck, burr):
+    return f"{duck / burr:.6f}x"
+
+def decimal(value):
+    return format(value, "f")
+
+def summary(values):
+    assert len(values) == 5
+    low, _, median, _, high = sorted(values)
+    return median, f"{decimal(low)}–{decimal(high)}"
+
+print("| Round | Starting load1 | Wait (s) |")
+print("| --- | ---: | ---: |")
+for r, (load, wait) in loads.items():
+    label = r if r else "Warm-up"
+    print(f"| {label} | {load} | {wait} |")
+print()
+print("| Query | Burrmill median ms | Burrmill range ms | DuckDB median ms | DuckDB range ms | Ratio |")
+print("| --- | ---: | ---: | ---: | ---: | ---: |")
+burr_total = duck_total = Decimal(0)
+ratios = {}
+for q in range(1, 23):
+    burr, burr_range = summary(times[q, "burrmill_ns"])
+    duck, duck_range = summary(times[q, "duckdb_timer"])
+    burr_total += burr
+    duck_total += duck
+    ratios[q] = ratio(duck, burr)
+    print(f"| Q{q} | {decimal(burr)} | {burr_range} | {decimal(duck)} | {duck_range} | {ratios[q]} |")
+print(f"| Total | {decimal(burr_total)} | | {decimal(duck_total)} | | {ratio(duck_total, burr_total)} |")
+print()
+print("## 15 Jan targets")
+print()
+print("Target for 15 January 2027 is at least 1.0x for each query. Measured starting ratios:")
+print()
+for q in (11, 18, 13, 6, 12):
+    print(f"- Q{q} {ratios[q]}")
