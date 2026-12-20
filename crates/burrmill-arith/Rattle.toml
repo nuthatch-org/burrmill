@@ -1,5 +1,5 @@
-# The shed manifest. `shed check` validates the layout offline, and `shed prove` builds and proves.
-# MODULE.bazel and BUILD.bazel are written by hand, so don't `shed sync` over them: BUILD.bazel needs
+# The crotalus manifest. `crotalus check` validates the layout offline, and `crotalus prove` builds and proves.
+# MODULE.bazel and BUILD.bazel are written by hand, so don't `crotalus sync` over them: BUILD.bazel needs
 # `root = "src/lib.rt"`, since src/ also holds lib.rs, Cargo's root for the same sources.
 
 [package]
@@ -7,7 +7,7 @@ name = "burrmill_arith"
 version = "0.1.0"
 edition = "2021"
 proved = true
-description = "Burrmill's exact integer kernel: checked 64/128-bit arithmetic and 128-320-bit two's complement limbs, proved total"
+description = "Burrmill's exact integer kernel: checked 64/128-bit arithmetic and 128-320-bit two's complement limbs, total per a local Bazel build"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nuthatch-org/burrmill"
 rattle = { path = "../../../rattle/rattle" }

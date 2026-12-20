@@ -11,7 +11,7 @@
 # page: ingest, the engine, and the checks on an answer. It does no network. `burrmill-size` only
 # links the two so the wasm gzip can be measured; it is not the JS package. `fuzz/` is its own
 # workspace (cargo-fuzz). `burrmill-arith` is the exact integer kernel, built by Cargo here and
-# proved by Rattle from the same sources (crates/burrmill-arith/README.md).
+# built by Rattle from the same sources (total per a local Bazel build) (crates/burrmill-arith/README.md).
 [workspace]
 resolver = "2"
 members = [

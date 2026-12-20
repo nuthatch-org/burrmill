@@ -41,7 +41,7 @@ unreachable. The sources are written to make those goals small:
 - **Byte offsets after an explicit length check** in the same function (`read_limb`, `write_limb`).
 - **Every refusal is a value.** `checked_div_small` and `divrem_small` return `None` for a divisor of
   0, and `read_le` returns `None` for a short slice. Where `burrmill` used to panic (a short slice, a
-  zero divisor), the panic is now its own `expect` or `assert!`, outside the proved crate.
+  zero divisor), the panic is now its own `expect` or `assert!`, outside the crate that the local build checks.
 
 Things that need care when editing:
 
@@ -54,32 +54,32 @@ Things that need care when editing:
   `#[cfg(test)]` modules, because Rattle proves a crate's `#[test]` functions too, and `assert!` can
   panic.
 
-## What is proved, and what is stated
+## What is checked, and what is only stated
 
-**Proved by a passing `bazel build`: the crate is total.** No function in `checked.rs` or
+**Total, per a passing local `bazel build` (CI does not run Bazel).** No function in `checked.rs` or
 `limbs.rs` can panic or loop forever, and none has undefined behaviour. That covers every
 `Limbs` method at every width and every checked function, including the trait's default methods,
-which Rattle verifies for each impl that inherits them. The default tactic (`proofs/Lib.antt`)
+which Rattle checks for each impl that inherits them. The default tactic (`proofs/Lib.antt`)
 closes every goal; `proofs/` names no goal by hand, and nothing is assumed. A goal that an edit
 leaves open fails the build, which prints it with what is known at that point, and it then goes in
 `proofs/` by name. For example, `Some(a * b)` in place of `a.checked_mul(b)` fails the build with
 an open `mul-allowed` goal.
 
-**Proved for the decision branches.** `src/limbs_proof.rt` takes the signs, flags and helper
+**Decision branches: parity-tested, proofs partial.** `src/limbs_proof.rt` takes the signs, flags and helper
 results as inputs at each width. Addition refuses exactly when equal operand signs differ from
 the sum’s sign. Negation refuses exactly when the minimum flag is set. Subtraction passes through
 the checked sum if negation succeeded. Otherwise it returns the sign-flipped value for a negative
 left operand and refuses for a nonnegative one. `tests/proof_source.rs` compares these branches
-with the Rust bodies after substituting names for the helper calls.
+with the Rust bodies after substituting names for the helper calls, so the twin is held to the Cargo code by source text; the refusal claims below are not proved from it.
 
-**Stated in `specs/Lib.antt`, not yet proved: refusal soundness.** `Checked k exact result` says
+**Stated in `specs/Lib.antt`, not proved: refusal soundness.** `Checked k exact result` says
 that a checked operation at `64 k` bits returns `some r` only when the exact integer `exact` fits,
 and then `r` reads as `exact`, and returns `none` only when `exact` does not fit. `AddRefuses`,
 `SubRefuses` and `NegRefuses` apply it to the limb kernel. `CarryStep` and `MulStep` are the carry
 chain's and the small multiply's bounds. The 64- and 128-bit functions in `checked.rs` wrap
 primitive `checked_*` methods whose refusal contracts are in Rattle's `core`.
 
-Until the soundness claims are proved, the evidence for them is the Cargo tests in
+Until the refusal claims are proved, the evidence for them is the Cargo tests in
 `tests/kernel.rs`. At 128 bits every operation is compared with `i128`'s own checked methods. At
 every width the tests check the overflow rule against an independent carry-in/carry-out test, the
 round trips `(a + b) - b`, `(a - b) + b`, `--a` and `q * d + r`, `MIN`/`MAX` at the edges, carries
@@ -109,13 +109,13 @@ bazel build //... --override_module=rattle="$RATTLE_DIR"
 The build passes only if every goal is closed. Its proof steps are the `Checking the contracts`
 and `Checking the theorem` actions of `//:burrmill_arith` and `//:burrmill_arith.tests`; after a
 `bazel clean` they all run again. `bazel run //:burrmill_arith.dev` (same flag) rechecks only what
-changed and prints open goals, and `shed check` validates `Rattle.toml` and the layout, offline.
+changed and prints open goals, and `crotalus check` validates `Rattle.toml` and the layout, offline.
 
 Bazel needs the override on each build or run. It reads the checkout directly and ignores
-`Rattle.toml`. For Shed, the manifest uses `../../../rattle/rattle`, assuming sibling Burrmill
+`Rattle.toml`. For crotalus, the manifest uses `../../../rattle/rattle`, assuming sibling Burrmill
 and Rattle repositories. With a different layout, use the Bazel command above.
 
-Two things the Cargo build accepts and Rattle's doesn't, found by the first proved build:
+Two things the Cargo build accepts and Rattle's doesn't, found by the first local Bazel build:
 
 - Rattle's `core` has no `fmt`, so a shared `.rs` file can't derive or name `Debug`. `SumI128`'s
   `Debug` is written out in `lib.rs`, Cargo's root, and prints what the derive printed (a test in
