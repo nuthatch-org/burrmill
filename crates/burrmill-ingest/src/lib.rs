@@ -98,6 +98,18 @@ impl fmt::Debug for Table {
     }
 }
 
+/// Whether a CSV's first row is its header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Header {
+    /// Read the file and decide (the default).
+    #[default]
+    Auto,
+    /// The first row is the header.
+    Yes,
+    /// The first row is data; columns are `column_1`, `column_2`, ...
+    No,
+}
+
 pub fn ingest_bytes(data: &[u8], hint: FormatHint, budget: &Budget) -> Result<Table> {
     ingest_parallel(data, hint, budget, 1)
 }
@@ -110,8 +122,51 @@ pub fn ingest_parallel(
     budget: &Budget,
     threads: usize,
 ) -> Result<Table> {
+    ingest_parallel_with(data, hint, budget, threads, Header::Auto)
+}
+
+/// [`ingest_parallel`] with `header` said for a CSV; JSON has no header and ignores it.
+pub fn ingest_parallel_with(
+    data: &[u8],
+    hint: FormatHint,
+    budget: &Budget,
+    threads: usize,
+    header: Header,
+) -> Result<Table> {
     budget.charge("max_bytes", budget.max_bytes, data.len() as u64)?;
-    read(std::borrow::Cow::Borrowed(data), hint, budget, threads)
+    read(
+        std::borrow::Cow::Borrowed(data),
+        hint,
+        budget,
+        threads,
+        header,
+        None,
+    )
+}
+
+/// [`ingest_parallel_with`] for a caller that will read only the columns in `wanted`, named as the
+/// header row names them (ignoring case). A CSV with a header and rows over several chunks is read
+/// so: every row is still scanned to its end, so a ragged row or an unclosed quote is found as it
+/// is, but a cell of any other column is not typed or built, and the table has that column as
+/// nulls of type `Null`. The columns read are typed as they are by [`ingest_parallel_with`]. A
+/// file that does not read so, and JSON and Parquet, are read whole.
+pub fn ingest_projected(
+    data: &[u8],
+    hint: FormatHint,
+    budget: &Budget,
+    threads: usize,
+    header: Header,
+    wanted: &[String],
+) -> Result<Table> {
+    budget.charge("max_bytes", budget.max_bytes, data.len() as u64)?;
+    read(
+        std::borrow::Cow::Borrowed(data),
+        hint,
+        budget,
+        threads,
+        header,
+        Some(wanted),
+    )
 }
 
 pub fn ingest(source: &mut dyn ByteSource, hint: FormatHint, budget: &Budget) -> Result<Table> {
@@ -124,7 +179,14 @@ pub fn ingest(source: &mut dyn ByteSource, hint: FormatHint, budget: &Budget) ->
         budget.charge("max_bytes", budget.max_bytes, at)?;
         raw.extend_from_slice(&chunk);
     }
-    read(std::borrow::Cow::Owned(raw), hint, budget, 1)
+    read(
+        std::borrow::Cow::Owned(raw),
+        hint,
+        budget,
+        1,
+        Header::Auto,
+        None,
+    )
 }
 
 fn read(
@@ -132,6 +194,8 @@ fn read(
     hint: FormatHint,
     budget: &Budget,
     threads: usize,
+    header: Header,
+    wanted: Option<&[String]>,
 ) -> Result<Table> {
     // `Instant` panics on wasm32-unknown-unknown. A caller who set a clock budget
     // gets a budget error rather than a trap.
@@ -219,10 +283,12 @@ fn read(
     let (batches, report) = csv::read(
         &text,
         dialect,
+        header,
         budget,
         text.len() as u64,
         bytes_read,
         threads,
+        wanted,
         &|| check_clock(budget),
     )?;
     Ok(Table { batches, report })

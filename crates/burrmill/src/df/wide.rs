@@ -5,7 +5,11 @@
 //! accumulator never refuses in practice; only the final narrowing does.
 
 use arrow::datatypes::i256;
+use burrmill_arith::Limbs;
 
+/// The limbs and their arithmetic are `burrmill-arith`'s, the kernel that a local Rattle build checks for totality and
+/// that Cargo builds from the same source; `[u64; N]: Limbs` holds for N from 2 to 5. What is left
+/// here is the bridge to Arrow's `i256` and the text forms.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Wide<const N: usize>(pub [u64; N]);
 
@@ -18,192 +22,70 @@ impl<const N: usize> Default for Wide<N> {
 impl<const N: usize> Wide<N> {
     pub const ZERO: Self = Wide([0; N]);
     pub const BYTES: usize = N * 8;
+}
 
-    fn min() -> Self {
-        let mut l = [0; N];
-        l[N - 1] = 1 << 63;
-        Wide(l)
-    }
-
-    pub fn is_negative(&self) -> bool {
-        self.0[N - 1] >> 63 == 1
-    }
-
+impl<const N: usize> Wide<N>
+where
+    [u64; N]: Limbs,
+{
     pub fn checked_add(self, o: Self) -> Option<Self> {
-        let mut r = [0u64; N];
-        let mut carry = false;
-        for (i, out) in r.iter_mut().enumerate() {
-            let (s1, c1) = self.0[i].overflowing_add(o.0[i]);
-            let (s2, c2) = s1.overflowing_add(carry as u64);
-            *out = s2;
-            carry = c1 | c2;
-        }
-        let r = Wide(r);
-        if self.is_negative() == o.is_negative() && r.is_negative() != self.is_negative() {
-            None
-        } else {
-            Some(r)
-        }
-    }
-
-    fn wrapping_neg(self) -> Self {
-        let mut r = [0u64; N];
-        let mut carry = true;
-        for (i, out) in r.iter_mut().enumerate() {
-            let (s, c) = (!self.0[i]).overflowing_add(carry as u64);
-            *out = s;
-            carry = c;
-        }
-        Wide(r)
+        self.0.checked_add(o.0).map(Wide)
     }
 
     pub fn checked_neg(self) -> Option<Self> {
-        if self == Self::min() {
-            None
-        } else {
-            Some(self.wrapping_neg())
-        }
+        self.0.checked_neg().map(Wide)
     }
 
     pub fn checked_sub(self, o: Self) -> Option<Self> {
-        match o.checked_neg() {
-            Some(n) => self.checked_add(n),
-            // x - MIN = x + 2^(64N-1): fits only when x is negative.
-            None => self.wrapping_sub_min(),
-        }
-    }
-
-    fn wrapping_sub_min(self) -> Option<Self> {
-        if !self.is_negative() {
-            return None;
-        }
-        let mut r = self.0;
-        r[N - 1] ^= 1 << 63;
-        Some(Wide(r))
+        self.0.checked_sub(o.0).map(Wide)
     }
 
     pub fn from_i128(v: i128) -> Self {
-        let lo = v as u128;
-        let sign = if v < 0 { u64::MAX } else { 0 };
-        let mut l = [sign; N];
-        l[0] = lo as u64;
-        l[1] = (lo >> 64) as u64;
-        Wide(l)
+        Wide(<[u64; N]>::from_i128(v))
     }
 
     pub fn from_i256(v: i256) -> Self {
-        debug_assert!(N >= 4);
         let (lo, hi) = v.to_parts();
-        let sign = if hi < 0 { u64::MAX } else { 0 };
-        let hu = hi as u128;
-        let mut l = [sign; N];
-        l[0] = lo as u64;
-        l[1] = (lo >> 64) as u64;
-        l[2] = hu as u64;
-        l[3] = (hu >> 64) as u64;
-        Wide(l)
-    }
-
-    /// True when every limb from `k` up is the sign extension of limb `k - 1`.
-    fn fits_limbs(&self, k: usize) -> bool {
-        let sign = if self.0[k - 1] >> 63 == 1 {
-            u64::MAX
-        } else {
-            0
-        };
-        self.0[k..].iter().all(|&l| l == sign)
+        Wide(
+            <[u64; N]>::from_i256_parts(lo, hi)
+                .expect("an i256 is read only into 256 bits or more"),
+        )
     }
 
     pub fn to_i128(self) -> Option<i128> {
-        if !self.fits_limbs(2) {
-            return None;
-        }
-        Some((self.0[0] as u128 | ((self.0[1] as u128) << 64)) as i128)
+        self.0.to_i128()
     }
 
     pub fn to_i256(self) -> Option<i256> {
-        if N < 4 {
-            return self.to_i128().map(i256::from_i128);
-        }
-        if !self.fits_limbs(4) {
-            return None;
-        }
-        let lo = self.0[0] as u128 | ((self.0[1] as u128) << 64);
-        let hi = (self.0[2] as u128 | ((self.0[3] as u128) << 64)) as i128;
-        Some(i256::from_parts(lo, hi))
+        self.0
+            .to_i256_parts()
+            .map(|(lo, hi)| i256::from_parts(lo, hi))
     }
 
     pub fn write_le(&self, out: &mut [u8]) {
-        for (i, l) in self.0.iter().enumerate() {
-            out[i * 8..i * 8 + 8].copy_from_slice(&l.to_le_bytes());
-        }
+        assert!(self.0.write_le(out), "{} bytes", Self::BYTES);
     }
 
     pub fn from_le(b: &[u8]) -> Self {
-        let mut l = [0u64; N];
-        for (i, out) in l.iter_mut().enumerate() {
-            *out = u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().expect("8 bytes"));
-        }
-        Wide(l)
-    }
-
-    /// `limbs * m + a` in place; true on carry out of the top limb.
-    fn mul_small_add(limbs: &mut [u64; N], m: u64, a: u64) -> bool {
-        let mut carry = a as u128;
-        for l in limbs.iter_mut() {
-            let p = (*l as u128) * (m as u128) + carry;
-            *l = p as u64;
-            carry = p >> 64;
-        }
-        carry != 0
-    }
-
-    fn divrem_small(limbs: &mut [u64; N], d: u64) -> u64 {
-        let mut rem = 0u128;
-        for l in limbs.iter_mut().rev() {
-            let cur = (rem << 64) | *l as u128;
-            *l = (cur / d as u128) as u64;
-            rem = cur % d as u128;
-        }
-        rem as u64
+        Wide(<[u64; N]>::read_le(b).expect("8 bytes"))
     }
 
     /// Sign and unsigned magnitude. MIN maps to itself, whose limbs read as 2^(64N-1) unsigned.
     fn magnitude(self) -> (bool, [u64; N]) {
-        if self.is_negative() {
-            (true, self.wrapping_neg().0)
-        } else {
-            (false, self.0)
-        }
+        self.0.magnitude()
     }
 
     fn from_magnitude(neg: bool, mag: [u64; N]) -> Option<Self> {
-        let v = Wide(mag);
-        if neg {
-            if v.is_negative() {
-                return (v == Self::min()).then_some(v);
-            }
-            Some(v.wrapping_neg())
-        } else if v.is_negative() {
-            None
-        } else {
-            Some(v)
-        }
+        <[u64; N]>::from_magnitude(neg, mag).map(Wide)
     }
 
     pub fn checked_mul_small(self, m: u64) -> Option<Self> {
-        let (neg, mut mag) = self.magnitude();
-        if Self::mul_small_add(&mut mag, m, 0) {
-            return None;
-        }
-        Self::from_magnitude(neg, mag)
+        self.0.checked_mul_small(m).map(Wide)
     }
 
     /// Division by a small positive divisor, truncating toward zero.
     pub fn div_small(self, d: u64) -> Self {
-        let (neg, mut mag) = self.magnitude();
-        Self::divrem_small(&mut mag, d);
-        Self::from_magnitude(neg, mag).expect("quotient magnitude is below the dividend's")
+        Wide(self.0.checked_div_small(d).expect("a divisor above 0"))
     }
 
     /// Integer text as DuckDB's `TRY_CAST(... AS HUGEINT)` and `AS DECIMAL(38,0)` read it (see
@@ -216,18 +98,18 @@ impl<const N: usize> Wide<N> {
         let too_big = || format!("does not fit in {} bits: {s:?}", N * 64);
         let mut mag = [0u64; N];
         for &d in &n.digits {
-            if Self::mul_small_add(&mut mag, 10, d as u64) {
+            if mag.mul_small_add(10, d as u64) {
                 return Err(too_big());
             }
         }
         if mag.iter().any(|&l| l != 0) {
             for _ in 0..n.zeros {
-                if Self::mul_small_add(&mut mag, 10, 0) {
+                if mag.mul_small_add(10, 0) {
                     return Err(too_big());
                 }
             }
         }
-        if n.round_up && Self::mul_small_add(&mut mag, 1, 1) {
+        if n.round_up && mag.mul_small_add(1, 1) {
             return Err(too_big());
         }
         let neg = n.neg && mag.iter().any(|&l| l != 0);
@@ -250,7 +132,7 @@ impl<const N: usize> Wide<N> {
         }
         let mut mag = [0u64; N];
         for b in digits.bytes() {
-            if Self::mul_small_add(&mut mag, 10, (b - b'0') as u64) {
+            if mag.mul_small_add(10, (b - b'0') as u64) {
                 return Err(format!("does not fit in {} bits: {s:?}", N * 64));
             }
         }
@@ -327,7 +209,10 @@ pub fn duck_number(s: &str) -> Option<DuckNumber> {
     })
 }
 
-impl<const N: usize> std::fmt::Display for Wide<N> {
+impl<const N: usize> std::fmt::Display for Wide<N>
+where
+    [u64; N]: Limbs,
+{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (neg, mut mag) = self.magnitude();
         if mag.iter().all(|&l| l == 0) {
@@ -335,7 +220,10 @@ impl<const N: usize> std::fmt::Display for Wide<N> {
         }
         let mut chunks = Vec::new();
         while mag.iter().any(|&l| l != 0) {
-            chunks.push(Self::divrem_small(&mut mag, 10_000_000_000_000_000_000));
+            chunks.push(
+                mag.divrem_small(10_000_000_000_000_000_000)
+                    .expect("a divisor above 0"),
+            );
         }
         if neg {
             f.write_str("-")?;

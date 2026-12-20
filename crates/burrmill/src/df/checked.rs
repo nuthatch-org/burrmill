@@ -26,6 +26,7 @@ use datafusion_expr::{
 };
 
 use super::wide::Wide;
+use burrmill_arith::Limbs;
 
 /// `exact_wide`'s output: a 320-bit value, little-endian.
 const WIDE_BYTES: i32 = 40;
@@ -242,7 +243,10 @@ fn exec(msg: String) -> DataFusionError {
     DataFusionError::Execution(msg)
 }
 
-impl<const N: usize> Groups<N> {
+impl<const N: usize> Groups<N>
+where
+    [u64; N]: Limbs,
+{
     fn new(spec: Spec) -> Self {
         Self {
             spec,
@@ -418,32 +422,30 @@ impl<const N: usize> Groups<N> {
             let n = sums.len();
             let mut local = vec![0i128; LANES * n];
             let mut seen = vec![0u64; LANES * n];
-            match keep {
-                Some(k) if k.count_set_bits() != k.len() => {
-                    for (j, i) in k.set_indices().enumerate() {
-                        let slot = (j % LANES) * n + group_indices[i];
-                        local[slot] += wide(values[i]);
+            // Rows are added a run at a time: the whole batch when every row counts, and each
+            // run of kept rows when a filter or a NULL leaves some out, so the lanes stay in use.
+            let mut run = |vs: &[T], gs: &[usize]| {
+                let (vc, gc) = (vs.chunks_exact(LANES), gs.chunks_exact(LANES));
+                let (vr, gr) = (vc.remainder(), gc.remainder());
+                for (v, g) in vc.zip(gc) {
+                    for l in 0..LANES {
+                        let slot = l * n + g[l];
+                        local[slot] += wide(v[l]);
                         seen[slot] += 1;
                     }
                 }
-                _ => {
-                    let (vs, gs) = (
-                        values.chunks_exact(LANES),
-                        group_indices.chunks_exact(LANES),
-                    );
-                    let (vr, gr) = (vs.remainder(), gs.remainder());
-                    for (v, g) in vs.zip(gs) {
-                        for l in 0..LANES {
-                            let slot = l * n + g[l];
-                            local[slot] += wide(v[l]);
-                            seen[slot] += 1;
-                        }
-                    }
-                    for (&v, &g) in vr.iter().zip(gr) {
-                        local[g] += wide(v);
-                        seen[g] += 1;
+                for (&v, &g) in vr.iter().zip(gr) {
+                    local[g] += wide(v);
+                    seen[g] += 1;
+                }
+            };
+            match keep {
+                Some(k) if k.count_set_bits() != k.len() => {
+                    for (start, end) in k.set_slices() {
+                        run(&values[start..end], &group_indices[start..end]);
                     }
                 }
+                _ => run(values, group_indices),
             }
             self.local_batches += 1;
             for (slot, (&c, &t)) in seen.iter().zip(&local).enumerate() {
@@ -601,7 +603,10 @@ impl<const N: usize> Groups<N> {
     }
 }
 
-impl<const N: usize> GroupsAccumulator for Groups<N> {
+impl<const N: usize> GroupsAccumulator for Groups<N>
+where
+    [u64; N]: Limbs,
+{
     fn update_batch(
         &mut self,
         values: &[ArrayRef],
@@ -701,7 +706,10 @@ impl<const N: usize> std::fmt::Debug for Single<N> {
     }
 }
 
-impl<const N: usize> Accumulator for Single<N> {
+impl<const N: usize> Accumulator for Single<N>
+where
+    [u64; N]: Limbs,
+{
     fn update_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
         let idx = vec![0usize; values[0].len()];
         self.0.update_batch(values, &idx, None, 1)
@@ -1068,7 +1076,10 @@ impl ScalarUDFImpl for CheckedBinary {
                     _ => numeric::neg(&arrays[0]),
                 }
                 .map_err(super::errors::arithmetic)
-                .and_then(|out| validate_precision(&out).map(|()| out))
+                .and_then(|out| {
+                    let out = positive_nan(out);
+                    validate_precision(&out).map(|()| out)
+                })
                 .map_err(|e| decimal_overflow(self.op, args.return_field.data_type(), e))?;
                 out
             }
@@ -1094,6 +1105,25 @@ impl ScalarUDFImpl for CheckedBinary {
         } else {
             Ok(ColumnarValue::Array(out))
         }
+    }
+}
+
+/// Negating a NaN flips its sign bit, and Arrow orders a NaN with it set below every number, where
+/// DuckDB has one NaN, the greatest. Gives each such NaN the sign bit back.
+fn positive_nan(a: ArrayRef) -> ArrayRef {
+    use arrow::array::{Float32Array, Float64Array};
+    use arrow::datatypes::{Float32Type, Float64Type};
+    if let Some(f) = a.as_any().downcast_ref::<Float64Array>() {
+        if f.values().iter().any(|v| v.is_nan()) {
+            return Arc::new(f.unary::<_, Float64Type>(|v| if v.is_nan() { f64::NAN } else { v }));
+        }
+        return a;
+    }
+    match a.as_any().downcast_ref::<Float32Array>() {
+        Some(f) if f.values().iter().any(|v| v.is_nan()) => {
+            Arc::new(f.unary::<_, Float32Type>(|v| if v.is_nan() { f32::NAN } else { v }))
+        }
+        _ => a,
     }
 }
 

@@ -1,0 +1,60 @@
+//! Decision steps of the three checked methods in limbs.rs.
+//! The caller supplies the signs and wrapped values computed by the limb chain.
+//! These contracts check the choice of None or Some, including the value passed
+//! through on success. They do not establish the arithmetic of the chain.
+
+macro_rules! decisions {
+    ($module:ident, $k:literal) => {
+        mod $module {
+            pub fn add(sign: bool, other: bool, sum: bool, r: [u64; $k]) -> Option<[u64; $k]>
+                ensures { sign ≡ other → (sum ≡ sign → ⊥) → result ≡ None }
+                ensures { (sign ≡ other → ⊥) → result ≡ Some r }
+                ensures { sum ≡ sign → result ≡ Some r }
+            {
+                if sign == other && sum != sign {
+                    None
+                } else {
+                    Some(r)
+                }
+            }
+
+            pub fn neg(minimum: bool, wrapped: [u64; $k]) -> Option<[u64; $k]>
+                ensures { minimum ≡ true → result ≡ None }
+                ensures { minimum ≡ false → result ≡ Some wrapped }
+            {
+                if minimum {
+                    None
+                } else {
+                    Some(wrapped)
+                }
+            }
+
+            pub fn sub(
+                negated: Option<[u64; $k]>,
+                added: Option<[u64; $k]>,
+                negative: bool,
+                flipped: [u64; $k],
+            ) -> Option<[u64; $k]>
+                ensures { negated ≡ None → negative ≡ false → result ≡ None }
+                ensures { negated ≡ None → negative ≡ true → result ≡ Some flipped }
+                ensures { (negated ≡ None → ⊥) → result ≡ added }
+            {
+                match negated {
+                    Some(_) => added,
+                    None => {
+                        if negative {
+                            Some(flipped)
+                        } else {
+                            None
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+decisions!(two, 2);
+decisions!(three, 3);
+decisions!(four, 4);
+decisions!(five, 5);

@@ -242,7 +242,7 @@ fn child(col: &ArrayRef, i: usize) -> String {
         return "NULL".into();
     }
     // A BLOB inside a LIST, STRUCT or MAP is cast to text and then quoted as a string is, and so
-    // is a TIME or a TIMESTAMP (a DATE is not).
+    // is a TIME, a TIMESTAMP or an INTERVAL (a DATE is not).
     if is_string(col.data_type())
         || matches!(
             col.data_type(),
@@ -252,6 +252,7 @@ fn child(col: &ArrayRef, i: usize) -> String {
                 | DataType::Time32(_)
                 | DataType::Time64(_)
                 | DataType::Timestamp(..)
+                | DataType::Interval(_)
         )
     {
         return nested_string(&value(col, i, true), false);
@@ -730,5 +731,17 @@ mod tests {
         assert_eq!(interval(0, 0, 5_400_000_000), "01:30:00");
         assert_eq!(interval(0, 0, 0), "00:00:00");
         assert_eq!(interval(0, -1, -1_500_000), "-1 day -00:00:01.5");
+    }
+
+    /// An INTERVAL inside a LIST is quoted as a string is (list_sort_interval.test:50).
+    #[test]
+    fn nested_intervals_quote_as_strings() {
+        use arrow::array::IntervalMonthDayNanoArray;
+        let col: ArrayRef = std::sync::Arc::new(IntervalMonthDayNanoArray::from(vec![
+            arrow::datatypes::IntervalMonthDayNanoType::make_value(0, 0, 90_000_000_000_000),
+            arrow::datatypes::IntervalMonthDayNanoType::make_value(1, 0, 0),
+        ]));
+        assert_eq!(child(&col, 0), "'25:00:00'");
+        assert_eq!(child(&col, 1), "1 month");
     }
 }

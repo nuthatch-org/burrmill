@@ -247,6 +247,11 @@ impl RowGroupPruner {
 /// [`ParquetPushDecoder`], and yields projected [`RecordBatch`]es until the file is
 /// fully consumed.
 pub(crate) struct PushDecoderStreamState {
+    /// burrmill: time inside the reader's decode calls.
+    pub(crate) decode_time: datafusion_physical_plan::metrics::Time,
+    /// burrmill: the row groups to decode column by column before the first batch, if asked.
+    pub(crate) sample: Option<crate::column_metrics::ColumnSample>,
+    pub(crate) batch_size: usize,
     pub(crate) decoder: Option<ParquetPushDecoder>,
     pub(crate) active_reader: Option<ParquetRecordBatchReader>,
     pub(crate) rg_plan: VecDeque<RgPlanEntry>,
@@ -302,7 +307,10 @@ impl PushDecoderStreamState {
         loop {
             // Step 1: drain a batch from the active reader if any.
             if let Some(reader) = self.active_reader.as_mut() {
-                match reader.next() {
+                let started = std::time::Instant::now();
+                let next = reader.next();
+                self.decode_time.add_duration(started.elapsed());
+                match next {
                     Some(Ok(batch)) => {
                         let mut timer = self.baseline_metrics.elapsed_compute().timer();
                         self.copy_arrow_reader_metrics();
@@ -391,8 +399,16 @@ impl PushDecoderStreamState {
             }
 
             // Step 3: drive the decoder.
+            if let Some(sample) = self.sample.take()
+                && let Err(e) = sample.run(self.reader.as_mut(), self.batch_size).await
+            {
+                return Some((Err(e), self));
+            }
             let decoder = self.decoder.as_mut().expect("decoder present");
-            match decoder.try_next_reader() {
+            let started = std::time::Instant::now();
+            let next_reader = decoder.try_next_reader();
+            self.decode_time.add_duration(started.elapsed());
+            match next_reader {
                 Ok(DecodeResult::NeedsData(ranges)) => {
                     let data = self
                         .reader

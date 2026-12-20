@@ -40,6 +40,8 @@ mod narrow;
 mod nullsub;
 mod onerow;
 mod params;
+mod trycast;
+mod utility;
 pub use params::Param;
 mod ordering;
 mod outerorder;
@@ -62,7 +64,7 @@ mod buildside;
 mod cardinality;
 mod deterministic;
 mod receipt;
-pub use receipt::Receipt;
+pub use receipt::{Receipt, engine_version};
 mod datebounds;
 mod dictionary;
 mod distinct;
@@ -84,6 +86,7 @@ mod havinggroups;
 mod host;
 mod intervals;
 mod joinedgroups;
+mod joinedpredicates;
 mod joinfilters;
 mod lastnonnull;
 mod lists;
@@ -107,6 +110,7 @@ mod rowcounts;
 mod rule;
 mod sequential;
 mod session;
+mod sharedscan;
 mod sharing;
 mod smallinputs;
 mod spillingjoins;
@@ -130,6 +134,7 @@ mod unionorder;
 mod usingjoins;
 mod wide;
 
+mod fusedpartial;
 #[path = "generated/physical_planner.rs"]
 mod physical_planner;
 mod running;
@@ -197,6 +202,13 @@ pub fn selection_passes() -> u64 {
 #[doc(hidden)]
 pub fn file_lists_built() -> u64 {
     host::LISTS_BUILT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// CSV and JSON files read as byte ranges on several threads in this process, for a test that a
+/// large file is read that way.
+#[doc(hidden)]
+pub fn text_range_reads() -> u64 {
+    textfiles::RANGE_READS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Owned folds running in this process, for a test that a stopped statement's fold stops with it.
@@ -691,6 +703,15 @@ impl Engine {
     /// statement across the engine's threads.
     pub fn set_small_statement_bytes(&self, bytes: u64) {
         self.session.set_small_bytes(bytes);
+    }
+
+    /// Makes a Parquet scan decode one row group in `every` one column at a time, so `EXPLAIN
+    /// ANALYZE` shows `sample_decode_time[column]` and `sample_rows[column]` for each column the
+    /// scan reads, beside the `decode_time`, `compressed_bytes[column]` and
+    /// `uncompressed_bytes[column]` it always shows. The sample reads and decodes those row
+    /// groups a second time, so it is off (0) unless set here or by `BURRMILL_COLUMN_DECODE_SAMPLE`.
+    pub fn set_column_decode_sample(&self, every: usize) {
+        self.session.set_column_decode_sample(every);
     }
 
     /// Whether `EXPLAIN` and `EXPLAIN ANALYZE` answer or are refused. A host serving untrusted SQL
@@ -1360,6 +1381,9 @@ fn plan_on_stack(
         std::thread::current().name(),
         Some("burrmill-plan" | "burrmill-statement")
     ));
+    if let Some(expanded) = utility::expand(session, sql, cancel, served)? {
+        return plan_on_stack(session, &expanded, cancel, served);
+    }
     let (stmt, names) = dialect::parse(sql, &session.known_names(), served, cancel)?;
     refuse_df_statement(&stmt)?;
     refuse_wide_literals(&stmt)?;
@@ -1442,7 +1466,7 @@ fn rename(
 
 /// The first keyword, past whitespace, opening parentheses and comments: `(SELECT ...) UNION ...`
 /// and a statement opening with `-- note` are queries too.
-fn leading_keyword(sql: &str) -> &str {
+pub(super) fn leading_keyword(sql: &str) -> &str {
     let mut s = sql;
     loop {
         let t = s.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
@@ -1471,7 +1495,7 @@ fn refuse_non_query(sql: &str) -> Result<()> {
         .collect::<String>()
         .to_ascii_uppercase();
     match head.as_str() {
-        "SELECT" | "WITH" | "VALUES" | "EXPLAIN" | "FROM" => Ok(()),
+        "SELECT" | "WITH" | "VALUES" | "EXPLAIN" | "FROM" | "DESCRIBE" | "SUMMARIZE" => Ok(()),
         other => Err(BurrmillError::NotAllowed(format!(
             "only SELECT/WITH is admitted, not `{other}`"
         ))),

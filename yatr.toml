@@ -26,12 +26,13 @@ shell = true
 sources = ["fuzz/Cargo.toml", "fuzz/Cargo.lock", "crates/*/Cargo.toml", "vendor/*/Cargo.toml"]
 
 [tasks.lint]
-desc = "Clippy on burrmill, default graph and with datafusion"
+desc = "Clippy on burrmill, default graph and with datafusion, and on burrmill-arith"
 run = [
+    "cargo clippy --locked -p burrmill-arith --all-targets -- -D warnings",
     "cargo clippy --locked -p burrmill --all-targets -- -D warnings",
     "cargo clippy --locked -p burrmill --all-targets --features datafusion,sqllogictest -- -D warnings",
 ]
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.cli]
 desc = "Clippy and tests on burrmill-cli, the burrmill binary"
@@ -39,22 +40,23 @@ run = [
     "cargo clippy --locked -p burrmill-cli --all-targets -- -D warnings",
     "cargo test --locked -p burrmill-cli",
 ]
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "crates/burrmill-cli/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-cli/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 # The datafusion run includes generated_planner, which rustfmts its output to compare it.
 [tasks.test]
-desc = "burrmill's tests, default graph and with datafusion"
+desc = "burrmill's tests, default graph and with datafusion, and burrmill-arith's"
 run = [
+    "cargo test --locked -p burrmill-arith",
     "cargo test --locked -p burrmill",
     "cargo test --locked -p burrmill --features datafusion",
 ]
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
-watch = ["crates/burrmill/**"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+watch = ["crates/burrmill/**", "crates/burrmill-arith/**"]
 
 [tasks.bench-lint]
 desc = "Clippy on the bench, which builds a bundled DuckDB"
 run = ["cargo clippy --locked -p burrmill-bench --all-targets --all-features -- -D warnings"]
-sources = ["crates/burrmill/**", "crates/burrmill-bench/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-bench/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.nuthatch-bench]
 desc = "The #517 benchmark: Nuthatch query shapes against the pinned DuckDB 2.0.1 CLI, cold and warm, raw output in docs/bench/nuthatch-517"
@@ -87,14 +89,14 @@ run = [
     "cargo clippy --locked -p burrmill-wasm --all-targets -- -D warnings",
     "cargo test --locked -p burrmill-wasm",
 ]
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "crates/burrmill-wasm/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-wasm/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 # What only wasm32 leaves unused is seen by no clippy above.
 [tasks.tab-build]
 desc = "burrmill-wasm for wasm32, warnings refused"
 run = ["cargo build --locked -p burrmill-wasm --target wasm32-unknown-unknown"]
 env = { RUSTFLAGS = "-D warnings" }
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "crates/burrmill-wasm/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-wasm/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.engine-size]
 desc = "The demo's ingest-engine.wasm under 8 MiB gzipped"
@@ -103,12 +105,12 @@ run = [
     "gz=$(gzip -9 -c target/wasm32-unknown-unknown/wasm-size/ingest-engine.wasm | wc -c) && echo \"ingest-engine.wasm gzip -9: $gz\" && test \"$gz\" -le 8388608",
 ]
 shell = true
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "crates/burrmill-size/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-size/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.demo-build]
 desc = "demo/pkg: burrmill-wasm and its JS glue (needs the pinned wasm-bindgen)"
 run = ["demo/build.sh"]
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "crates/burrmill-wasm/**", "vendor/**", "demo/build.sh", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-wasm/**", "vendor/**", "demo/build.sh", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 outputs = ["demo/pkg"]
 
 [tasks.demo-test]
@@ -135,19 +137,19 @@ no_cache = true
 desc = "The generated-fold oracle at BURRMILL_CASES cases, 3,000 unless set"
 run = ["cargo test --locked --release -p burrmill --test generated_folds"]
 env = { BURRMILL_CASES = "${BURRMILL_CASES:-3000}" }
-sources = ["crates/burrmill/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.asof]
 desc = "Generated ASOF joins against a nearest-row reference, BURRMILL_CASES cases, 3,000 unless set"
 run = ["cargo test --locked --release -p burrmill --features datafusion --test generated_asof"]
 env = { BURRMILL_CASES = "${BURRMILL_CASES:-3000}" }
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.determinism]
 desc = "Generated SQL in deterministic mode at 1-32 threads over three layouts, BURRMILL_CASES cases, 10,000 unless set"
 run = ["cargo test --locked --release -p burrmill --features datafusion --test generated_determinism"]
 env = { BURRMILL_CASES = "${BURRMILL_CASES:-10000}" }
-sources = ["crates/burrmill/**", "crates/burrmill-ingest/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 # Nightly moves under a cached result, so neither fuzz task caches. From no input, mutation rarely
 # reaches a statement the dialect rewrites; the seeds do.
@@ -179,7 +181,7 @@ run = [
     "crates/burrmill-cli/musl-smoke.sh",
 ]
 env = { CC_x86_64_unknown_linux_musl = "musl-gcc" }
-sources = ["crates/burrmill/**", "crates/burrmill-cli/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-cli/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 # #386: DuckDB's test/sql at the tag in the script, fetched as data, and held to the baseline.
 [tasks.sqllogictest]
@@ -188,7 +190,7 @@ run = [
     "cargo test --locked --release -p burrmill --features sqllogictest --example sqllogictest",
     "docs/bench/sqllogictest.sh",
 ]
-sources = ["crates/burrmill/**", "vendor/**", "docs/bench/sqllogictest.sh", "docs/bench/sqllogictest-baseline.tsv", "docs/bench/sqllogictest-passes.tsv", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "vendor/**", "docs/bench/sqllogictest.sh", "docs/bench/sqllogictest-baseline.tsv", "docs/bench/sqllogictest-passes.tsv", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.agents-check]
 desc = "Fail if the task table in AGENTS.md has drifted from this file"
@@ -218,6 +220,16 @@ run = [
 ]
 no_cache = true
 
+# Depends on the whole tree's prose, so it reads the files directly and never caches.
+[tasks.claims-check]
+desc = "Fail if README.md, a crate description or the release notes claim to be faster than DuckDB, unless docs/bench/claims-allowed.txt allows it"
+shell = true
+run = [
+    "scripts/claims-test.sh",
+    "scripts/claims-check.sh",
+]
+no_cache = true
+
 [tasks.changelog-fold]
 desc = "Release prep: fold changelog.d/ into a CHANGELOG.md section, `yatr run changelog-fold -- X.Y.Z`"
 run = ["scripts/changelog-fold.sh"]
@@ -225,5 +237,5 @@ no_cache = true
 
 [tasks.ci]
 desc = "Every CI job but demo"
-depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
+depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
 run = []

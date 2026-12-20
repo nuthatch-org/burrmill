@@ -50,6 +50,9 @@ from the Releases page; on Windows that is the way. To build from source instead
     git clone https://github.com/nuthatch-org/burrmill && cd burrmill
     cargo install --path crates/burrmill-cli
 
+Either way, `burrmill --version` checks it is installed: it prints `burrmill X.Y.Z, datafusion N`, the
+same string a receipt records as its `engine`.
+
 **Over Parquet, CSV and JSON files:** `burrmill` is worth
 having for three things datafusion-cli and DuckDB do not do: `--strict` decimals, `--deterministic`
 answers, and `--receipt` for an answer anyone holding the same files can re-check with
@@ -75,8 +78,9 @@ is `my`. `NAME=PATH` picks the name yourself. The same answer, from Parquet, wit
     burrmill verify r.json ./my.parquet
     burrmill q "SELECT COUNT(*) FROM t" t=./my.parquet
 
-`verify` prints `verified: ` and the statement. Write a Parquet file's path with a directory part
-(`./my.parquet`, not `my.parquet`).
+`verify` prints `verified: ` and the statement.
+
+Coming from DuckDB? [docs/coming-from-duckdb.md](docs/coming-from-duckdb.md) lists what changes.
 
 More forms:
 
@@ -94,8 +98,8 @@ as JSON (an array of objects, or one object after another), by the tab's reader,
 typed as the tab types it. Such a file is held in memory, out of `--memory`, a JSON file up to
 1 GiB. A CSV is read on `--threads`, a batch every 4 MiB: a 1 GB CSV reads in 1.4 to 1.9 s on 8
 threads at the default `--memory`, where DuckDB 2.0.1's `read_csv` takes 0.8 to 1.1 s, on a busy
-machine ([docs/bench/csv-ingest.md](docs/bench/csv-ingest.md)). A short row, a quote never closed, a cell
-its column's type does not read, or JSON that does not parse is refused at its row (from 1, after the header) or line, and column. A receipt names the file
+machine ([docs/bench/csv-ingest.md](docs/bench/csv-ingest.md)). A short or long row, a quote never closed, a cell
+its column's type does not read, or JSON that does not parse is refused at its row (from 1, after the header) or line, and column. A CSV's first row is its header when a column under it is not text, or when every cell in it is a plain identifier (letters, digits and `_`, no repeats) over text; `--header` and `--no-header` say which, as DuckDB's `header=` does. A receipt names the file
 by its bytes, as it does a Parquet file. Directories are still read for Parquet only. The browser tab's reader refuses a Parquet file with a
 list or map column; `burrmill` over a Parquet file reads such columns.
 
@@ -109,7 +113,13 @@ Ctrl-C cancels the statement running and returns to the prompt; at the prompt it
 and Ctrl-D leaves. With stdin not a terminal, `burrmill data/ < script.sql` runs the script with no
 prompt, prints each answer, carries on past an error and exits 1 if there was one.
 
-**As a library:** `cargo add burrmill --features datafusion`, then
+**As a library:** the crates.io release is old (0.1.0), so depend on the release tag. In `Cargo.toml`:
+
+```toml
+burrmill = { git = "https://github.com/nuthatch-org/burrmill", tag = "v0.5.7", features = ["datafusion"] }
+```
+
+then
 
 ```rust
 use std::path::Path;

@@ -161,6 +161,8 @@ struct Spec {
     alt: bool,
     /// `,`: thousands separators in a decimal integer part.
     group: bool,
+    /// What `group` puts between the thousands: `,` unless the spec named another.
+    sep: Option<char>,
     width: usize,
     precision: Option<usize>,
     fill: Option<char>,
@@ -194,9 +196,21 @@ fn percent(fmt: &str, vals: &[V]) -> DFResult<String> {
             }
             chars.next();
         }
+        // `%'d`, `%_d` and `%.d` group with that character (`%.0d` is a precision, not a separator).
+        if let Some(&c) = chars.peek()
+            && matches!(c, '\'' | '_')
+        {
+            s.group = true;
+            s.sep = Some(c);
+            chars.next();
+        }
         s.width = digits(&mut chars).unwrap_or(0);
         if chars.peek() == Some(&'.') {
             chars.next();
+            if matches!(chars.peek(), Some('d' | 'i' | 'u')) {
+                s.group = true;
+                s.sep = Some('.');
+            }
             s.precision = Some(digits(&mut chars).unwrap_or(0));
         }
         let Some(ty) = chars.next() else {
@@ -390,6 +404,8 @@ fn render(v: &V, ty: char, s: Spec, braces: bool) -> DFResult<String> {
             } else {
                 match (ty, s.precision) {
                     ('\0', None) if braces => shortest(a),
+                    // fmt keeps the zeros of a zero: `{:.3}` of 0.0 is `0.00`.
+                    ('\0', Some(p)) if braces && a == 0.0 && p > 0 => format!("{a:.*}", p - 1),
                     ('f' | 'F', p) => format!("{a:.*}", p.unwrap_or(6)),
                     ('e' | 'E', p) => sci(a, p.unwrap_or(6), ty == 'E'),
                     ('g' | 'G' | '\0', p) => general(a, p.unwrap_or(6), s.alt, ty == 'G'),
@@ -419,7 +435,7 @@ fn render(v: &V, ty: char, s: Spec, braces: bool) -> DFResult<String> {
         }
     };
     let body = if s.group && matches!(ty, 'd' | 'i' | 'u' | 'f' | 'F') {
-        thousands(&body)
+        thousands(&body, s.sep.unwrap_or(','))
     } else {
         body
     };
@@ -523,14 +539,14 @@ fn shortest(a: f64) -> String {
 }
 
 /// `1234567.5` as `1,234,567.5`: commas every three digits of the integer part.
-fn thousands(body: &str) -> String {
+fn thousands(body: &str, sep: char) -> String {
     let (int, rest) = body
         .find(|c: char| !c.is_ascii_digit())
         .map_or((body, ""), |i| body.split_at(i));
     let mut out = String::with_capacity(body.len() + int.len() / 3);
     for (i, c) in int.chars().enumerate() {
         if i > 0 && (int.len() - i) % 3 == 0 {
-            out.push(',');
+            out.push(sep);
         }
         out.push(c);
     }

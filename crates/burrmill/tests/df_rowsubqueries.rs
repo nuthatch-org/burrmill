@@ -112,13 +112,48 @@ fn ordering_is_lexicographic() {
     assert_eq!(x(&format!("(1, 3) <= ALL {rows}")), json!(true));
 }
 
-/// Refused, not answered wrongly: DataFusion cannot execute the scalar subquery the rewrite makes
-/// once it reads an outer column.
+/// In a WHERE, a subquery that reads an outer column answers when it selects plain columns (#568):
+/// the comparison goes into its own WHERE. DuckDB itself refuses this ("Correlated IN/ANY/ALL with
+/// multiple columns not yet supported"), so the answers are the three-valued ones worked by hand.
 #[test]
-fn a_correlated_row_subquery_is_refused() {
+fn a_correlated_row_subquery_in_a_where_answers() {
+    let with = "WITH o(id, a) AS (VALUES (1, 10), (2, 20), (3, NULL)), \
+                i(oid, a, b) AS (VALUES (1, 10, 5), (2, 99, 5), (3, 1, 5))";
+    for (cond, want) in [
+        (
+            "(o.a, 5) IN (SELECT i.a, i.b FROM i WHERE i.oid = o.id)",
+            vec![1],
+        ),
+        (
+            "(o.a, 5) NOT IN (SELECT i.a, i.b FROM i WHERE i.oid = o.id)",
+            vec![2],
+        ),
+        (
+            "(o.a, 5) = ANY (SELECT i.a, i.b FROM i WHERE i.oid = o.id)",
+            vec![1],
+        ),
+        (
+            "(o.a, 5) <> ALL (SELECT i.a, i.b FROM i WHERE i.oid = o.id)",
+            vec![2],
+        ),
+    ] {
+        let sql = format!("{with} SELECT id FROM o WHERE {cond} ORDER BY id");
+        let got: Vec<i64> = run(&sql)
+            .unwrap_or_else(|e| panic!("{sql}\n{e}"))
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(got, want, "{cond}");
+    }
+}
+
+/// Still refused, not answered wrongly: outside a WHERE condition of its own, or over a subquery
+/// that is more than columns, a correlated row subquery is a scalar subquery DataFusion cannot run.
+#[test]
+fn a_correlated_row_subquery_elsewhere_is_refused() {
     let err = run("WITH o(id, a) AS (VALUES (1, 10), (2, 20)), \
                    i(oid, a, b) AS (VALUES (1, 10, 5), (2, 99, 5)) \
-                   SELECT id FROM o WHERE (a, 5) IN (SELECT i.a, i.b FROM i WHERE i.oid = o.id)")
+                   SELECT (a, 5) IN (SELECT i.a, i.b FROM i WHERE i.oid = o.id) AS x FROM o")
     .unwrap_err();
     assert!(
         err.contains("Physical plan does not support logical expression ScalarSubquery"),
@@ -150,4 +185,75 @@ fn a_wildcard_subquery_of_the_wrong_width_is_an_alias_count_error() {
             "{err}"
         );
     }
+}
+
+/// A row of columns on the left, in a WHERE, over tables with NULLs on either side (#568): each
+/// answer is DuckDB v2.0.1's on the same tables.
+const TABLES: &str = "WITH l(id, a, b) AS (VALUES (1, 1, 2), (2, 1, 9), (3, NULL, 2), (4, 1, NULL), \
+                      (5, NULL, NULL), (6, 7, 7), (7, 9, 9)), \
+                      r(x, y) AS (VALUES (1, 2), (3, NULL), (NULL, 4), (7, 8))";
+const NO_NULLS: &str = "WITH l(id, a, b) AS (VALUES (1, 1, 2), (2, 1, 9), (3, NULL, 2), (4, 1, NULL)), \
+                        r(x, y) AS (VALUES (1, 2), (3, 4))";
+
+fn ids(with: &str, cond: &str) -> Vec<i64> {
+    let sql = format!("{with} SELECT id FROM l WHERE {cond} ORDER BY id");
+    run(&sql)
+        .unwrap_or_else(|e| panic!("{sql}\n{e}"))
+        .iter()
+        .map(|r| r["id"].as_i64().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_row_of_columns_in_a_where_is_a_semi_join() {
+    let s = "(SELECT x, y FROM r)";
+    assert_eq!(ids(TABLES, &format!("(a, b) IN {s}")), vec![1]);
+    assert_eq!(ids(TABLES, &format!("(a, b) = ANY {s}")), vec![1]);
+    assert_eq!(ids(TABLES, &format!("ROW(a, b) IN {s}")), vec![1]);
+}
+
+#[test]
+fn a_row_of_columns_not_in_a_where_keeps_only_what_is_certainly_absent() {
+    let s = "(SELECT x, y FROM r)";
+    // Rows 3, 4 and 5 compare NULL with some row of r, (1, 2) or (3, NULL) or (NULL, 4), and are
+    // never false against all of them; 2, 6 and 7 are false against every row.
+    assert_eq!(ids(TABLES, &format!("(a, b) NOT IN {s}")), vec![2, 6, 7]);
+    assert_eq!(ids(TABLES, &format!("(a, b) <> ALL {s}")), vec![2, 6, 7]);
+    // With no NULL in r, a NULL on the left still compares NULL with a row that matches on the
+    // other column, and false, which is not enough, with the rest: row 3 stays out.
+    let t = "(SELECT x, y FROM r)";
+    assert_eq!(ids(NO_NULLS, &format!("(a, b) NOT IN {t}")), vec![2]);
+    assert_eq!(ids(NO_NULLS, &format!("(a, b) IN {t}")), vec![1]);
+}
+
+#[test]
+fn an_ordered_comparison_of_a_row_of_columns_over_a_subquery() {
+    // DuckDB orders a NULL last in a row comparison, so the left rows here have none.
+    let s = "(SELECT x, y FROM r WHERE x IS NOT NULL AND y IS NOT NULL)";
+    let full = "a IS NOT NULL AND b IS NOT NULL AND";
+    assert_eq!(
+        ids(TABLES, &format!("{full} (a, b) < ANY {s}")),
+        vec![1, 2, 6]
+    );
+    assert_eq!(ids(TABLES, &format!("{full} (a, b) >= ALL {s}")), vec![7]);
+}
+
+#[test]
+fn a_row_subquery_over_a_column_row_combines_with_other_conditions() {
+    let s = "(SELECT x, y FROM r)";
+    assert_eq!(ids(TABLES, &format!("id > 0 AND ((a, b) IN {s})")), vec![1]);
+    assert_eq!(
+        ids(TABLES, &format!("id > 1 AND (a, b) IN {s}")),
+        Vec::<i64>::new()
+    );
+}
+
+/// A bare outer name in a correlated subquery is not moved into the subquery, where it would bind
+/// to the subquery's own column of that name: it stays refused.
+#[test]
+fn a_bare_outer_name_in_a_correlated_row_subquery_is_not_answered_wrongly() {
+    let r = run("WITH o(id, a) AS (VALUES (1, 10), (2, 20)), \
+                 i(oid, a, b) AS (VALUES (1, 10, 5), (2, 99, 5)) \
+                 SELECT id FROM o WHERE (a, 5) IN (SELECT i.a, i.b FROM i WHERE i.oid = o.id)");
+    assert!(r.is_err(), "{r:?}");
 }

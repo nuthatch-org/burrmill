@@ -1473,6 +1473,72 @@ fn round_double(x: f64, places: i64) -> f64 {
     r.copysign(x)
 }
 
+impl RoundDouble {
+    /// `round(i, n)` of an integer with a negative `n`: rounded half away from zero in 128 bits,
+    /// and an error where the answer is past the type (`round(9223372036854775807::BIGINT, -19)`
+    /// is 10^19), where DataFusion's `10^19` wraps and the answer is `0`.
+    fn round_integer(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let kind = args.args[0].data_type();
+        let scalar = args
+            .args
+            .iter()
+            .all(|a| matches!(a, ColumnarValue::Scalar(_)));
+        let arrays = ColumnarValue::values_to_arrays(&args.args)?;
+        let places = cast(&arrays[1], &DataType::Int64)?;
+        let places = places.as_primitive::<arrow::datatypes::Int64Type>();
+        if !places.iter().any(|p| p.is_some_and(|p| p < 0))
+            || !arrays[0].data_type().is_signed_integer()
+        {
+            return self.inner.invoke_with_args(args);
+        }
+        let x = cast(&arrays[0], &DataType::Int64)?;
+        let x = x.as_primitive::<arrow::datatypes::Int64Type>();
+        let (lo, hi) = match kind {
+            DataType::Int8 => (i128::from(i8::MIN), i128::from(i8::MAX)),
+            DataType::Int16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
+            DataType::Int32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
+            _ => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        };
+        let mut out = arrow::array::Int64Builder::with_capacity(x.len());
+        for i in 0..x.len() {
+            if x.is_null(i) || places.is_null(i) {
+                out.append_null();
+                continue;
+            }
+            let (v, n) = (i128::from(x.value(i)), places.value(i));
+            if n >= 0 {
+                out.append_value(x.value(i));
+                continue;
+            }
+            // 10^n of more than 19 digits is past every integer: a value rounds to 0 (or to 10^n,
+            // when it is past half of it, which no 64-bit value is).
+            let unit = u32::try_from(n.unsigned_abs())
+                .ok()
+                .and_then(|n| 10i128.checked_pow(n));
+            let r = match unit {
+                None => 0,
+                Some(unit) => {
+                    let (q, rem) = (v / unit, v % unit);
+                    let q = if rem.abs() * 2 >= unit {
+                        q + v.signum()
+                    } else {
+                        q
+                    };
+                    q * unit
+                }
+            };
+            if r < lo || r > hi {
+                return Err(super::errors::overflow(format!(
+                    "Overflow rounding {v} to {n} places"
+                )));
+            }
+            out.append_value(r as i64);
+        }
+        let out = cast(&out.finish(), &kind)?;
+        scalar_out(scalar, out)
+    }
+}
+
 impl ScalarUDFImpl for RoundDouble {
     fn name(&self) -> &str {
         "round"
@@ -1496,6 +1562,9 @@ impl ScalarUDFImpl for RoundDouble {
         self.inner.return_field_from_args(args)
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        if args.args.len() == 2 && args.args[0].data_type().is_integer() {
+            return self.round_integer(args);
+        }
         if args.args.len() != 2 || args.args[0].data_type() != DataType::Float64 {
             return self.inner.invoke_with_args(args);
         }
@@ -1588,6 +1657,69 @@ impl ScalarUDFImpl for Overlay {
             }
             (_, out) => Ok(out),
         }
+    }
+}
+
+/// `reverse(s)`: the grapheme clusters of `s` in reverse order, as DuckDB's does, where DataFusion
+/// reverses the code points and leaves a combining mark or an emoji sequence on the wrong base.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct Reverse {
+    inner: Arc<ScalarUDF>,
+}
+
+impl Reverse {
+    pub fn udf(inner: Arc<ScalarUDF>) -> Arc<ScalarUDF> {
+        udf(Self { inner })
+    }
+}
+
+fn reverse_clusters(s: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    s.graphemes(true).rev().collect()
+}
+
+impl ScalarUDFImpl for Reverse {
+    fn name(&self) -> &str {
+        "reverse"
+    }
+    fn aliases(&self) -> &[String] {
+        self.inner.aliases()
+    }
+    fn signature(&self) -> &Signature {
+        self.inner.signature()
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        self.inner.coerce_types(args)
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        self.inner.return_type(args)
+    }
+    fn return_field_from_args(
+        &self,
+        args: datafusion_expr::ReturnFieldArgs,
+    ) -> Result<arrow::datatypes::FieldRef> {
+        self.inner.return_field_from_args(args)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let [a] = args.args.as_slice() else {
+            return self.inner.invoke_with_args(args);
+        };
+        let kind = a.data_type();
+        if !matches!(
+            kind,
+            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+        ) {
+            return self.inner.invoke_with_args(args);
+        }
+        let scalar = matches!(a, ColumnarValue::Scalar(_));
+        let array = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
+        let text = cast(&array, &DataType::Utf8)?;
+        let out: arrow::array::StringArray = text
+            .as_string::<i32>()
+            .iter()
+            .map(|s| s.map(reverse_clusters))
+            .collect();
+        scalar_out(scalar, cast(&out, &kind)?)
     }
 }
 

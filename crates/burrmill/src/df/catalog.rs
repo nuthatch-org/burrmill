@@ -1232,7 +1232,13 @@ impl TableProvider for SegmentTable {
         let table_schema = datafusion_datasource::TableSchema::builder(self.file_schema.clone())
             .with_table_partition_cols(self.partitions.clone())
             .build();
-        let source = ParquetSource::new(table_schema).with_table_parquet_options(opts);
+        let every = state
+            .config()
+            .get_extension::<super::session::ColumnDecodeSample>()
+            .map_or(0, |s| s.every());
+        let source = ParquetSource::new(table_schema)
+            .with_table_parquet_options(opts)
+            .with_column_decode_sample(every);
         let bytes = MetricBuilder::new(source.metrics()).global_counter(SEALED_BYTES);
         let opened = Arc::new(Opened::default());
         let mut source = source.with_parquet_file_reader_factory(Arc::new(Unmetered {

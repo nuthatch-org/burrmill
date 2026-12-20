@@ -353,8 +353,14 @@ fn holds_views(p: &Arc<dyn ExecutionPlan>) -> bool {
 }
 
 /// `p` over its child cast to offsets, cast back to views above it.
+///
+/// The cast copies exactly the rows, as a compaction does, so a [`CompactViewsExec`] under it (through
+/// projections and a scan's cancel check) would only be copied a second time and is dropped.
 fn over_offsets(p: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
-    let child = Arc::clone(p.children()[0]);
+    let child = match strip(p.children()[0])? {
+        Some(bare) => bare,
+        None => Arc::clone(p.children()[0]),
+    };
     let fields: Vec<_> = child
         .schema()
         .fields()

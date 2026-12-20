@@ -80,7 +80,7 @@ fn every_format_writes_what_it_reads() {
     let (_, json, _) = burrmill(&["q", sql, d.to_str().unwrap(), "--format", "json"]);
     assert_eq!(
         json,
-        r#"[{"id":0,"k":null},{"id":1,"k":"k1"},{"id":2,"k":"k2"}]"#
+        "[{\"id\":0,\"k\":null},{\"id\":1,\"k\":\"k1\"},{\"id\":2,\"k\":\"k2\"}]\n"
     );
     for (format, read) in [("parquet", true), ("arrow", false)] {
         let out = t.path().join(format!("out.{format}"));
@@ -146,7 +146,6 @@ fn strict_decimals_and_bad_arguments_are_refused() {
     assert!(err.contains("div("), "{err}");
     let (code, out, _) = burrmill(&["q", "SELECT 1 / 2 AS h", d.to_str().unwrap()]);
     assert_eq!((code, out.as_str()), (0, "h\n0.5\n"));
-    assert_eq!(burrmill(&["--help"]).0, 2);
     assert_eq!(
         burrmill(&["q", "SELECT 1", d.to_str().unwrap(), "--format", "xml"]).0,
         2
@@ -235,7 +234,7 @@ fn a_malformed_or_oversized_file_is_refused_with_where() {
     assert_eq!(code, 1);
     assert!(
         err.contains(
-            "bad.csv: refused at row 2, column 3 (c): 2 fields where the widest row has 3"
+            "bad.csv: refused at row 2, column 3 (c): 2 fields where the other rows have 3"
         ),
         "{err}"
     );
@@ -538,6 +537,300 @@ fn a_glob_of_mixed_formats_is_refused() {
     assert_ne!(code, 0);
     assert!(
         err.contains("m* matches files of more than one format"),
+        "{err}"
+    );
+}
+
+#[test]
+fn version_prints_the_engine_string_a_receipt_carries() {
+    let t = data();
+    let d = t.path().join("data");
+    let receipt = t.path().join("r.json");
+    let (code, _, err) = burrmill(&[
+        "q",
+        "SELECT 1",
+        d.to_str().unwrap(),
+        "--receipt",
+        receipt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let text = std::fs::read_to_string(&receipt).unwrap();
+    let rest = text.split("\"engine\":\"").nth(1).expect(&text);
+    let engine = rest.split('"').next().unwrap();
+    assert!(engine.starts_with("burrmill "), "{engine}");
+    for flag in ["--version", "-V"] {
+        let (code, out, err) = burrmill(&[flag]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out, format!("{engine}\n"));
+    }
+}
+
+#[test]
+fn help_goes_to_stdout_and_a_usage_error_to_stderr() {
+    for args in [&["--help"][..], &["-h"], &["q", "--help"]] {
+        let (code, out, err) = burrmill(args);
+        assert_eq!(code, 0, "{args:?}");
+        assert!(out.starts_with("usage:"), "{args:?}: {out}");
+        assert_eq!(err, "");
+    }
+    let (code, out, err) = burrmill(&["q"]);
+    assert_eq!(code, 2);
+    assert_eq!(out, "");
+    assert!(err.contains("usage:"));
+}
+
+#[test]
+fn json_on_stdout_ends_with_a_newline_and_a_file_does_not() {
+    let t = data();
+    let d = t.path().join("data");
+    let sql = "SELECT id FROM trades ORDER BY id LIMIT 2";
+    let (_, out, _) = burrmill(&["q", sql, d.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(out, "[{\"id\":0},{\"id\":1}]\n");
+    let file = t.path().join("o.json");
+    let args = [
+        "q",
+        sql,
+        d.to_str().unwrap(),
+        "--format",
+        "json",
+        "--out",
+        file.to_str().unwrap(),
+    ];
+    assert_eq!(burrmill(&args).0, 0);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[{\"id\":0},{\"id\":1}]"
+    );
+}
+
+#[test]
+fn an_all_text_csv_has_a_header_unless_said_not_to() {
+    let t = tempfile::tempdir().unwrap();
+    let csv = text(t.path(), "people.csv", "name,city\nann,sofia\nbob,varna\n");
+    let (code, out, err) = burrmill(&["q", "SELECT name FROM people", &csv]);
+    assert_eq!((code, out.as_str()), (0, "name\nann\nbob\n"), "{err}");
+    let (code, out, _) = burrmill(&["q", "SELECT * FROM people", &csv, "--no-header"]);
+    assert_eq!(code, 0);
+    assert_eq!(out, "column_1,column_2\nname,city\nann,sofia\nbob,varna\n");
+
+    let spaced = text(t.path(), "spaced.csv", "full name,city\nann,sofia\n");
+    let (code, out, _) = burrmill(&["q", "SELECT * FROM spaced", &spaced]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "column_1,column_2\nfull name,city\nann,sofia\n")
+    );
+    let (code, out, _) = burrmill(&["q", "SELECT * FROM spaced", &spaced, "--header"]);
+    assert_eq!((code, out.as_str()), (0, "full name,city\nann,sofia\n"));
+}
+
+#[test]
+fn a_bad_cell_in_a_short_csv_and_a_long_row_are_refused_at_their_row() {
+    let t = tempfile::tempdir().unwrap();
+    let bad = text(
+        t.path(),
+        "badtype.csv",
+        "who,amount\nann,10\nbob,5\ncy,3\ndee,x\n",
+    );
+    let (code, _, err) = burrmill(&["q", "SELECT * FROM badtype", &bad]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("refused at row 4, column 2 (amount): not a INTEGER"),
+        "{err}"
+    );
+    let mut long = String::from("who,amount\n");
+    for i in 1..=100 {
+        long.push_str(&if i == 50 {
+            format!("p{i},{i},extra\n")
+        } else {
+            format!("p{i},{i}\n")
+        });
+    }
+    let long = text(t.path(), "long100.csv", &long);
+    let (code, _, err) = burrmill(&["q", "SELECT COUNT(*) FROM long100", &long]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("long100.csv: refused at row 50, column 3 (column_3): 3 fields where the other rows have 2")
+            && !err.contains("more"),
+        "{err}"
+    );
+}
+
+#[test]
+fn refusals_say_what_to_do_instead() {
+    let t = tempfile::tempdir().unwrap();
+    let csv = text(t.path(), "big.csv", "a\n9223372036854775807\n1\n");
+    let (code, _, err) = burrmill(&["q", "SELECT a + 1 FROM big", &csv]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("overflow, refused"), "{err}");
+    assert!(err.contains("HUGEINT"), "{err}");
+
+    let (code, _, err) = burrmill(&["q", "SELECT [1, 2] AS l FROM big", &csv, "--format", "csv"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("--format json, parquet or arrow"), "{err}");
+}
+
+#[test]
+fn a_parquet_path_without_a_directory_part_opens() {
+    let t = tempfile::tempdir().unwrap();
+    write(&t.path().join("my.parquet"), 0, 3);
+    let o = Command::new(env!("CARGO_BIN_EXE_burrmill"))
+        .current_dir(t.path())
+        .args(["q", "SELECT COUNT(*) FROM my", "my.parquet"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stdout).contains('3'));
+}
+
+/// A server on 127.0.0.1 for one file: HEAD, and GET with or without Range support. It counts the
+/// bytes it sends for GETs and the GETs that carried no Range header.
+struct Server {
+    url: String,
+    sent: Arc<std::sync::atomic::AtomicU64>,
+    whole: Arc<std::sync::atomic::AtomicU64>,
+}
+
+fn serve(file: &Path, ranges: bool, length: bool) -> Server {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::Ordering::SeqCst;
+    let body = Arc::new(std::fs::read(file).unwrap());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let whole = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (s2, w2) = (sent.clone(), whole.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { break };
+            let (body, sent, whole) = (body.clone(), s2.clone(), w2.clone());
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut out = stream;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let method = line.split(' ').next().unwrap().to_string();
+                    let mut range = None;
+                    loop {
+                        let mut h = String::new();
+                        reader.read_line(&mut h).unwrap();
+                        if h.trim().is_empty() {
+                            break;
+                        }
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                            let (a, b) = v.trim().split_once('-').unwrap();
+                            range =
+                                Some((a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap()));
+                        }
+                    }
+                    let n = body.len();
+                    let len_header = |l: usize| {
+                        if length {
+                            format!("Content-Length: {l}\r\n")
+                        } else {
+                            String::new()
+                        }
+                    };
+                    let (head, payload): (String, &[u8]) = match (method.as_str(), range) {
+                        ("HEAD", _) => (
+                            format!(
+                                "HTTP/1.1 200 OK\r\n{}Accept-Ranges: bytes\r\n\r\n",
+                                len_header(n)
+                            ),
+                            &[],
+                        ),
+                        ("GET", Some((a, b))) if ranges => {
+                            let b = b.min(n - 1);
+                            (
+                                format!(
+                                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{n}\r\n\r\n",
+                                    b - a + 1
+                                ),
+                                &body[a..=b],
+                            )
+                        }
+                        _ => {
+                            whole.fetch_add(1, SeqCst);
+                            (
+                                format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n"),
+                                &body[..],
+                            )
+                        }
+                    };
+                    if method == "GET" {
+                        sent.fetch_add(payload.len() as u64, SeqCst);
+                    }
+                    if out.write_all(head.as_bytes()).is_err() || out.write_all(payload).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    Server {
+        url: format!("http://127.0.0.1:{port}/lake/trades.parquet"),
+        sent,
+        whole,
+    }
+}
+
+#[test]
+fn a_url_answers_as_the_same_file_read_locally() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("trades.parquet");
+    write(&f, 0, 200_000);
+    let size = std::fs::metadata(&f).unwrap().len();
+    let server = serve(&f, true, true);
+    for sql in [
+        "SELECT COUNT(*) AS n FROM trades",
+        "SELECT SUM(id) AS s, COUNT(*) AS n FROM trades WHERE id BETWEEN 1000 AND 1999",
+        "SELECT id FROM trades WHERE id > 199990 ORDER BY id",
+    ] {
+        let local = burrmill(&["q", sql, f.to_str().unwrap()]);
+        assert_eq!(local.0, 0, "{}", local.2);
+        let remote = burrmill(&["q", sql, &server.url]);
+        assert_eq!(remote.0, 0, "{}", remote.2);
+        assert_eq!(remote.1, local.1, "{sql}");
+    }
+    let named = burrmill(&["q", "SELECT COUNT(*) FROM t", &format!("t={}", server.url)]);
+    assert_eq!(named.0, 0, "{}", named.2);
+    assert_eq!(
+        server.whole.load(SeqCst),
+        0,
+        "a read without a Range header"
+    );
+    // Three sessions with one column each: nowhere near the file three times over.
+    assert!(
+        server.sent.load(SeqCst) < size * 3,
+        "{} of {size}",
+        server.sent.load(SeqCst)
+    );
+}
+
+#[test]
+fn a_server_without_ranges_is_refused_naming_the_url() {
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("trades.parquet");
+    write(&f, 0, 10);
+    let server = serve(&f, false, true);
+    let (code, _, err) = burrmill(&["q", "SELECT COUNT(*) FROM trades", &server.url]);
+    assert_ne!(code, 0);
+    assert!(err.contains(&server.url) && err.contains("206"), "{err}");
+}
+
+#[test]
+fn a_server_without_content_length_is_refused_naming_the_url() {
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("trades.parquet");
+    write(&f, 0, 10);
+    let server = serve(&f, true, false);
+    let (code, _, err) = burrmill(&["q", "SELECT COUNT(*) FROM trades", &server.url]);
+    assert_ne!(code, 0);
+    assert!(
+        err.contains(&server.url) && err.contains("Content-Length"),
         "{err}"
     );
 }

@@ -24,6 +24,7 @@ use self::early_stop::EarlyStoppingStream;
 #[cfg(feature = "parquet_encryption")]
 use self::encryption::EncryptionContext;
 use crate::access_plan::PreparedAccessPlan;
+use crate::column_metrics::ColumnMetrics;
 use crate::decoder_projection::DecoderProjection;
 use crate::page_filter::PagePruningAccessPlanFilter;
 use crate::push_decoder::{
@@ -313,16 +314,22 @@ pub(crate) struct PartitionMetrics {
     file_metrics: ParquetFileMetrics,
     baseline_metrics: BaselineMetrics,
     predicate_creation_errors: Count,
+    columns: ColumnMetrics,
 }
 
 impl PartitionMetrics {
-    pub(crate) fn new(partition: usize, metrics: &ExecutionPlanMetricsSet) -> Self {
+    pub(crate) fn new(
+        partition: usize,
+        metrics: &ExecutionPlanMetricsSet,
+        column_decode_sample: usize,
+    ) -> Self {
         Self {
             file_metrics: ParquetFileMetrics::new(partition, "(every file)", metrics),
             baseline_metrics: BaselineMetrics::new(metrics, partition),
             predicate_creation_errors: MetricBuilder::new(metrics)
                 .with_category(MetricCategory::Rows)
                 .global_counter("num_predicate_creation_errors"),
+            columns: ColumnMetrics::new(partition, metrics, column_decode_sample),
         }
     }
 }
@@ -452,6 +459,7 @@ struct PreparedParquetOpen {
     file_name: String,
     file_metrics: ParquetFileMetrics,
     baseline_metrics: BaselineMetrics,
+    columns: ColumnMetrics,
     file_pruner: Option<FilePruner>,
     metadata_size_hint: Option<usize>,
     metrics: ExecutionPlanMetricsSet,
@@ -763,6 +771,7 @@ impl ParquetMorselizer {
         let file_name = partitioned_file.object_meta.location.to_string();
         let file_metrics = self.partition_metrics.file_metrics.clone();
         let baseline_metrics = self.partition_metrics.baseline_metrics.clone();
+        let columns = self.partition_metrics.columns.clone();
 
         let metadata_size_hint = partitioned_file
             .metadata_size_hint
@@ -857,6 +866,7 @@ impl ParquetMorselizer {
             file_name,
             file_metrics,
             baseline_metrics,
+            columns,
             file_pruner,
             metadata_size_hint,
             metrics: self.metrics.clone(),
@@ -1653,7 +1663,15 @@ impl RowGroupsPrunedParquetOpen {
             .row_groups_pruned_dynamic_filter
             .clone();
 
+        let sample = prepared.columns.open(
+            decoder_projection.projection_mask(),
+            &reader_metadata,
+            rg_plan.iter().map(|e| e.rg_index),
+        );
         let stream = PushDecoderStreamState {
+            decode_time: prepared.columns.decode_time(),
+            sample: Some(sample).filter(|s| !s.is_empty()),
+            batch_size: prepared.batch_size,
             decoder: Some(decoder),
             active_reader: None,
             rg_plan,
@@ -2271,7 +2289,7 @@ mod test {
                 self.pushdown_filters,
             )?;
 
-            let partition_metrics = PartitionMetrics::new(self.partition_index, &self.metrics);
+            let partition_metrics = PartitionMetrics::new(self.partition_index, &self.metrics, 0);
             Ok(ParquetMorselizer {
                 partition_index: self.partition_index,
                 partition_metrics,

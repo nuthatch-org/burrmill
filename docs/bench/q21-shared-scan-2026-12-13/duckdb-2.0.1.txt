@@ -1,0 +1,7 @@
+DuckDB: CLI ~/burrmill-orchestra/bin/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over ~/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to ~/orchestra/tmp/job-20261212-214043-1c4/.tmp6mdhbr, best of 5, engines: duckdb
+| Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 21 | 770 | 2390 | - | - | - | | - | - |
+
+0 the same as DuckDB, 0 refused, 0 different

@@ -40,8 +40,10 @@ impl CheckedSumI128 {
     }
 }
 
+/// The arithmetic is `burrmill-arith`'s, the kernel that a local Rattle build checks for totality; this layer only names
+/// the refusal.
 pub fn checked_add(a: i128, b: i128, context: &str) -> Result<i128> {
-    a.checked_add(b).ok_or_else(|| {
+    burrmill_arith::checked_add_i128(a, b).ok_or_else(|| {
         BurrmillError::Overflow(format!(
             "Overflow in addition of INT128 ({a} + {b}) for {context}"
         ))
@@ -53,7 +55,7 @@ pub fn checked_add(a: i128, b: i128, context: &str) -> Result<i128> {
 /// Plain `-d` wraps in release and returns `i128::MIN` again - the same value with the wrong sign,
 /// which no downstream check would catch.
 pub fn checked_neg(v: i128, context: &str) -> Result<i128> {
-    v.checked_neg().ok_or_else(|| {
+    burrmill_arith::checked_neg_i128(v).ok_or_else(|| {
         BurrmillError::Overflow(format!(
             "Overflow in negation of INT128 ({v}) for {context} - i128::MIN has no positive"
         ))

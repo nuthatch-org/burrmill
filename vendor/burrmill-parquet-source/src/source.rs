@@ -303,6 +303,8 @@ pub struct ParquetSource {
     pub(crate) batch_size: Option<usize>,
     /// Optional hint for the size of the parquet metadata
     pub(crate) metadata_size_hint: Option<usize>,
+    /// burrmill: decode one row group in this many column by column for `EXPLAIN ANALYZE`; 0 is none.
+    pub(crate) column_decode_sample: usize,
     /// Projection to apply to the output.
     pub(crate) projection: ProjectionExprs,
     #[cfg(feature = "parquet_encryption")]
@@ -336,6 +338,7 @@ impl ParquetSource {
             parquet_file_reader_factory: None,
             batch_size: None,
             metadata_size_hint: None,
+            column_decode_sample: 0,
             #[cfg(feature = "parquet_encryption")]
             encryption_factory: None,
             reverse_row_groups: false,
@@ -349,6 +352,13 @@ impl ParquetSource {
         table_parquet_options: TableParquetOptions,
     ) -> Self {
         self.table_parquet_options = table_parquet_options;
+        self
+    }
+
+    /// burrmill: decode one row group in `every` of each file column by column, so
+    /// `EXPLAIN ANALYZE` shows `sample_decode_time[col]`; 0, the default, takes no sample.
+    pub fn with_column_decode_sample(mut self, every: usize) -> Self {
+        self.column_decode_sample = every;
         self
     }
 
@@ -687,7 +697,11 @@ impl FileSource for ParquetSource {
             predicate: self.predicate.clone(),
             table_schema: self.table_schema.clone(),
             metadata_size_hint: self.metadata_size_hint,
-            partition_metrics: crate::opener::PartitionMetrics::new(partition, self.metrics()),
+            partition_metrics: crate::opener::PartitionMetrics::new(
+                partition,
+                self.metrics(),
+                self.column_decode_sample,
+            ),
             metrics: self.metrics().clone(),
             parquet_file_reader_factory,
             pushdown_filters: self.pushdown_filters(),

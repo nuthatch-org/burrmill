@@ -34,6 +34,8 @@ pub struct EngineBuilder {
     budget: Option<Budget>,
     pool: Option<SharedPool>,
     small_bytes: Option<u64>,
+    csv_header: Option<bool>,
+    csv_statement: Option<Vec<String>>,
 }
 
 impl Engine {
@@ -47,6 +49,8 @@ impl Engine {
             budget: None,
             pool: None,
             small_bytes: None,
+            csv_header: None,
+            csv_statement: None,
         }
     }
 
@@ -170,6 +174,23 @@ impl EngineBuilder {
         self
     }
 
+    /// Says whether every CSV file's first row is its header: `Some(true)` for yes, `Some(false)`
+    /// for no, and `None` (the default) to decide from the file.
+    pub fn csv_header(mut self, header: Option<bool>) -> Self {
+        self.csv_header = header;
+        self
+    }
+
+    /// Says the one statement this engine will run, so that a large CSV is read for it: a column
+    /// the statement does not name is not typed or built (the answer and the receipt are the
+    /// same), and is read as nulls of type `Null`. Any other statement that reads such a column is
+    /// refused, so open the engine without this for more than the one. A statement that cannot say
+    /// which columns it reads (`SELECT *`, `DESCRIBE`) leaves the file read whole.
+    pub fn csv_statement(mut self, sql: &str) -> Self {
+        self.csv_statement = textfiles::columns_named(sql);
+        self
+    }
+
     /// As [`EngineBuilder::csv_files`], over JSON files.
     pub fn json_files(mut self, paths: &[PathBuf], table: &str) -> Self {
         self.text
@@ -286,7 +307,12 @@ impl EngineBuilder {
         let threads = self.budget.as_ref().map_or(self.threads, |b| b.threads);
         let mut out = Vec::with_capacity(self.text.len());
         for (paths, name, format) in &self.text {
-            let t = textfiles::read_many(paths, name, *format, left, threads)?;
+            let wanted = self
+                .csv_statement
+                .as_deref()
+                .filter(|_| *format == TextFormat::Csv);
+            let t =
+                textfiles::read_many(paths, name, *format, left, threads, self.csv_header, wanted)?;
             left = left.map(|m| m.saturating_sub(t.held));
             out.push(t);
         }
