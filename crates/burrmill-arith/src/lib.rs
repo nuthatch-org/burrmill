@@ -9,7 +9,8 @@
 //!
 //! **One source, two builds.** This file is the crate's root for Cargo. Rattle builds the same
 //! `checked.rs` and `limbs.rs` from `lib.rt`, its own root, which marks the crate `#![total]`, so a
-//! proved build shows that no function here can panic, loop forever or reach undefined behaviour.
+//! passing local Bazel build (CI does not run it) shows that no function here can panic, loop forever
+//! or reach undefined behaviour. The refusal decisions are parity-tested, proofs partial.
 //! Keep the two roots' module lists the same. See the README.
 
 #![no_std]

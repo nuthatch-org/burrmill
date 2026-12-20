@@ -2,5 +2,5 @@
 
 -- The shared sources require that a check in the Rust dialect can't fire: a literal index below an
 -- array's length, or a byte offset below the length that the same function has just checked. The
--- default tactic also checks the refusal branches in limbs_proof.rt; a goal that it leaves is printed by the build, with what is known.
+-- default tactic also runs on the decision branches in limbs_proof.rt (parity-tested, proofs partial); a goal that it leaves is printed by the build, with what is known.
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

@@ -2,7 +2,7 @@
 
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
-# The verified library. It takes this package's src/, specs/ and proofs/ (tests/ is Cargo's).
+# The library that the local Rattle build checks. It takes this package's src/, specs/ and proofs/ (tests/ is Cargo's).
 #
 # `root` is needed because src/ has both lib.rt (Rattle's root) and lib.rs (Cargo's root); without
 # it the rule refuses the package. lib.rt declares the same modules, checked.rs and limbs.rs, which

@@ -8,8 +8,8 @@
 -- `some r` only when the exact integer fits in 64 k bits, and then `r` is that integer; `none` only
 -- when it does not fit. So an operation that meets it can never return a wrapped value.
 --
--- The `.rs` sources can't name these yet: Rattle's Rust dialect holds no contract. Today a proved
--- build shows that the crate is total (README.md). These definitions are the statements that the
+-- The `.rs` sources can't name these yet: Rattle's Rust dialect holds no contract. Today a passing
+-- local build shows that the crate is total (README.md). These definitions are the statements that the
 -- next step proves, once the limb kernel has a `.rt` twin with clauses (README.md, "Next").
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌

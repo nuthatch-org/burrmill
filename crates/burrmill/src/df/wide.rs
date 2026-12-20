@@ -7,7 +7,7 @@
 use arrow::datatypes::i256;
 use burrmill_arith::Limbs;
 
-/// The limbs and their arithmetic are `burrmill-arith`'s, the kernel that Rattle proves total and
+/// The limbs and their arithmetic are `burrmill-arith`'s, the kernel that a local Rattle build checks for totality and
 /// that Cargo builds from the same source; `[u64; N]: Limbs` holds for N from 2 to 5. What is left
 /// here is the bridge to Arrow's `i256` and the text forms.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

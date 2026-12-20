@@ -40,7 +40,7 @@ impl CheckedSumI128 {
     }
 }
 
-/// The arithmetic is `burrmill-arith`'s, the kernel that Rattle proves total; this layer only names
+/// The arithmetic is `burrmill-arith`'s, the kernel that a local Rattle build checks for totality; this layer only names
 /// the refusal.
 pub fn checked_add(a: i128, b: i128, context: &str) -> Result<i128> {
     burrmill_arith::checked_add_i128(a, b).ok_or_else(|| {
