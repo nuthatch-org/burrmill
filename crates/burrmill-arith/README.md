@@ -94,7 +94,8 @@ You need a finished Rattle checkout (its `bootstrap.sh` has built `build/rattle`
 
 ```sh
 cd crates/burrmill-arith
-bazel build //... --override_module=rattle=/path/to/rattle   # builds and proves
+export RATTLE_DIR=/path/to/rattle/rattle  # directory containing MODULE.bazel and build/rattle
+bazel build //... --override_module=rattle="$RATTLE_DIR"
 ```
 
 The build passes only if every goal is closed. Its proof steps are the `Checking the contracts`
@@ -102,9 +103,9 @@ and `Checking the theorem` actions of `//:burrmill_arith` and `//:burrmill_arith
 `bazel clean` they all run again. `bazel run //:burrmill_arith.dev` (same flag) rechecks only what
 changed and prints open goals, and `shed check` validates `Rattle.toml` and the layout, offline.
 
-`MODULE.bazel`, `.bazelrc` and `Rattle.toml` point at one machine's Rattle checkout by absolute
-path, as Rattle's `tests/outside` does with a relative one. `--override_module` takes the place of
-that path for a checkout anywhere else, with no edit.
+Bazel needs the override on each build or run. It reads the checkout directly and ignores
+`Rattle.toml`. For Shed, the manifest uses `../../../rattle/rattle`, assuming sibling Burrmill
+and Rattle repositories. With a different layout, use the Bazel command above.
 
 Two things the Cargo build accepts and Rattle's doesn't, found by the first proved build:
 

@@ -1,0 +1,1 @@
+- Burrmill’s arithmetic proofs can use a local Rattle checkout anywhere via Bazel’s `--override_module` flag.

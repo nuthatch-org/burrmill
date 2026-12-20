@@ -10,7 +10,7 @@ proved = true
 description = "Burrmill's exact integer kernel: checked 64/128-bit arithmetic and 128-320-bit two's complement limbs, proved total"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nuthatch-org/burrmill"
-rattle = { path = "/home/grokbot/rattle-spike/rattle/rattle" }
+rattle = { path = "../../../rattle/rattle" }
 
 [dependencies]
 
