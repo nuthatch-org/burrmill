@@ -1,1 +1,0 @@
-- The exact integer kernel (checked 64- and 128-bit arithmetic, and the 128- to 320-bit limbs behind the exact sums) is its own zero-dependency crate, `burrmill-arith`, built by Cargo and, from the same sources, by Rattle, whose proof shows it cannot panic, loop or reach undefined behaviour. Answers and refusals are unchanged.
