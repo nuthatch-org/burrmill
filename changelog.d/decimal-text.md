@@ -1,1 +1,0 @@
-- A DECIMAL whose scale equals its width writes `.100` for `'0.1'::DECIMAL(3,3)::VARCHAR`, matching DuckDB (#419). Measured pass/refused/wrong/error against the checked-in DuckDB v2.0.1 suite baseline went from 13203/7580/78/2649 to 13204/7580/77/2649 overall and from 2766/1434/19/775 to 2767/1434/18/775 in `types`.

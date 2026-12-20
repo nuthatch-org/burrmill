@@ -12,6 +12,15 @@ entry: a receipt someone kept stops verifying on that release (`tests/receipt_co
 
 Entries are one file per PR in `changelog.d/`; a release folds them in (`changelog.d/README.md`).
 
+## 0.5.11 - 2026-12-20
+
+0.5.10 below was folded and its version bumped but never tagged, so this release is the first tag since 0.5.9 and carries the changes of both.
+A receipt names the release that made it (`burrmill 0.5.11`) and verifies only on that release, so receipts kept from 0.5.9 or earlier do not verify on it.
+
+- The exact integer kernel (checked 64- and 128-bit arithmetic, and the 128- to 320-bit limbs behind the exact sums) is its own zero-dependency crate, `burrmill-arith`, built by Cargo and, from the same sources, by Rattle, whose proof shows it cannot panic, loop or reach undefined behaviour. Answers and refusals are unchanged.
+- A DECIMAL whose scale equals its width writes `.100` for `'0.1'::DECIMAL(3,3)::VARCHAR`, matching DuckDB (#419). Measured pass/refused/wrong/error against the checked-in DuckDB v2.0.1 suite baseline went from 13203/7580/78/2649 to 13204/7580/77/2649 overall and from 2766/1434/19/775 to 2767/1434/18/775 in `types`.
+- Reduce repeated matches in NULL-aware `NOT IN` anti-joins by grouping equal subquery keys once (#622).
+
 ## 0.5.10 - 2026-12-14
 
 - An `EXISTS` or `NOT EXISTS` of another row of the same key, TPC-H Q21's, whose asking side is estimated to fit in memory now builds its hash table on the asking rows and streams the other rows past it, instead of grouping every key's smallest and largest value first. Q21 at SF10 under a 2 GiB budget holds 0.7 GiB of process memory where it held 2.3 GiB, and its process CPU drops from 8.1 s to 6.3 s per run; the answer is unchanged (#433)
