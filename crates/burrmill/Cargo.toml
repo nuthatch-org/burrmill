@@ -184,6 +184,11 @@ path = "tests/df_spilljoin.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_joinmicrobench"
+path = "tests/df_joinmicrobench.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_lambda"
 path = "tests/df_lambda.rs"
 required-features = ["datafusion"]
