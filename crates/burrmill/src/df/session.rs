@@ -530,8 +530,10 @@ impl MiniSession {
             let d = super::dialect::Decode::udf(inner);
             scalar.insert(d.name().to_string(), d);
         }
-        let mark = super::dialect::HugeintMark::udf();
-        scalar.insert(mark.name().to_string(), mark);
+        for bignum in [false, true] {
+            let mark = super::dialect::HugeintMark::udf(bignum);
+            scalar.insert(mark.name().to_string(), mark);
+        }
         if let Some(inner) = scalar.get("to_timestamp").cloned() {
             let t = super::duckfns::ToTimestamp::udf(inner);
             scalar.retain(|_, f| f.name() != "to_timestamp");

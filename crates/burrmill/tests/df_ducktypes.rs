@@ -518,3 +518,36 @@ fn function_edge_cases_answer_or_refuse_as_duckdb() {
         vec![json!({"p": "Ba", "t": "DECIMAL(3,1)", "u": "DECIMAL(4,1)"})]
     );
 }
+
+/// BIGNUM accepts decimal fractions but not the exponent notation HUGEINT accepts
+/// (test/sql/types/bignum/test_bignum_try_cast.test:13).
+#[test]
+fn bignum_text_casts_keep_their_own_syntax_and_range() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT TRY_CAST(v AS BIGNUM)::VARCHAR AS b, TRY_CAST(v AS HUGEINT)::VARCHAR AS h
+        FROM (VALUES (1, '1e+24'), (2, '-.5'), (3, NULL)) t(i,v) ORDER BY i",
+    );
+    assert_eq!(
+        got,
+        vec![
+            json!({"b": null, "h": "1000000000000000000000000"}),
+            json!({"b": "-1", "h": "-1"}),
+            json!({"b": null, "h": null}),
+        ]
+    );
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT TRY_CAST(' 1' AS BIGNUM) AS a, TRY_CAST('1_2' AS VARINT) AS b, '+001.5'::BIGNUM::VARCHAR AS c"
+        ),
+        vec![json!({"a": null, "b": null, "c": "2"})]
+    );
+    assert!(error(&e, "SELECT '1E3'::VARINT").contains("Conversion Error"));
+    let wide = error(
+        &e,
+        "SELECT TRY_CAST('100000000000000000000000000000000000000' AS BIGNUM)",
+    );
+    assert!(wide.contains("BIGNUM past 38 digits"), "{wide}");
+}
