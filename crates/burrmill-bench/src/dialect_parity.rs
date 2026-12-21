@@ -670,7 +670,8 @@ pub fn run() -> anyhow::Result<()> {
 /// on each, `REPEATS` rounds (31 unless set) after `WARMUP` (5), the engines alternating first.
 /// Both return Arrow and nothing is encoded; DuckDB gets Burrmill's thread count. One line per
 /// statement, then the count at or under DuckDB's p50 and the worst ratios. `FRESH=1` gives each run
-/// text of its own, so neither engine reuses a plan.
+/// text of its own, so neither engine reuses a plan. `ANSWERS=1` prints Burrmill's encoded
+/// rows from a separate untimed run for comparisons between builds.
 pub fn latency() -> anyhow::Result<()> {
     let (_tmp, duck, engine) = open()?;
     let threads = burrmill::Limits::default().max_threads;
@@ -678,6 +679,7 @@ pub fn latency() -> anyhow::Result<()> {
     let warmup = crate::env_usize("WARMUP", 5);
     let repeats = crate::env_usize("REPEATS", 31).max(1);
     let fresh = crate::env_flag("FRESH");
+    let answers = crate::env_flag("ANSWERS");
     let only = std::env::var("SQL").ok();
     // Off the bench's runtime: `Engine::sql` blocks on one of its own.
     std::thread::spawn(move || -> anyhow::Result<()> {
@@ -730,9 +732,19 @@ pub fn latency() -> anyhow::Result<()> {
                     d.push(duck);
                 }
             }
-            let (d, b) = (p50(&mut d), p50(&mut b));
+            let (duck50, burr50) = (p50(&mut d), p50(&mut b));
+            let rank = (95 * repeats).div_ceil(100) - 1;
+            let (duck95, burr95) = (d[rank], b[rank]);
+            let (d, b) = (duck50, burr50);
+            if answers {
+                let mut rows = Vec::new();
+                for batch in engine.sql(sql)? {
+                    rows.extend(burrmill::df::encode::rows(&batch)?);
+                }
+                println!("ANSWER\t{}\t{sql}", serde_json::to_string(&rows)?);
+            }
             let ratio = b as f64 / d.max(1) as f64;
-            println!("LAT\tduck_us={d}\tburr_us={b}\tratio={ratio:.2}\trows={n}\t{sql}");
+            println!("LAT\tduck_us={d}\tburr_us={b}\tratio={ratio:.2}\trows={n}\tduck_p95_us={duck95}\tburr_p95_us={burr95}\t{sql}");
             timed.push((ratio, d, b, sql));
         }
         anyhow::ensure!(!timed.is_empty(), "no statement answered by both engines");
