@@ -150,7 +150,7 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             sig: Signature::any(1, Volatility::Immutable),
             precision: *p,
             safe: true,
-            hugeint: true,
+            target: DecimalTarget::Hugeint,
         }));
         return Ok(Transformed::yes(Expr::ScalarFunction(
             ScalarFunction::new_udf(udf, f.args.clone()),
@@ -164,7 +164,7 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
             sig: Signature::any(1, Volatility::Immutable),
             precision: *p,
             safe: true,
-            hugeint: false,
+            target: DecimalTarget::Decimal,
         }));
         return Ok(Transformed::yes(Expr::ScalarFunction(
             ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
@@ -221,7 +221,7 @@ fn fast(e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
         sig: Signature::any(1, Volatility::Immutable),
         precision: *p,
         safe: false,
-        hugeint: false,
+        target: DecimalTarget::Decimal,
     }));
     Ok(Transformed::yes(Expr::ScalarFunction(
         ScalarFunction::new_udf(udf, vec![expr.as_ref().clone()]),
@@ -278,13 +278,30 @@ impl ScalarUDFImpl for FractionOnlyToText {
 
 /// `burrmill_text_to_decimal(x)`: `CAST(x AS DECIMAL(p,0))`, with the common case parsed directly.
 #[derive(Debug, PartialEq, Eq, Hash)]
+enum DecimalTarget {
+    Decimal,
+    Hugeint,
+    Bignum,
+}
+
+pub(super) fn text_to_bignum(expr: &Expr, safe: bool) -> Expr {
+    let udf = Arc::new(ScalarUDF::from(TextToDecimal {
+        sig: Signature::any(1, Volatility::Immutable),
+        precision: 38,
+        safe,
+        target: DecimalTarget::Bignum,
+    }));
+    Expr::ScalarFunction(ScalarFunction::new_udf(udf, vec![expr.clone()]))
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
 struct TextToDecimal {
     sig: Signature,
     precision: u8,
     /// `TRY_CAST`: NULL where `CAST` would refuse.
     safe: bool,
-    /// Written as HUGEINT: what DuckDB's HUGEINT holds past 38 digits refuses rather than reading NULL.
-    hugeint: bool,
+    /// The spelling determines the text grammar and what TRY_CAST can return as NULL.
+    target: DecimalTarget,
 }
 
 /// Text as DuckDB's DECIMAL(p,0) cast reads it, if the value has at most `p` digits.
@@ -317,6 +334,38 @@ fn plain(s: &str, precision: u8) -> Option<i128> {
     Some(if neg { -v } else { v })
 }
 
+/// DuckDB's Bignum::VarcharFormatting accepts an optional sign and a decimal
+/// point. Invalid syntax can give NULL in TRY_CAST, valid values too wide for
+/// our DECIMAL(38,0) must refuse even there.
+fn bignum_text(s: &str) -> Result<Option<i128>> {
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if (whole.is_empty() && fraction.is_empty())
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return Ok(None);
+    }
+    let round = fraction.as_bytes().first().is_some_and(|&d| d >= b'5');
+    let digits = whole.trim_start_matches('0');
+    let magnitude = if digits.is_empty() {
+        Some(0)
+    } else {
+        digits.parse::<i128>().ok()
+    };
+    let Some(value) = magnitude
+        .and_then(|v| v.checked_add(i128::from(round)))
+        .filter(|&v| v < 10i128.pow(38))
+    else {
+        return Err(exec_datafusion_err!(
+            "BIGNUM past 38 digits is not supported: cannot cast to DECIMAL(38,0)"
+        ));
+    };
+    Ok(Some(if s.starts_with('-') { -value } else { value }))
+}
+
 impl ScalarUDFImpl for TextToDecimal {
     fn name(&self) -> &str {
         "burrmill_text_to_decimal"
@@ -339,9 +388,22 @@ impl ScalarUDFImpl for TextToDecimal {
                 out.append_null();
                 return Ok(());
             };
-            match plain(s, self.precision).or_else(|| duck_decimal(s, self.precision)) {
+            let bignum = self.target == DecimalTarget::Bignum;
+            let value = if bignum {
+                bignum_text(s)?
+            } else {
+                plain(s, self.precision).or_else(|| duck_decimal(s, self.precision))
+            };
+            match value {
+                None if bignum && !self.safe => {
+                    return Err(exec_datafusion_err!(
+                        "Conversion Error: Could not convert string '{s}' to BIGNUM"
+                    ));
+                }
                 Some(v) => out.append_value(v),
-                None if self.hugeint && duck_hugeint(s).is_some() => return Err(past_decimal(s)),
+                None if self.target == DecimalTarget::Hugeint && duck_hugeint(s).is_some() => {
+                    return Err(past_decimal(s));
+                }
                 None if self.safe => out.append_null(),
                 None => {
                     return Err(exec_datafusion_err!(

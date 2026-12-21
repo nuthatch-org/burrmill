@@ -1,0 +1,1 @@
+- BIGNUM and VARINT text casts reject exponent notation and report a named refusal for values beyond 38 digits, including in TRY_CAST (#419).

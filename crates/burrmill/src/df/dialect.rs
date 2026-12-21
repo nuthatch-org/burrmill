@@ -4459,21 +4459,23 @@ impl VisitorMut for Rewriter {
                     return ControlFlow::Break(());
                 }
                 // BIGNUM is DECIMAL(38,0) here too, and DuckDB rounds a float to it half to even.
-                let hugeint = match &*data_type {
-                    SqlType::HugeInt => true,
+                let bignum = match &*data_type {
                     SqlType::Custom(name, args) if args.is_empty() => matches!(
                         name.to_string().to_ascii_uppercase().as_str(),
                         "BIGNUM" | "VARINT"
                     ),
                     _ => false,
                 };
+                let hugeint = matches!(data_type, SqlType::HugeInt);
                 if let Some(why) = retype(data_type) {
                     self.refused = Some(why);
                     return ControlFlow::Break(());
                 }
                 // DuckDB rounds a float to HUGEINT half to even, and to DECIMAL(38,0) half away
                 // from zero; both are DECIMAL(38,0) here, so `DuckSemantics` is told which it was.
-                if hugeint {
+                if bignum {
+                    *e = call("burrmill_bignum", vec![e.clone()]);
+                } else if hugeint {
                     *e = call("burrmill_hugeint", vec![e.clone()]);
                 }
             }
@@ -4871,7 +4873,11 @@ fn duck_decimal(e: &Expr, schema: &DFSchema, inputs: &[&LogicalPlan]) -> bool {
     match e {
         Expr::Alias(a) => duck_decimal(&a.expr, schema, inputs),
         Expr::Cast(_) | Expr::TryCast(_) => true,
-        Expr::ScalarFunction(f) if f.func.name() == "burrmill_hugeint" => false,
+        Expr::ScalarFunction(f)
+            if matches!(f.func.name(), "burrmill_hugeint" | "burrmill_bignum") =>
+        {
+            false
+        }
         Expr::ScalarFunction(f) => any(f.args.iter().collect()),
         Expr::AggregateFunction(f) => any(f.params.args.iter().collect()),
         Expr::Negative(x) => duck_decimal(x, schema, inputs),
@@ -5163,6 +5169,7 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
                 | "date_part"
                 | "try"
                 | "burrmill_hugeint"
+                | "burrmill_bignum"
                 | "burrmill_intdiv"
                 | "concat"
                 | "round"
@@ -6183,7 +6190,7 @@ fn cast_to(e: Expr, t: &DataType, schema: &DFSchema) -> DFResult<Expr> {
     Ok(
         if from.is_integer() && matches!(t, DataType::Decimal128(_, 0)) {
             Expr::ScalarFunction(datafusion_expr::expr::ScalarFunction::new_udf(
-                HugeintMark::udf(),
+                HugeintMark::udf(false),
                 vec![cast],
             ))
         } else {
@@ -6888,12 +6895,22 @@ fn hugeint_rounding(
     let Expr::ScalarFunction(f) = &e else {
         return Ok(Transformed::no(e));
     };
-    if f.func.name() != "burrmill_hugeint" {
+    let bignum = f.func.name() == "burrmill_bignum";
+    if !bignum && f.func.name() != "burrmill_hugeint" {
         return Ok(Transformed::no(e));
     }
     let [arg] = f.args.as_slice() else {
-        return plan_err!("burrmill_hugeint takes one argument");
+        return plan_err!("{} takes one argument", f.func.name());
     };
+    if bignum
+        && let Expr::Cast(Cast { expr, .. }) | Expr::TryCast(TryCast { expr, .. }) = arg
+        && is_text(&expr.get_type(schema)?)
+    {
+        return Ok(Transformed::yes(super::fastcast::text_to_bignum(
+            expr,
+            matches!(arg, Expr::TryCast(_)),
+        )));
+    }
     let rounded = |inner: &Expr| {
         Box::new(Expr::ScalarFunction(
             datafusion_expr::expr::ScalarFunction::new_udf(Arc::clone(round), vec![inner.clone()]),
@@ -6948,12 +6965,14 @@ fn hugeint_null_test(e: Expr) -> DFResult<Transformed<Expr>> {
 /// Marks a cast written as HUGEINT until [`hugeint_rounding`] takes it off; returns its argument.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct HugeintMark {
+    bignum: bool,
     sig: Signature,
 }
 
 impl HugeintMark {
-    pub fn udf() -> Arc<ScalarUDF> {
+    pub fn udf(bignum: bool) -> Arc<ScalarUDF> {
         Arc::new(ScalarUDF::from(Self {
+            bignum,
             sig: Signature::user_defined(Volatility::Immutable),
         }))
     }
@@ -6961,7 +6980,11 @@ impl HugeintMark {
 
 impl ScalarUDFImpl for HugeintMark {
     fn name(&self) -> &str {
-        "burrmill_hugeint"
+        if self.bignum {
+            "burrmill_bignum"
+        } else {
+            "burrmill_hugeint"
+        }
     }
     fn signature(&self) -> &Signature {
         &self.sig
