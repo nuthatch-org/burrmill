@@ -1897,7 +1897,7 @@ pub const DUCKDB_SPELLINGS: &[&str] = &[
 /// aggregates `first` and `last`, which are `first_value` and `last_value`, NULLs included.
 /// DuckDB types an integer literal by its size: `typeof(-128)` is `INTEGER` and only a magnitude past
 /// 2147483647 is `BIGINT`, where every literal here is 64 bits wide. Said for the literal in
-/// `typeof` alone, as a cast it names; every other use of a literal keeps its width.
+/// `typeof` alone, including integer lists on either side of `||`.
 fn typeof_literal(f: &mut sq::Function) {
     fn small(e: &SqlExpr) -> bool {
         match e {
@@ -1912,17 +1912,36 @@ fn typeof_literal(f: &mut sq::Function) {
             _ => false,
         }
     }
+    fn narrow(a: &mut SqlExpr) {
+        if small(a) {
+            *a = SqlExpr::Cast {
+                kind: sq::CastKind::Cast,
+                expr: Box::new(a.clone()),
+                data_type: SqlType::Int(None),
+                array: false,
+                format: None,
+            };
+        }
+    }
+    fn list(e: &mut SqlExpr) {
+        match e {
+            SqlExpr::BinaryOp {
+                left,
+                op: BinaryOperator::StringConcat,
+                right,
+            } => {
+                list(left);
+                list(right);
+            }
+            SqlExpr::Array(a) if a.elem.iter().all(small) => a.elem.iter_mut().for_each(narrow),
+            _ => {}
+        }
+    }
     if let sq::FunctionArguments::List(l) = &mut f.args
         && let [sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(a))] = l.args.as_mut_slice()
-        && small(a)
     {
-        *a = SqlExpr::Cast {
-            kind: sq::CastKind::Cast,
-            expr: Box::new(a.clone()),
-            data_type: SqlType::Int(None),
-            array: false,
-            format: None,
-        };
+        narrow(a);
+        list(a);
     }
 }
 
@@ -1966,6 +1985,23 @@ fn rename_function(f: &mut sq::Function) {
             "burrmill_cardinality"
         };
         f.name = sq::ObjectName::from(vec![sq::Ident::new(to)]);
+        return;
+    }
+    // Unlike ||, list_concat skips NULL lists. An untyped NULL otherwise binds as a
+    // scalar BIGINT beside integer lists. Keep typed NULLs for element type coercion.
+    if matches!(
+        lower.as_str(),
+        "list_concat" | "array_concat" | "array_cat" | "list_cat"
+    ) && let sq::FunctionArguments::List(l) = &mut f.args
+    {
+        let bare_null = |arg: &sq::FunctionArg| {
+            matches!(arg,
+            sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(SqlExpr::Value(v)))
+                if matches!(v.value, sq::Value::Null))
+        };
+        if !l.args.iter().all(bare_null) {
+            l.args.retain(|arg| !bare_null(arg));
+        }
         return;
     }
     if lower == "typeof" {
