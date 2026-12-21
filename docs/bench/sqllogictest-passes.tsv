@@ -3117,6 +3117,8 @@ test/sql/function/generic/null_constant_return_type.test	13
 test/sql/function/generic/null_constant_return_type.test	20
 test/sql/function/generic/null_constant_return_type.test	34
 test/sql/function/generic/null_constant_return_type.test	40
+test/sql/function/generic/null_constant_return_type.test	45
+test/sql/function/generic/null_constant_return_type.test	50
 test/sql/function/generic/test_barrier.test	32
 test/sql/function/generic/test_barrier.test	35
 test/sql/function/generic/test_barrier.test	38
@@ -3555,6 +3557,8 @@ test/sql/function/list/lambdas/reduce_captured_columns.test	51
 test/sql/function/list/lambdas/reduce_try_empty.test	15
 test/sql/function/list/list_concat.test	6
 test/sql/function/list/list_concat.test	11
+test/sql/function/list/list_concat.test	16
+test/sql/function/list/list_concat.test	21
 test/sql/function/list/list_concat.test	26
 test/sql/function/list/list_concat.test	31
 test/sql/function/list/list_concat.test	36
@@ -3572,6 +3576,8 @@ test/sql/function/list/list_concat.test	111
 test/sql/function/list/list_concat.test	116
 test/sql/function/list/list_concat.test	121
 test/sql/function/list/list_concat.test	126
+test/sql/function/list/list_concat.test	131
+test/sql/function/list/list_concat.test	136
 test/sql/function/list/list_concat.test	142
 test/sql/function/list/list_concat.test	147
 test/sql/function/list/list_concat.test	152
