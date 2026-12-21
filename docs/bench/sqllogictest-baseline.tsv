@@ -6,7 +6,7 @@ aggregate	888	916	1	66	1657
 alter	170	16	0	2	1448
 attach	2	4	0	0	1657
 binder	165	29	8	78	172
-cast	391	252	0	95	319
+cast	392	252	0	94	319
 catalog	206	71	0	14	3613
 collate	38	117	0	10	396
 conjunction	44	0	0	0	1
@@ -24,7 +24,7 @@ explain	17	2	0	0	154
 export	4	0	0	0	337
 extensions	0	1	0	0	232
 filter	122	20	0	11	280
-function	2407	2184	9	280	4710
+function	2407	2185	9	279	4710
 generated_columns	21	15	0	0	254
 index	333	2	0	9	1604
 insert	47	0	0	0	116
@@ -68,7 +68,7 @@ tpcds	0	0	0	0	50
 tpch	0	0	0	0	51
 transactions	41	2	0	0	1194
 trigger	50	0	0	0	1639
-types	2767	1434	18	775	3431
+types	2780	1475	17	722	3431
 unnest	2	0	0	0	0
 update	85	4	0	0	564
 upsert	80	1	0	6	497

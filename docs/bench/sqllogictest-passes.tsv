@@ -1237,6 +1237,7 @@ test/sql/cast/boolean_autocast.test	133
 test/sql/cast/boolean_autocast.test	137
 test/sql/cast/boolean_to_decimal_cast.test	27
 test/sql/cast/boolean_to_decimal_cast.test	53
+test/sql/cast/cast_error_logical_types.test	10
 test/sql/cast/cast_sign_only_whitespace.test	5
 test/sql/cast/cast_sign_only_whitespace.test	10
 test/sql/cast/cast_sign_only_whitespace.test	22
@@ -9992,6 +9993,7 @@ test/sql/types/bignum/test_bignum_to_integral_cast.test	10
 test/sql/types/bignum/test_bignum_to_integral_cast.test	25
 test/sql/types/bignum/test_bignum_to_integral_cast.test	92
 test/sql/types/bignum/test_bignum_try_cast.test	8
+test/sql/types/bignum/test_bignum_try_cast.test	13
 test/sql/types/bignum/test_bignum_try_cast.test	18
 test/sql/types/bignum/test_bignum_try_cast.test	23
 test/sql/types/bignum/test_bignum_try_cast.test	28
@@ -10000,6 +10002,9 @@ test/sql/types/bignum/test_bignum_try_cast.test	38
 test/sql/types/bignum/test_bignum_try_cast.test	43
 test/sql/types/bignum/test_bignum_try_cast.test	48
 test/sql/types/bignum/test_bignum_try_cast.test	53
+test/sql/types/bignum/test_bignum_varchar_invalid.test	6
+test/sql/types/bignum/test_bignum_varchar_invalid.test	11
+test/sql/types/bignum/test_bignum_varchar_invalid.test	16
 test/sql/types/bignum/test_bignum_varchar_invalid.test	21
 test/sql/types/bignum/test_bignum_varchar_large.test	5
 test/sql/types/bignum/test_double_bignum.test	27
@@ -10040,6 +10045,8 @@ test/sql/types/bignum/test_varchar_bignum_conversion.test	58
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	5
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	10
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	16
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	21
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	27
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	33
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	38
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	43
@@ -10053,11 +10060,18 @@ test/sql/types/bignum/test_varchar_bignum_unhappy.test	78
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	83
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	88
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	93
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	98
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	103
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	108
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	113
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	118
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	123
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	128
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	133
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	139
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	144
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	149
+test/sql/types/bignum/test_varchar_bignum_unhappy.test	154
 test/sql/types/bignum/test_varchar_bignum_unhappy.test	159
 test/sql/types/bit/test_hex_to_bit.test	5
 test/sql/types/bit/test_hex_to_bit.test	8
