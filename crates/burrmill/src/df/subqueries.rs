@@ -912,6 +912,31 @@ fn with_nulls(e: &Expr) -> Option<Expr> {
     })
 }
 
+/// For a plain SELECT over a nonempty VALUES relation, the membership test
+/// need not run a separate scalar subquery just to distinguish empty from NULL.
+fn nonempty_values(s: &Select) -> bool {
+    let [from] = s.from.as_slice() else {
+        return false;
+    };
+    let TableFactor::Derived {
+        subquery,
+        sample: None,
+        ..
+    } = &from.relation
+    else {
+        return false;
+    };
+    from.joins.is_empty()
+        && s.selection.is_none()
+        && s.prewhere.is_none()
+        && s.lateral_views.is_empty()
+        && s.connect_by.is_empty()
+        && subquery.limit_clause.is_none()
+        && subquery.fetch.is_none()
+        && subquery.pipe_operators.is_empty()
+        && matches!(subquery.body.as_ref(), SetExpr::Values(v) if !v.rows.is_empty())
+}
+
 fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
     use sq::BinaryOperator::{Eq, Gt};
     match x {
@@ -948,7 +973,13 @@ fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
                     .into(),
                 )
             };
-            let all = count(subquery, None);
+            let mut conditions = Vec::with_capacity(4);
+            if !nonempty_values(s) || !subquery.pipe_operators.is_empty() {
+                conditions.push(sq::CaseWhen {
+                    condition: cmp(count(subquery, None), Eq, 0),
+                    result: lit(Some(false)),
+                });
+            }
             let matched = count(
                 subquery,
                 Some(Expr::BinaryOp {
@@ -958,28 +989,25 @@ fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
                 }),
             );
             let nulls = count(subquery, Some(Expr::IsNull(Box::new(y))));
+            conditions.extend([
+                sq::CaseWhen {
+                    condition: Expr::IsNull(Box::new(x)),
+                    result: lit(None),
+                },
+                sq::CaseWhen {
+                    condition: cmp(matched, Gt, 0),
+                    result: lit(Some(true)),
+                },
+                sq::CaseWhen {
+                    condition: cmp(nulls, Gt, 0),
+                    result: lit(None),
+                },
+            ]);
             let case = Expr::Case {
                 case_token: sq::helpers::attached_token::AttachedToken::empty(),
                 end_token: sq::helpers::attached_token::AttachedToken::empty(),
                 operand: None,
-                conditions: vec![
-                    sq::CaseWhen {
-                        condition: cmp(all, Eq, 0),
-                        result: lit(Some(false)),
-                    },
-                    sq::CaseWhen {
-                        condition: Expr::IsNull(Box::new(x)),
-                        result: lit(None),
-                    },
-                    sq::CaseWhen {
-                        condition: cmp(matched, Gt, 0),
-                        result: lit(Some(true)),
-                    },
-                    sq::CaseWhen {
-                        condition: cmp(nulls, Gt, 0),
-                        result: lit(None),
-                    },
-                ],
+                conditions,
                 else_result: Some(Box::new(lit(Some(false)))),
             };
             Some(if *negated {

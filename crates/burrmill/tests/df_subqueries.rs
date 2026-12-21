@@ -79,3 +79,21 @@ fn a_lookup_finding_two_rows_fails_as_duckdb_does() {
         "{e}"
     );
 }
+
+#[test]
+fn null_membership_distinguishes_nonempty_values_from_empty_inputs() {
+    assert_eq!(
+        rows(
+            "SELECT x IN (SELECT y FROM (VALUES (1), (NULL)) s(y)) AS hit, \
+             x NOT IN (SELECT y FROM (VALUES (1)) s(y)) AS miss, \
+             x IN (SELECT y FROM (VALUES (1)) s(y) WHERE false) AS filtered, \
+             x NOT IN (SELECT y FROM (VALUES (1) LIMIT 0) s(y)) AS limited \
+             FROM (VALUES (1), (2), (NULL)) t(x) ORDER BY x"
+        ),
+        vec![
+            json!({"hit": true, "miss": false, "filtered": false, "limited": true}),
+            json!({"hit": null, "miss": true, "filtered": false, "limited": true}),
+            json!({"hit": null, "miss": null, "filtered": false, "limited": true}),
+        ]
+    );
+}

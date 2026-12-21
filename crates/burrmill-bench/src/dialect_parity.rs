@@ -737,11 +737,22 @@ pub fn latency() -> anyhow::Result<()> {
             let (duck95, burr95) = (d[rank], b[rank]);
             let (d, b) = (duck50, burr50);
             if answers {
+                // Keep duplicate column names and distinguish NULL from the empty string.
+                let batches = engine.sql(sql)?;
+                let fields = batches.first().map(|b| b.schema().fields().iter().map(|f| (f.name().clone(), f.data_type().to_string())).collect::<Vec<_>>());
                 let mut rows = Vec::new();
-                for batch in engine.sql(sql)? {
-                    rows.extend(burrmill::df::encode::rows(&batch)?);
+                for batch in batches {
+                    for i in 0..batch.num_rows() {
+                        let mut row = Vec::new();
+                        for c in batch.columns() {
+                            row.push(c.is_valid(i)
+                                .then(|| arrow::util::display::array_value_to_string(c, i))
+                                .transpose()?);
+                        }
+                        rows.push(row);
+                    }
                 }
-                println!("ANSWER\t{}\t{sql}", serde_json::to_string(&rows)?);
+                println!("ANSWER\t{}\t{sql}", serde_json::to_string(&(fields, rows))?);
             }
             let ratio = b as f64 / d.max(1) as f64;
             println!("LAT\tduck_us={d}\tburr_us={b}\tratio={ratio:.2}\trows={n}\tduck_p95_us={duck95}\tburr_p95_us={burr95}\t{sql}");

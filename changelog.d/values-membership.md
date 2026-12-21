@@ -1,0 +1,1 @@
+- Skip the empty-set count for projected IN and NOT IN over unfiltered, nonempty VALUES inputs (#348).
