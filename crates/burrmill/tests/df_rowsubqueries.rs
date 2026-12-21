@@ -257,3 +257,18 @@ fn a_bare_outer_name_in_a_correlated_row_subquery_is_not_answered_wrongly() {
                  SELECT id FROM o WHERE (a, 5) IN (SELECT i.a, i.b FROM i WHERE i.oid = o.id)");
     assert!(r.is_err(), "{r:?}");
 }
+
+#[test]
+fn correlated_not_in_with_one_tuple_column_matches_null_fields() {
+    let rows = run(
+        "SELECT a FROM (VALUES (1,NULL,1),(2,3,2),(3,NULL,3),(4,NULL,NULL)) t(a,b,c)
+         WHERE (a,b) NOT IN (
+             SELECT (x,y) FROM (VALUES (1,NULL,1),(2,NULL,2)) r(x,y,k) WHERE k=c
+         ) ORDER BY a",
+    )
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![json!({"a": 2}), json!({"a": 3}), json!({"a": 4})]
+    );
+}

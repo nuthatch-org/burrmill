@@ -1,0 +1,1 @@
+- Correlated `NOT IN` filters over a single tuple column now handle NULL fields and empty groups (#422).
