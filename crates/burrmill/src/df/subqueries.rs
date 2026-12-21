@@ -912,29 +912,52 @@ fn with_nulls(e: &Expr) -> Option<Expr> {
     })
 }
 
-/// For a plain SELECT over a nonempty VALUES relation, the membership test
-/// need not run a separate scalar subquery just to distinguish empty from NULL.
-fn nonempty_values(s: &Select) -> bool {
-    let [from] = s.from.as_slice() else {
-        return false;
+/// A direct projection of a nonempty column of integer literals and NULLs.
+/// The match count still binds the column and applies the usual equality coercions.
+/// Only the two counts independent of the outer row can be answered here.
+fn literal_nulls(s: &Select, y: &Expr) -> Option<bool> {
+    let ([from], Expr::Identifier(name)) = (s.from.as_slice(), y) else {
+        return None;
     };
     let TableFactor::Derived {
         subquery,
+        alias: Some(alias),
         sample: None,
         ..
     } = &from.relation
     else {
-        return false;
+        return None;
     };
-    from.joins.is_empty()
-        && s.selection.is_none()
-        && s.prewhere.is_none()
-        && s.lateral_views.is_empty()
-        && s.connect_by.is_empty()
-        && subquery.limit_clause.is_none()
-        && subquery.fetch.is_none()
-        && subquery.pipe_operators.is_empty()
-        && matches!(subquery.body.as_ref(), SetExpr::Values(v) if !v.rows.is_empty())
+    let ([column], SetExpr::Values(values)) = (alias.columns.as_slice(), subquery.body.as_ref())
+    else {
+        return None;
+    };
+    if column.name.value != name.value
+        || column.data_type.is_some()
+        || !from.joins.is_empty()
+        || s.selection.is_some()
+        || s.prewhere.is_some()
+        || !s.lateral_views.is_empty()
+        || !s.connect_by.is_empty()
+        || subquery.limit_clause.is_some()
+        || subquery.fetch.is_some()
+        || !subquery.pipe_operators.is_empty()
+        || values.rows.is_empty()
+    {
+        return None;
+    }
+    let mut nulls = false;
+    for row in &values.rows {
+        let [Expr::Value(v)] = row.as_slice() else {
+            return None;
+        };
+        match &v.value {
+            sq::Value::Null => nulls = true,
+            sq::Value::Number(n, false) if n.parse::<i64>().is_ok() => {}
+            _ => return None,
+        }
+    }
+    Some(nulls)
 }
 
 fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
@@ -963,6 +986,11 @@ fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
             if !movable(&expr, s) {
                 return None;
             }
+            let known_nulls = subquery
+                .pipe_operators
+                .is_empty()
+                .then(|| literal_nulls(s, y))
+                .flatten();
             let (x, y) = (nested(expr), nested(y.clone()));
             let lit = |b: Option<bool>| {
                 Expr::Value(
@@ -974,7 +1002,7 @@ fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
                 )
             };
             let mut conditions = Vec::with_capacity(4);
-            if !nonempty_values(s) || !subquery.pipe_operators.is_empty() {
+            if known_nulls.is_none() {
                 conditions.push(sq::CaseWhen {
                     condition: cmp(count(subquery, None), Eq, 0),
                     result: lit(Some(false)),
@@ -988,7 +1016,6 @@ fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
                     right: Box::new(x.clone()),
                 }),
             );
-            let nulls = count(subquery, Some(Expr::IsNull(Box::new(y))));
             conditions.extend([
                 sq::CaseWhen {
                     condition: Expr::IsNull(Box::new(x)),
@@ -998,17 +1025,23 @@ fn as_counts(x: &Expr, outer: &Outer) -> Option<Expr> {
                     condition: cmp(matched, Gt, 0),
                     result: lit(Some(true)),
                 },
-                sq::CaseWhen {
-                    condition: cmp(nulls, Gt, 0),
-                    result: lit(None),
-                },
             ]);
+            if known_nulls.is_none() {
+                conditions.push(sq::CaseWhen {
+                    condition: cmp(count(subquery, Some(Expr::IsNull(Box::new(y)))), Gt, 0),
+                    result: lit(None),
+                });
+            }
             let case = Expr::Case {
                 case_token: sq::helpers::attached_token::AttachedToken::empty(),
                 end_token: sq::helpers::attached_token::AttachedToken::empty(),
                 operand: None,
                 conditions,
-                else_result: Some(Box::new(lit(Some(false)))),
+                else_result: Some(Box::new(lit(if known_nulls == Some(true) {
+                    None
+                } else {
+                    Some(false)
+                }))),
             };
             Some(if *negated {
                 Expr::UnaryOp {

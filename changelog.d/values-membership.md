@@ -1,1 +1,1 @@
-- Skip the empty-set count for projected IN and NOT IN over unfiltered, nonempty VALUES inputs (#348).
+- Skip the empty-set and NULL counts for projected IN and NOT IN over unfiltered, nonempty integer literal VALUES inputs (#348).
