@@ -146,6 +146,7 @@ test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	84
 test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	88
 test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	93
 test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	97
+test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	101
 test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	106
 test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	110
 test/sql/aggregate/aggregates/test_aggregate_types_scalar.test	119
@@ -193,6 +194,7 @@ test/sql/aggregate/aggregates/test_arg_min_max_null.test	97
 test/sql/aggregate/aggregates/test_arg_min_max_null.test	100
 test/sql/aggregate/aggregates/test_arg_min_max_null.test	134
 test/sql/aggregate/aggregates/test_arg_min_max_null.test	137
+test/sql/aggregate/aggregates/test_avg.test	6
 test/sql/aggregate/aggregates/test_avg.test	12
 test/sql/aggregate/aggregates/test_avg.test	18
 test/sql/aggregate/aggregates/test_binned_histogram.test	5
@@ -437,6 +439,7 @@ test/sql/aggregate/aggregates/test_ordered_aggregates.test	185
 test/sql/aggregate/aggregates/test_ordered_aggregates.test	189
 test/sql/aggregate/aggregates/test_ordered_aggregates.test	197
 test/sql/aggregate/aggregates/test_ordered_aggregates.test	202
+test/sql/aggregate/aggregates/test_ordered_aggregates.test	214
 test/sql/aggregate/aggregates/test_product.test	6
 test/sql/aggregate/aggregates/test_product.test	20
 test/sql/aggregate/aggregates/test_product.test	24
