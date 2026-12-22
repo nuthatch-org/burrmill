@@ -117,6 +117,9 @@ fn cast(p: &LogicalPlan) -> bool {
 }
 
 /// `rule`, gated, where what it acts on can be read off a node; any other rule as it was.
+///
+/// `values_floats` stays as it was: its plain walk is the first to copy the nodes the plan shares
+/// with the caller's, and the walks after it were written against a plan of its own.
 pub(super) fn analyzer(rule: Analyzing) -> Analyzing {
     let trigger: fn(&LogicalPlan) -> bool = match rule.name() {
         "nullable_subqueries"
@@ -132,7 +135,6 @@ pub(super) fn analyzer(rule: Analyzing) -> Analyzing {
             aggregate
         }
         "top_per_group" | "partition_extreme" => filter,
-        "values_floats" => |p| matches!(p, LogicalPlan::Values(_)),
         "recursive_types" => |p| matches!(p, LogicalPlan::RecursiveQuery(_)),
         "checked_shifts" => |p| {
             super::dag::holds(p, |e| {

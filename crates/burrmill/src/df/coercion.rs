@@ -100,7 +100,10 @@ fn coerce(external: &DFSchema, plan: LogicalPlan, below: bool) -> Result<Transfo
         schema.merge(&source);
     }
     schema.merge(external);
+    // Reported below: a shared node keeps what it was unless the walk says it changed.
+    let mut recast = false;
     let plan = if let LogicalPlan::Filter(mut filter) = plan {
+        recast = filter.predicate.get_type(&schema)? != arrow::datatypes::DataType::Boolean;
         filter.predicate = filter
             .predicate
             .cast_to(&arrow::datatypes::DataType::Boolean, &schema)?;
@@ -118,7 +121,7 @@ fn coerce(external: &DFSchema, plan: LogicalPlan, below: bool) -> Result<Transfo
     .map_data(|p| rewrite.coerce_plan(p))?
     .map_data(|p| p.recompute_schema())
     .map(|t| {
-        let changed = t.transformed || rebuilt || *t.data.schema() != before;
+        let changed = t.transformed || rebuilt || recast || *t.data.schema() != before;
         Transformed::new_transformed(t.data, changed)
     })
 }
@@ -155,5 +158,29 @@ fn stop(found: bool) -> TreeNodeRecursion {
     match found {
         true => TreeNodeRecursion::Stop,
         false => TreeNodeRecursion::Continue,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::datatypes::DataType;
+    use datafusion_common::ScalarValue;
+    use datafusion_expr::{Expr, ExprSchemable, LogicalPlanBuilder, lit};
+
+    #[test]
+    fn a_shared_filter_keeps_its_recast_predicate() -> Result<()> {
+        let plan = LogicalPlanBuilder::empty(true)
+            .filter(Expr::Literal(ScalarValue::Null, None))
+            .and_then(|b| b.project(vec![lit(1)]))
+            .and_then(|b| b.build());
+        let plan = plan?;
+        // The clone shares the filter, as the caller's plan does in a session.
+        let analyzed = Coercion.analyze(plan.clone(), &ConfigOptions::default())?;
+        let LogicalPlan::Filter(f) = analyzed.inputs()[0] else {
+            panic!("no filter in {analyzed}");
+        };
+        assert_eq!(f.predicate.get_type(f.input.schema())?, DataType::Boolean);
+        Ok(())
     }
 }

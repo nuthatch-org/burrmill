@@ -8,9 +8,14 @@ Newest first. One entry per RFC-0044 slice.
 
 A walk that changes nothing still moves and rebuilds every node, and most analyzer rules act on one
 kind of node or expression. `df/gate.rs` now reads for it first (a scalar subquery, an aggregate, a
-filter, a cast, `VALUES`, a recursive query, a shift) and passes the plan over where there is none.
+filter, a cast, a recursive query, a shift) and passes the plan over where there is none.
 A plan holding an extension node, as shared definitions are, is never passed over. A debug build
 runs each skipped rule anyway and asserts the plan came back equal, so the tests check the triggers.
+
+That check cannot see node sharing, and the sqllogictest ratchet did: `SELECT 1 WHERE NULL` was
+refused. `coercion` cast a filter's NULL predicate without reporting the node changed, so on a node
+shared with the caller's plan the walk dropped the cast; `values_floats` had copied every node first.
+`coercion` now reports it, and `values_floats` is left ungated.
 
 `FRESH=1 REPEATS=15 burrmill-bench dialect-latency`, 316 statements, cores 16-23 of a shared 32-core
 box at load 9-17, eight rounds of `main` (85dc29e) and this change run alternately:
