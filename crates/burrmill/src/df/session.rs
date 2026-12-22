@@ -801,6 +801,9 @@ impl MiniSession {
                     Arc::new(super::nullsub::NullableGroupingSets::default()),
                     // After coercion, so the constant is the cast's type; before the optimizer.
                     Arc::new(super::trycast::OpaqueTryCasts::default()),
+                    // After every rule that reads a checked sum over its aggregate, and the type
+                    // checks, which are of the statement as written.
+                    Arc::new(super::shiftedsums::ShiftedSums::default()),
                     // Last of the rewrites, so the orders it completes are the plan's own.
                     Arc::new(super::deterministic::Deterministic(Arc::clone(
                         &deterministic,

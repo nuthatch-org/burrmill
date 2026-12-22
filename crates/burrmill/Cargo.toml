@@ -319,6 +319,11 @@ path = "tests/df_progressive.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_shiftedsums"
+path = "tests/df_shiftedsums.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_grouptotal"
 path = "tests/df_grouptotal.rs"
 required-features = ["datafusion"]
