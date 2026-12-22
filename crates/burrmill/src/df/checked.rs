@@ -11,6 +11,7 @@ use arrow::array::{
     Array, ArrayRef, AsArray, BooleanArray, Decimal128Array, Decimal128Builder, Decimal256Builder,
     FixedSizeBinaryArray, FixedSizeBinaryBuilder, StringBuilder, UInt64Array,
 };
+use arrow::buffer::NullBuffer;
 use arrow::compute::kernels::numeric;
 use arrow::compute::{CastOptions, cast_with_options};
 use arrow::datatypes::{
@@ -487,6 +488,28 @@ where
         }
     }
 
+    /// `update_batch` with one group over 64-bit integers: the batch is summed into one `i128`,
+    /// which it cannot leave, with no group index per row. ClickBench Q30's ninety sums spent about
+    /// half their CPU building those indices and adding through them (#385). `None` for any other
+    /// input.
+    fn update_one(&mut self, a: &ArrayRef) -> Option<Result<()>> {
+        fn total<T: Copy + Into<i128>>(values: &[T], nulls: Option<&NullBuffer>) -> i128 {
+            let sum = |vs: &[T]| vs.iter().map(|&v| v.into()).sum::<i128>();
+            match nulls {
+                None => sum(values),
+                Some(n) => n.valid_slices().map(|(s, e)| sum(&values[s..e])).sum(),
+            }
+        }
+        let t = match a.data_type() {
+            DataType::Int64 => total(a.as_primitive::<Int64Type>().values(), a.nulls()),
+            DataType::UInt64 => total(a.as_primitive::<UInt64Type>().values(), a.nulls()),
+            _ => return None,
+        };
+        self.grow(1);
+        let count = (a.len() - a.null_count()) as u64;
+        Some(self.fold(0, Wide::from_i128(t), count))
+    }
+
     fn finish_one(&self, sum: Wide<N>, count: u64) -> Result<Wide<N>> {
         match self.spec.mode {
             Mode::Sum | Mode::SumText => Ok(sum),
@@ -711,6 +734,9 @@ where
     [u64; N]: Limbs,
 {
     fn update_batch(&mut self, values: &[ArrayRef]) -> Result<()> {
+        if let Some(r) = self.0.update_one(&values[0]) {
+            return r;
+        }
         let idx = vec![0usize; values[0].len()];
         self.0.update_batch(values, &idx, None, 1)
     }
@@ -1438,6 +1464,36 @@ mod tests {
 
     fn lit(v: i128, p: u8, s: i8) -> ColumnarValue {
         ColumnarValue::Scalar(ScalarValue::Decimal128(Some(v), p, s))
+    }
+
+    #[test]
+    fn a_one_group_sum_matches_the_grouped_fold() {
+        fn check(a: ArrayRef) {
+            let groups = || {
+                Groups::<2>::new(Spec {
+                    mode: Mode::Sum,
+                    name: "checked_sum",
+                    in_ty: a.data_type().clone(),
+                    out_ty: DataType::Decimal128(38, 0),
+                    lenient: false,
+                    hex: false,
+                })
+            };
+            let (mut one, mut many) = (groups(), groups());
+            // Twice, so a batch adds to a total already there.
+            for _ in 0..2 {
+                one.update_one(&a).unwrap().unwrap();
+                many.update_batch(std::slice::from_ref(&a), &vec![0; a.len()], None, 1)
+                    .unwrap();
+            }
+            assert_eq!((one.sums, one.counts), (many.sums, many.counts), "{a:?}");
+        }
+        let signed = Int64Array::from(vec![Some(i64::MAX), None, Some(i64::MAX), Some(-7), None]);
+        check(Arc::new(signed.slice(1, 4)));
+        check(Arc::new(signed));
+        check(Arc::new(Int64Array::from(vec![i64::MIN; 9])));
+        check(Arc::new(Int64Array::from(vec![None::<i64>; 3])));
+        check(Arc::new(arrow::array::UInt64Array::from(vec![u64::MAX; 9])));
     }
 
     /// Arrow's checked kernel and the precision check, as `CheckedBinary` ran every batch before.
