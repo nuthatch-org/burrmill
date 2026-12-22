@@ -48,6 +48,7 @@ impl Cells for Vec<String> {
 /// How a column's non-empty cells read under one locale. Everything type choice needs, as counts
 /// that add: a decimal's precision is kept as which digit counts occur at each scale.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Tally {
     non_empty: u64,
     bools: u64,
@@ -97,6 +98,26 @@ impl Tally {
             Kind::Timestamp(_) => self.stamps += 1,
             Kind::Text => {}
         }
+        self.non_empty += 1;
+    }
+
+    /// As [`Tally::add`] of the `kind` that `number` reads as.
+    fn add_plain(&mut self, kind: Kind, number: &Plain) {
+        let scale = match kind {
+            Kind::Decimal { scale, .. } => {
+                self.decs += 1;
+                self.scale = self.scale.max(scale);
+                scale
+            }
+            _ => {
+                self.ints += 1;
+                0
+            }
+        };
+        if number.value != 0 {
+            self.digits[scale as usize] |= 1 << number.digit_count();
+        }
+        self.zero_led |= number.zero_led;
         self.non_empty += 1;
     }
 
@@ -189,22 +210,48 @@ pub(crate) struct ColumnTally {
 }
 
 impl ColumnTally {
-    /// Counts `raw`, and says what it reads as under the point and the comma locale.
-    fn observe(&mut self, raw: &str) -> (Kind, Kind) {
+    /// Counts `raw`, and says what it reads as under `locale`.
+    fn observe(&mut self, raw: &str, locale: Locale) -> Kind {
         self.bytes += raw.len() as u64;
         let cell = trim(raw);
         if cell.is_empty() {
-            return (Kind::Empty, Kind::Empty);
+            return Kind::Empty;
         }
-        if !cell.bytes().any(|b| b == b'.' || b == b',') {
-            // No mark: the locale cannot change what it reads as.
-            let kind = classify_trimmed(cell, Locale::Point);
+        if !number_led(cell) {
+            // Neither a number nor a date under either locale, whatever marks it holds.
+            let kind = classify_fixed(cell).unwrap_or(Kind::Text);
             self.shared.add(kind, cell);
-            return (kind, kind);
+            return kind;
+        }
+        if let Some(number) = Plain::read(cell) {
+            let point = number.point();
+            if number.scale == 0 {
+                self.shared.add_plain(point, &number);
+                return point;
+            }
+            let comma = number.comma();
+            self.votes.count(true, comma.is_some());
+            self.point.add_plain(point, &number);
+            match comma {
+                Some(kind) => self.comma.add_plain(kind, &number),
+                None => self.comma.add(Kind::Text, cell),
+            }
+            return match locale {
+                Locale::Point => point,
+                Locale::Comma => comma.unwrap_or(Kind::Text),
+            };
+        }
+        if !has_mark(cell) {
+            // No mark: the locale cannot change what it reads as, and no number is a date.
+            let kind = parse_long_way(cell, Locale::Point)
+                .or_else(|| classify_fixed(cell))
+                .unwrap_or(Kind::Text);
+            self.shared.add(kind, cell);
+            return kind;
         }
         // A cell votes only for a mark it can be read under alone: `1,5` and `1.234,56` say comma,
         // `1.234` and `1,234` say nothing, and `items 1,2,3` is not a number at all.
-        let point = parse_number(cell, Locale::Point);
+        let point = parse_long_way(cell, Locale::Point);
         // A cell that reads as a number under the point is none of a boolean, timestamp or date,
         // which need a letter, a `-` or `:`, or two points.
         let fixed = if point.is_some() {
@@ -217,36 +264,29 @@ impl ColumnTally {
         } else {
             None
         };
-        match (point.is_some(), comma.is_some()) {
-            (true, true) => self.votes.ambiguous += 1,
-            (true, false) => self.votes.point += 1,
-            (false, true) => self.votes.comma += 1,
-            (false, false) => {}
-        }
+        self.votes.count(point.is_some(), comma.is_some());
         let (point, comma) = (
             fixed.or(point).unwrap_or(Kind::Text),
             fixed.or(comma).unwrap_or(Kind::Text),
         );
         self.point.add(point, cell);
         self.comma.add(comma, cell);
-        (point, comma)
+        match locale {
+            Locale::Point => point,
+            Locale::Comma => comma,
+        }
     }
 
     /// What `observe` adds to the votes on the decimal mark and nothing else: the one thing a
     /// column that is not read says about how the columns that are read are typed.
     fn vote(&mut self, raw: &str) {
         let cell = trim(raw);
-        if cell.is_empty() || !cell.bytes().any(|b| b == b'.' || b == b',') {
+        if cell.is_empty() || !number_led(cell) || !has_mark(cell) {
             return;
         }
         let point = parse_number(cell, Locale::Point).is_some();
         let comma = comma_may_read(cell) && parse_number(cell, Locale::Comma).is_some();
-        match (point, comma) {
-            (true, true) => self.votes.ambiguous += 1,
-            (true, false) => self.votes.point += 1,
-            (false, true) => self.votes.comma += 1,
-            (false, false) => {}
-        }
+        self.votes.count(point, comma);
     }
 
     /// Whether the cells counted so far read as something other than text under `locale`.
@@ -280,7 +320,7 @@ pub(crate) fn tally_row(tallies: &mut Vec<ColumnTally>, row: &impl Cells) {
         tallies.resize_with(row.len(), ColumnTally::default);
     }
     for (i, t) in tallies.iter_mut().enumerate().take(row.len()) {
-        t.observe(row.cell(i));
+        t.observe(row.cell(i), Locale::Point);
     }
 }
 
@@ -292,7 +332,7 @@ pub(crate) fn tally_row_masked(tallies: &mut Vec<ColumnTally>, row: &impl Cells,
     }
     for (i, t) in tallies.iter_mut().enumerate().take(row.len()) {
         if read.get(i).copied().unwrap_or(false) {
-            t.observe(row.cell(i));
+            t.observe(row.cell(i), Locale::Point);
         } else {
             t.vote(row.cell(i));
         }
@@ -784,7 +824,7 @@ impl ColumnBuilder {
                     _ => None,
                 };
                 match unscaled {
-                    Some(v) if digit_count(v) <= *precision => b.append_value(v),
+                    Some(v) if fits(v, *precision) => b.append_value(v),
                     _ => {
                         b.append_null();
                         return false;
@@ -889,7 +929,7 @@ impl<'a> BatchBuilder<'a> {
         if let Some(t) = tallies.as_deref_mut() {
             // Cells past the guessed width are counted and not built.
             for (i, tally) in t.iter_mut().enumerate().take(len).skip(self.columns.len()) {
-                tally.observe(row.cell(i));
+                tally.observe(row.cell(i), Locale::Point);
             }
         }
         for (i, b) in self.columns.iter_mut().enumerate() {
@@ -897,11 +937,7 @@ impl<'a> BatchBuilder<'a> {
             let locale = self.plan.locales[i];
             let fits = match (cell, tallies.as_deref_mut()) {
                 (Some(c), Some(t)) => {
-                    let (point, comma) = t[i].observe(c);
-                    let kind = match locale {
-                        Locale::Point => point,
-                        Locale::Comma => comma,
-                    };
+                    let kind = t[i].observe(c, locale);
                     b.push_kind(c, kind)
                 }
                 _ => b.push(cell, locale),
@@ -945,6 +981,11 @@ fn digit_count(v: i128) -> u8 {
     n.ilog10() as u8 + 1
 }
 
+/// Whether `v` takes at most `precision` digits; any `i64` takes at most 19.
+fn fits(v: i128, precision: u8) -> bool {
+    (precision >= 19 && i64::try_from(v).is_ok()) || digit_count(v) <= precision
+}
+
 /// `str::trim`, at once where both ends are visible ASCII.
 pub(crate) fn trim(s: &str) -> &str {
     match (s.as_bytes().first(), s.as_bytes().last()) {
@@ -954,8 +995,8 @@ pub(crate) fn trim(s: &str) -> &str {
 }
 
 fn rescale(unscaled: i128, from: u8, to: u8) -> Option<i128> {
-    if to < from {
-        return None;
+    if to <= from {
+        return (to == from).then_some(unscaled);
     }
     let mut factor = 1i128;
     for _ in 0..(to - from) {
@@ -983,12 +1024,23 @@ fn classify(cell: &str, locale: Locale) -> Kind {
     classify_trimmed(cell, locale)
 }
 
+/// Whether `cell` opens as every number, date and timestamp does: with a digit or a sign.
+#[inline]
+fn number_led(cell: &str) -> bool {
+    matches!(cell.as_bytes().first(), Some(b'0'..=b'9' | b'-' | b'+'))
+}
+
+#[inline]
+fn has_mark(cell: &str) -> bool {
+    cell.bytes().any(|b| b == b'.' || b == b',')
+}
+
 /// `cell` is trimmed and not empty.
 fn classify_trimmed(cell: &str, locale: Locale) -> Kind {
     // Digits and a sign alone are never a boolean, date or timestamp, which need a letter, a `-`
     // after the year or a `.`; so a cell with no mark that reads as a number is one.
     if cell.as_bytes()[0].is_ascii_digit()
-        && !cell.bytes().any(|b| b == b'.' || b == b',')
+        && !has_mark(cell)
         && let Some(kind) = parse_number(cell, locale)
     {
         return kind;
@@ -1040,6 +1092,85 @@ fn comma_may_read(cell: &str) -> bool {
     }
 }
 
+/// A number written as most are: a sign or none, digits, and at most one point with digits on both
+/// sides, 18 digits at most. One pass reads it, and says what it is under both locales.
+struct Plain {
+    value: i64,
+    /// Digits after the point; zero where there is none.
+    scale: u8,
+    /// Digits before it.
+    whole: u8,
+    zero_led: bool,
+    /// Whether the first digit is a zero.
+    zero_first: bool,
+}
+
+impl Plain {
+    #[inline]
+    fn read(cell: &str) -> Option<Self> {
+        let (neg, s) = match cell.as_bytes() {
+            [b'-', s @ ..] => (true, s),
+            [b'+', s @ ..] | s => (false, s),
+        };
+        // 18 digits and a point.
+        if s.is_empty() || s.len() > 19 {
+            return None;
+        }
+        let mut value = 0u64;
+        let mut point = None;
+        for (i, &c) in s.iter().enumerate() {
+            let d = c.wrapping_sub(b'0');
+            if d < 10 {
+                value = value * 10 + u64::from(d);
+            } else if c == b'.' && point.is_none() && i > 0 {
+                point = Some(i);
+            } else {
+                return None;
+            }
+        }
+        let (whole, scale) = match point {
+            Some(at) if at + 1 == s.len() => return None,
+            Some(at) => (at, s.len() - at - 1),
+            None => (s.len(), 0),
+        };
+        if whole + scale > 18 {
+            return None;
+        }
+        let value = value as i64;
+        Some(Self {
+            value: if neg { -value } else { value },
+            scale: scale as u8,
+            whole: whole as u8,
+            zero_led: s[0] == b'0' && whole > 1,
+            zero_first: s[0] == b'0',
+        })
+    }
+
+    fn point(&self) -> Kind {
+        match self.scale {
+            0 => Kind::Int(self.value),
+            scale => Kind::Decimal {
+                unscaled: i128::from(self.value),
+                scale,
+            },
+        }
+    }
+
+    /// Under the comma its point groups thousands, `1.234`, or it is not a number.
+    fn comma(&self) -> Option<Kind> {
+        (self.scale == 0 || (self.scale == 3 && self.whole <= 3)).then_some(Kind::Int(self.value))
+    }
+
+    /// The digits `value` takes, which are those written unless the first is a zero.
+    fn digit_count(&self) -> u8 {
+        if self.zero_first {
+            digit_count(i128::from(self.value))
+        } else {
+            self.whole + self.scale
+        }
+    }
+}
+
 /// A number's digits as they are read: in a `u64` for the first 18, which every cell of an ordinary
 /// column fits in, and in an `i128` only past them, as `i128` multiplication is the dearer.
 #[derive(Default)]
@@ -1075,6 +1206,16 @@ impl Digits {
 /// The number `cell` reads as under `locale`, without allocating: `parse_number_reference` is the
 /// same rule written plainly.
 fn parse_number(cell: &str, locale: Locale) -> Option<Kind> {
+    if locale == Locale::Point
+        && let Some(number) = Plain::read(cell)
+    {
+        return Some(number.point());
+    }
+    parse_long_way(cell, locale)
+}
+
+/// [`parse_number`] without the short way, for a cell [`Plain::read`] is known to turn down.
+fn parse_long_way(cell: &str, locale: Locale) -> Option<Kind> {
     let (decimal, group) = match locale {
         Locale::Point => (b'.', b','),
         Locale::Comma => (b',', b'.'),
@@ -1195,13 +1336,25 @@ fn parse_iso_date(cell: &str) -> Option<i32> {
     {
         return None;
     }
-    let y: i32 = cell[0..4].parse().ok()?;
-    let m: i32 = cell[5..7].parse().ok()?;
-    let d: i32 = cell[8..10].parse().ok()?;
+    let y = short_int(&cell[0..4])?;
+    let m = short_int(&cell[5..7])?;
+    let d = short_int(&cell[8..10])?;
     if !(1..=12).contains(&m) || !(1..=days_in_month(y, m)).contains(&d) {
         return None;
     }
     Some(days_from_civil(y, m, d))
+}
+
+/// `str::parse` of up to four bytes, without it where they are digits.
+fn short_int(text: &str) -> Option<i32> {
+    let mut v = 0;
+    for b in text.bytes() {
+        if !b.is_ascii_digit() {
+            return text.parse().ok();
+        }
+        v = v * 10 + i32::from(b - b'0');
+    }
+    Some(v)
 }
 
 fn days_in_month(y: i32, m: i32) -> i32 {
@@ -1214,7 +1367,11 @@ fn days_in_month(y: i32, m: i32) -> i32 {
 }
 
 fn parse_timestamp(cell: &str) -> Option<i64> {
-    let (date, time) = cell.split_once(['T', ' '])?;
+    // The date before the first `T` or space is ten bytes, so that is where it is.
+    if !matches!(cell.as_bytes().get(10), Some(b'T' | b' ')) {
+        return None;
+    }
+    let (date, time) = (&cell[..10], &cell[11..]);
     if time.len() < 8 || !time.is_ascii() {
         return None;
     }
@@ -1222,9 +1379,9 @@ fn parse_timestamp(cell: &str) -> Option<i64> {
     if time.as_bytes()[2] != b':' || time.as_bytes()[5] != b':' {
         return None;
     }
-    let h: i64 = digits(&time[0..2])?;
-    let min: i64 = digits(&time[3..5])?;
-    let s: i64 = digits(&time[6..8])?;
+    let h = digits(&time[0..2])?;
+    let min = digits(&time[3..5])?;
+    let s = digits(&time[6..8])?;
     if h > 23 || min > 59 || s > 60 {
         return None;
     }
@@ -1236,7 +1393,7 @@ fn parse_timestamp(cell: &str) -> Option<i64> {
             return None;
         }
         let kept = &after[..len.min(6)];
-        micros += digits::<i64>(&format!("{kept:0<6}"))?;
+        micros += digits(kept)? * 10i64.pow(6 - kept.len() as u32);
         rest = &after[len..];
     }
     // An offset is applied, so the value is UTC. Anything else after the seconds is not a time.
@@ -1250,7 +1407,7 @@ fn parse_timestamp(cell: &str) -> Option<i64> {
                 5 if body.as_bytes()[2] == b':' => (&body[0..2], &body[3..5]),
                 _ => return None,
             };
-            let (oh, om): (i64, i64) = (digits(oh)?, digits(om)?);
+            let (oh, om) = (digits(oh)?, digits(om)?);
             if oh > 23 || om > 59 {
                 return None;
             }
@@ -1262,11 +1419,14 @@ fn parse_timestamp(cell: &str) -> Option<i64> {
     Some(micros - offset * 1_000_000)
 }
 
-fn digits<T: std::str::FromStr>(text: &str) -> Option<T> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+/// Up to six digits and nothing else.
+fn digits(text: &str) -> Option<i64> {
+    if text.is_empty() {
         return None;
     }
-    text.parse().ok()
+    text.bytes().try_fold(0, |v, b| {
+        b.is_ascii_digit().then(|| v * 10 + i64::from(b - b'0'))
+    })
 }
 
 const NOTE_NESTED: &str = "kept as text: a value is a JSON object or array";
@@ -1275,6 +1435,7 @@ const NOTE_NOT_READ: &str = "not read: the statement does not use it";
 const NOTE_AMBIGUOUS_MARK: &str = "kept as text: every number reads both as 1.234 and as 1,234, and nothing in the file says which";
 
 #[derive(Default, Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Votes {
     point: usize,
     comma: usize,
@@ -1282,6 +1443,16 @@ struct Votes {
 }
 
 impl Votes {
+    /// The vote of a cell with a mark, by the locales it reads as a number under.
+    fn count(&mut self, point: bool, comma: bool) {
+        match (point, comma) {
+            (true, true) => self.ambiguous += 1,
+            (true, false) => self.point += 1,
+            (false, true) => self.comma += 1,
+            (false, false) => {}
+        }
+    }
+
     /// `None` when the column's numbers could be read either way and the file cannot say which.
     fn locale(&self, file: Option<Locale>, sniffed: Locale) -> Option<Locale> {
         match self.point.cmp(&self.comma) {
@@ -1453,9 +1624,10 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_with_a_mark_reads_as_it_did_before_the_shortcuts() {
+    fn a_cell_is_counted_as_the_plain_rule_counts_it() {
+        // Every string of up to five of these, and a few long ones.
         let alphabet = [
-            "1", "0", "9", ".", ",", "-", ":", "T", " ", "x", "123", "2024",
+            "1", "0", "9", ".", ",", "-", "+", ":", "T", " ", "x", "123", "2024",
         ];
         let mut cells = vec![String::new()];
         let mut frontier = vec![String::new()];
@@ -1469,6 +1641,16 @@ mod tests {
             cells.extend(next.iter().cloned());
             frontier = next;
         }
+        for digits in [17, 18, 19, 20, 38, 39] {
+            for led in ["", "-", "+", "0", "-0"] {
+                let whole = format!("{led}{}", "9".repeat(digits));
+                cells.push(format!("{whole}.5"));
+                cells.push(format!("{whole}.123"));
+                cells.push(format!("{led}1.{}", "7".repeat(digits)));
+                cells.push(format!("{led}1,{}", "7".repeat(digits)));
+                cells.push(whole);
+            }
+        }
         for c in [
             "17.00",
             "33078.94",
@@ -1477,6 +1659,9 @@ mod tests {
             "01.02.2024",
             "1.1.2024",
             "31.12.2024",
+            "2024-01-01",
+            "2024-13-01",
+            "2024-01-01 10:00:00",
             "2024-01-01 10:00:00.123",
             "2024-01-01T10:00:00.5",
             "1,5",
@@ -1484,25 +1669,96 @@ mod tests {
             "1,234.56",
             "true",
             "No",
+            "yes, 1.5",
             "-0.5",
             "+1.250",
+            "9223372036854775807",
+            "9223372036854775808",
+            "-9223372036854775808",
+            "\u{e9}1.5",
+            "1.5\u{e9}",
         ] {
             cells.push(c.to_string());
         }
         for cell in &cells {
             let cell = trim(cell);
-            if cell.is_empty() || !cell.bytes().any(|b| b == b'.' || b == b',') {
+            if cell.is_empty() {
                 continue;
             }
             let fixed = classify_fixed(cell);
-            let point = fixed
-                .or(parse_number(cell, Locale::Point))
-                .unwrap_or(Kind::Text);
-            let comma = fixed
-                .or(parse_number(cell, Locale::Comma))
-                .unwrap_or(Kind::Text);
-            let (p, c) = ColumnTally::default().observe(cell);
-            assert_eq!((key(p), key(c)), (key(point), key(comma)), "{cell:?}");
+            let read = |locale| fixed.or(parse_number_reference(cell, locale));
+            for locale in [Locale::Point, Locale::Comma] {
+                let kind = read(locale).unwrap_or(Kind::Text);
+                let mut want = Tally::default();
+                want.add(kind, cell);
+                let mut votes = Votes::default();
+                if has_mark(cell) {
+                    let number = |l| parse_number_reference(cell, l).is_some();
+                    votes.count(number(Locale::Point), number(Locale::Comma));
+                }
+                let mut got = ColumnTally::default();
+                let seen = got.observe(cell, locale);
+                assert_eq!(key(seen), key(kind), "{cell:?} under {locale:?}");
+                assert_eq!(got.under(locale), want, "{cell:?} under {locale:?}");
+                assert_eq!(got.votes, votes, "{cell:?}");
+                let mut unread = ColumnTally::default();
+                unread.vote(cell);
+                assert_eq!(unread.votes, votes, "{cell:?} not read");
+            }
+        }
+    }
+
+    #[test]
+    fn a_timestamp_reads_to_the_microsecond_at_its_offset() {
+        let noon = 1_704_110_400_000_000;
+        assert_eq!(parse_timestamp("2024-01-01T12:00:00"), Some(noon));
+        for (rest, want) in [
+            (".5", Some(500_000)),
+            (".000001", Some(1)),
+            (".12345678", Some(123_456)),
+            (".25Z", Some(250_000)),
+            ("+01", Some(-3_600_000_000)),
+            ("-0130", Some(5_400_000_000)),
+            (".1+01:30", Some(100_000 - 5_400_000_000)),
+            (".", None),
+            (".x", None),
+            ("+1", None),
+            ("+0x:00", None),
+            ("+24:00", None),
+            (" UTC", None),
+            ("\u{e9}", None),
+        ] {
+            for mark in ["T", " "] {
+                let cell = format!("2024-01-01{mark}12:00:00{rest}");
+                assert_eq!(parse_timestamp(&cell), want.map(|w| noon + w), "{cell}");
+            }
+        }
+        for cell in [
+            "2024-01-01x12:00:00",
+            "2024-01-0112:00:00 ",
+            "2024-1-1 12:00:00.000",
+            "2024-01-01 1x:00:00",
+            "2024-01-01 24:00:00",
+            "2024-02-30 12:00:00",
+        ] {
+            assert_eq!(parse_timestamp(cell), None, "{cell}");
+        }
+    }
+
+    #[test]
+    fn a_value_past_a_decimals_precision_does_not_fit() {
+        for (v, precision, want) in [
+            (99, 2, true),
+            (100, 2, false),
+            (-100, 3, true),
+            (i128::from(i64::MAX), 19, true),
+            (i128::from(i64::MIN), 19, true),
+            (i128::from(i64::MAX), 18, false),
+            (10i128.pow(19), 19, false),
+            (10i128.pow(38) - 1, 38, true),
+            (10i128.pow(38), 38, false),
+        ] {
+            assert_eq!(fits(v, precision), want, "{v} in {precision}");
         }
     }
 }
