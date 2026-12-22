@@ -4,6 +4,15 @@ Newest first. One entry per RFC-0044 slice.
 
 ---
 
+## TPC-H over datafusion-cli, again (#384) — 2026-12-22
+
+At SF10 and 8 threads Burrmill is now at or under datafusion-cli 55.2.0 on 19 of 22 queries, under a
+load of 11 to 22. Q4 and Q10 are within 1.05x. Q22, at 1.45x, was `burrmill_substr` copying every row;
+it now slices, and Q22 takes 1.5 s of CPU a run against 2.7 s. Filter pushdown set in datafusion-cli
+makes it slower, so it is not the tax. Table, method and load in `docs/bench/tpch-tax.md`.
+
+---
+
 ## Re-measured against DuckDB 2.0.1; TPC-H Q2 at SF10 within 1.5x datafusion-cli (#414, #382) — 2026-11-25
 
 DuckDB 2.0.1 (2026-11-20) is the release now, and every DuckDB figure in `docs/bench/tpch.md`,
