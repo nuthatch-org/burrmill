@@ -1,0 +1,1 @@
+- A test-only microbenchmark (`crates/burrmill/tests/df_joinmicrobench.rs`) compares the planner's sort-merge spill fallback with a partitioned hash join on TPC-H Q21's shape, over uniform and skewed synthetic keys under a 32 MiB pool, checking duplicate and NULL semantics, bytes spilled, peak memory and elapsed (#435)
