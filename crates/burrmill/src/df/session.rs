@@ -817,41 +817,39 @@ impl MiniSession {
             // names `k`, collides with `k` itself and the query was refused. `LiteralGroupKeys`
             // takes its place for literal keys, which left in made an aggregate ordered (#381).
             optimizer: Optimizer::with_rules(
-                Optimizer::new()
-                    .rules
-                    .into_iter()
-                    .map(|r| match r.name() {
-                        "eliminate_group_by_constant" => {
-                            Arc::new(super::literalkeys::LiteralGroupKeys)
-                        }
-                        _ => super::gate::gated(r),
-                    })
-                    // Last in each pass, so the next pass optimizes what it cut.
-                    .chain([
-                        // Once the subqueries are joins, so a `HAVING`'s groups are a semi join's
-                        // build side, and before the next pass prunes the columns it reads.
-                        Arc::new(super::havinggroups::HavingGroups)
-                            as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>,
-                        // After the subqueries are joins and the filters are down, and before a
-                        // pass that pushes projections and filters into the semi join it adds.
-                        Arc::new(super::joinedgroups::JoinedGroups),
-                        // Once the filters are down and the joins are joins, so it can tell a
-                        // filtered dimension; the next pass pushes projections into its semi join.
-                        Arc::new(super::transitivekeys::TransitiveKeys),
-                        // Once the joins are joins; the next pass pushes its projections down.
-                        Arc::new(super::joinedpredicates::JoinedPredicates),
-                        Arc::new(super::bound::BoundValues(Arc::clone(&limits))),
-                        // Once the constants are folded, which leaves the timestamp it reads.
-                        Arc::new(super::datebounds::DateBounds),
-                        Arc::new(super::sharing::PruneShared),
-                    ])
-                    // Once the subqueries are joins; before the next pass prunes the columns.
-                    .chain(other_keys)
-                    .map(|r| {
-                        Arc::new(super::cancel::Stoppable(r))
-                            as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
-                    })
-                    .collect(),
+                // First, before common subexpression elimination names the cast it matches.
+                std::iter::once(Arc::new(super::shiftedsums::ShiftedSums::default())
+                    as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>)
+                .chain(Optimizer::new().rules.into_iter().map(|r| match r.name() {
+                    "eliminate_group_by_constant" => Arc::new(super::literalkeys::LiteralGroupKeys),
+                    _ => super::gate::gated(r),
+                }))
+                // Last in each pass, so the next pass optimizes what it cut.
+                .chain([
+                    // Once the subqueries are joins, so a `HAVING`'s groups are a semi join's
+                    // build side, and before the next pass prunes the columns it reads.
+                    Arc::new(super::havinggroups::HavingGroups)
+                        as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>,
+                    // After the subqueries are joins and the filters are down, and before a
+                    // pass that pushes projections and filters into the semi join it adds.
+                    Arc::new(super::joinedgroups::JoinedGroups),
+                    // Once the filters are down and the joins are joins, so it can tell a
+                    // filtered dimension; the next pass pushes projections into its semi join.
+                    Arc::new(super::transitivekeys::TransitiveKeys),
+                    // Once the joins are joins; the next pass pushes its projections down.
+                    Arc::new(super::joinedpredicates::JoinedPredicates),
+                    Arc::new(super::bound::BoundValues(Arc::clone(&limits))),
+                    // Once the constants are folded, which leaves the timestamp it reads.
+                    Arc::new(super::datebounds::DateBounds),
+                    Arc::new(super::sharing::PruneShared),
+                ])
+                // Once the subqueries are joins; before the next pass prunes the columns.
+                .chain(other_keys)
+                .map(|r| {
+                    Arc::new(super::cancel::Stoppable(r))
+                        as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
+                })
+                .collect(),
             ),
             // Last, so it sees the join filter after projection pushdown has made its operands columns.
             physical_optimizers: std::iter::once(

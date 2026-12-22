@@ -1,0 +1,1 @@
+- Three or more ungrouped sums of one TINYINT, SMALLINT or INTEGER column plus constants, ClickBench Q30's shape, are read from one `sum` and `count` of it. A sum that would overflow still refuses, naming the column's extreme value. Measured in `docs/bench/clickbench-q30.md` (#385).
