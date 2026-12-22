@@ -4,6 +4,34 @@ Newest first. One entry per RFC-0044 slice.
 
 ---
 
+## Analyzer rules with nothing to act on no longer walk the plan (#348) — 2026-12-22
+
+A walk that changes nothing still moves and rebuilds every node, and most analyzer rules act on one
+kind of node or expression. `df/gate.rs` now reads for it first (a scalar subquery, an aggregate, a
+filter, a cast, `VALUES`, a recursive query, a shift) and passes the plan over where there is none.
+A plan holding an extension node, as shared definitions are, is never passed over. A debug build
+runs each skipped rule anyway and asserts the plan came back equal, so the tests check the triggers.
+
+`FRESH=1 REPEATS=15 burrmill-bench dialect-latency`, 316 statements, cores 16-23 of a shared 32-core
+box at load 9-17, eight rounds of `main` (85dc29e) and this change run alternately:
+
+| | main | this change |
+|---|---:|---:|
+| geomean against DuckDB's p50, mean of eight | 1.37 | 1.33 |
+| statements at or under DuckDB's p50 | 83-92 | 84-106 |
+
+Per statement, best of eight against best of eight, the geomean is 0.97 of `main`. #348's bar (p50 at
+or below DuckDB's) is not met.
+
+Where the rest is, from gdb samples and a temporary timer in `Stoppable`: planning, spread over
+`type_coercion`, `EnsureRequirements`, `simplify_expressions`, CSE and `optimize_projections`, none
+of them a single hot spot. The widest gaps are statements with several `IN` / `NOT IN` subqueries,
+where the three-valued rewrite makes up to a dozen subqueries for the planner to carry (17.8 ms
+fresh against DuckDB's 1.6 ms for the worst one, 5.6 against 1.5 with its plan reused, both at load
+80 or more).
+
+---
+
 ## Re-measured against DuckDB 2.0.1; TPC-H Q2 at SF10 within 1.5x datafusion-cli (#414, #382) — 2026-11-25
 
 DuckDB 2.0.1 (2026-11-20) is the release now, and every DuckDB figure in `docs/bench/tpch.md`,
