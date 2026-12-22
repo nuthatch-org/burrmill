@@ -1,5 +1,6 @@
 //! Parquet under the budgets CSV reads under. Its columns arrive typed, so nothing is inferred:
-//! each becomes one of the types a CSV column can have, or text where none holds every value.
+//! each becomes one of the types a CSV column can have, stays FLOAT or DOUBLE, or is text where none
+//! of those holds every value.
 
 use std::sync::Arc;
 
@@ -262,11 +263,8 @@ fn convert(parts: Vec<ArrayRef>) -> Result<Converted> {
             InferredType::Text,
             Some("binary, shown as hex"),
         )),
-        DataType::Float16 | DataType::Float32 | DataType::Float64 => Ok((
-            format_all(&parts)?,
-            InferredType::Text,
-            Some("floating point, kept as written"),
-        )),
+        DataType::Float16 | DataType::Float32 => to(DataType::Float32, InferredType::Float),
+        DataType::Float64 => to(DataType::Float64, InferredType::Double),
         _ => Ok((format_all(&parts)?, InferredType::Text, None)),
     }
 }

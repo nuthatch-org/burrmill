@@ -4,6 +4,7 @@ use arrow::array::{Array, AsArray};
 use arrow::datatypes::{
     DataType, Date32Type, Decimal128Type, Int64Type, TimeUnit, TimestampMicrosecondType,
 };
+use arrow::util::display::array_value_to_string;
 
 pub fn type_name(dt: &DataType) -> String {
     match dt {
@@ -13,7 +14,8 @@ pub fn type_name(dt: &DataType) -> String {
         DataType::Timestamp(TimeUnit::Microsecond, _) => "TIMESTAMP".to_string(),
         DataType::Boolean => "BOOLEAN".to_string(),
         DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8 => "TEXT".to_string(),
-        DataType::Float64 => "FLOAT".to_string(),
+        DataType::Float32 => "FLOAT".to_string(),
+        DataType::Float64 => "DOUBLE".to_string(),
         other => other.to_string(),
     }
 }
@@ -39,15 +41,9 @@ pub fn cell_string(col: &dyn Array, row: usize) -> Option<String> {
         DataType::Timestamp(TimeUnit::Microsecond, _) => {
             format_timestamp(col.as_primitive::<TimestampMicrosecondType>().value(row))
         }
-        DataType::Float64 => {
-            let v = col
-                .as_primitive::<arrow::datatypes::Float64Type>()
-                .value(row);
-            if v.is_finite() {
-                v.to_string()
-            } else {
-                "null".to_string()
-            }
+        // As the command line writes one: `2.0`, `1e300`, `NaN`. `pseudonym` decides from this text.
+        DataType::Float32 | DataType::Float64 => {
+            array_value_to_string(col, row).unwrap_or_default()
         }
         _ => "?".to_string(),
     })

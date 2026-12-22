@@ -162,10 +162,13 @@ pub fn proposals(
 ) -> Vec<Proposal> {
     let mut out = Vec::new();
     for (i, name) in names.iter().enumerate() {
-        if inferred
-            .get(i)
-            .is_some_and(|t| matches!(t, InferredType::Text))
-            && let Some(kind) = column_kind(batches, i)
+        // An integer column with a NULL in it is often written as DOUBLE, phone numbers included.
+        if inferred.get(i).is_some_and(|t| {
+            matches!(
+                t,
+                InferredType::Text | InferredType::Float | InferredType::Double
+            )
+        }) && let Some(kind) = column_kind(batches, i)
         {
             out.push(Proposal {
                 name: name.clone(),

@@ -6,7 +6,10 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use arrow::array::{Array, AsArray};
-use arrow::datatypes::{DataType, Date32Type, Decimal128Type, Field, Int64Type, Schema, TimeUnit};
+use arrow::datatypes::{
+    DataType, Date32Type, Decimal128Type, Field, Float32Type, Float64Type, Int64Type, Schema,
+    TimeUnit,
+};
 use arrow::record_batch::RecordBatch;
 use burrmill::Engine;
 use burrmill_ingest::{IngestReport, Issue, Locale, RowIssue, Table};
@@ -146,6 +149,8 @@ impl Session {
                         inferred,
                         burrmill_ingest::InferredType::Integer
                             | burrmill_ingest::InferredType::Decimal { .. }
+                            | burrmill_ingest::InferredType::Float
+                            | burrmill_ingest::InferredType::Double
                     ),
                     temporal: matches!(
                         inferred,
@@ -763,6 +768,18 @@ fn sign_label(batches: &[RecordBatch], idx: usize) -> Option<&'static str> {
                     neg |= v < 0;
                 }
             }
+            DataType::Float32 => {
+                for v in col.as_primitive::<Float32Type>().iter().flatten() {
+                    pos |= v > 0.0;
+                    neg |= v < 0.0;
+                }
+            }
+            DataType::Float64 => {
+                for v in col.as_primitive::<Float64Type>().iter().flatten() {
+                    pos |= v > 0.0;
+                    neg |= v < 0.0;
+                }
+            }
             _ => return None,
         }
     }
@@ -882,6 +899,7 @@ fn issue_json(report: &IngestReport, names: &[String], iss: &RowIssue) -> Value 
 mod tests {
     use super::*;
     use crate::chart::{Chart, ChartKind};
+    use arrow::array::{Float32Array, Float64Array, StringArray};
     use burrmill_ingest::{Budget, FormatHint};
 
     const CSV: &str = "\
@@ -912,6 +930,113 @@ posted,merchant,amount
             burrmill_ingest::ingest_bytes(CSV.as_bytes(), FormatHint::Sniff, &Budget::untrusted())
                 .unwrap();
         Session::open(table).unwrap()
+    }
+
+    fn parquet(columns: Vec<(&str, arrow::array::ArrayRef)>) -> Session {
+        let batch = RecordBatch::try_from_iter(columns).unwrap();
+        let mut bytes = Vec::new();
+        let mut w = parquet::arrow::ArrowWriter::try_new(&mut bytes, batch.schema(), None).unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+        let table =
+            burrmill_ingest::ingest_bytes(&bytes, FormatHint::Sniff, &Budget::untrusted()).unwrap();
+        Session::open(table).unwrap()
+    }
+
+    #[test]
+    fn a_parquet_double_is_ordered_and_summed_as_a_number() {
+        // As text, `99999.0` sorts after `104949.0`.
+        let price = Float64Array::from(vec![
+            Some(901.0),
+            Some(99_999.0),
+            None,
+            Some(104_949.0),
+            Some(-1_000.25),
+        ]);
+        let rate = Float32Array::from(vec![Some(0.5), Some(10.0), Some(9.0), None, Some(0.25)]);
+        let s = parquet(vec![
+            ("price", Arc::new(price) as _),
+            ("rate", Arc::new(rate) as _),
+        ]);
+        let columns = s.columns();
+        assert_eq!(columns[0].type_name, "DOUBLE");
+        assert_eq!(columns[1].type_name, "FLOAT");
+        assert!(columns.iter().all(|c| c.numeric));
+
+        let one = |sql: &str| {
+            let out = s
+                .query(sql)
+                .unwrap_or_else(|e| panic!("{sql}: {}", e.local));
+            assert_eq!(out.rows.len(), 1, "{sql}");
+            let row: Vec<_> = out.rows[0].iter().map(|c| c.clone().unwrap()).collect();
+            row.join(" ")
+        };
+        assert_eq!(
+            one("SELECT min(price), max(price), sum(price), count(price) FROM t"),
+            "-1000.25 104949.0 204848.75 4"
+        );
+        assert_eq!(
+            one("SELECT min(rate), max(rate), sum(rate) FROM t"),
+            "0.25 10.0 19.75"
+        );
+        assert_eq!(
+            one("SELECT price FROM t WHERE price > 1000 ORDER BY price DESC LIMIT 1"),
+            "104949.0"
+        );
+        let shown = s.query("SELECT price, rate FROM t").unwrap();
+        let types: Vec<_> = shown.columns.iter().map(|c| c.type_name.as_str()).collect();
+        assert_eq!(types, ["DOUBLE", "FLOAT"]);
+
+        let card = s
+            .card(&["price".into(), "rate".into()], &[], false)
+            .unwrap();
+        let card: Value = serde_json::from_str(&card).unwrap();
+        assert_eq!(
+            card["signs"],
+            json!({ "price": "mixed", "rate": "positive" })
+        );
+        assert_eq!(card["columns"][0]["type"], "DOUBLE");
+    }
+
+    #[test]
+    fn a_nan_is_shown_as_one_and_not_as_a_null() {
+        let x = Float64Array::from(vec![
+            Some(f64::NAN),
+            None,
+            Some(f64::NEG_INFINITY),
+            Some(1e300),
+        ]);
+        let s = parquet(vec![("x", Arc::new(x) as _)]);
+        let cell = |s: &str| vec![Some(s.to_string())];
+        let want = vec![cell("NaN"), vec![None], cell("-inf"), cell("1e300")];
+        assert_eq!(s.preview(4), want);
+        assert_eq!(s.query("SELECT x FROM t").unwrap().rows, want);
+    }
+
+    /// An integer column with a NULL in it is a DOUBLE once pandas has written it.
+    #[test]
+    fn a_phone_number_stored_as_a_double_is_still_an_identifier() {
+        let phone =
+            Float64Array::from(vec![Some(359_888_100_017.0), None, Some(359_888_100_018.0)]);
+        let who = StringArray::from(vec!["a@example.com", "b@example.com", "c@example.com"]);
+        let mut s = parquet(vec![
+            ("phone", Arc::new(phone) as _),
+            ("who", Arc::new(who) as _),
+        ]);
+        let proposed: Vec<_> = s
+            .proposals()
+            .into_iter()
+            .map(|p| (p.name, p.kind))
+            .collect();
+        assert_eq!(
+            proposed,
+            [("phone".into(), "phone"), ("who".into(), "email")]
+        );
+        s.bind(&["who".into()]);
+        let sent = s.pseudonym_feedback("SELECT who, phone FROM t").unwrap();
+        assert!(!sent.contains("359888100017"), "{sent}");
+        let sent: Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(sent["rows"], json!([]));
     }
 
     #[test]

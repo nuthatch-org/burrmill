@@ -13,10 +13,14 @@ pub const MAX_ISSUES: usize = 64;
 /// A column keeps a type when at least this fraction of its non-empty cells parse as that type.
 pub const TYPE_CONFIDENCE: f64 = 0.90;
 
+/// `Float` and `Double` are only ever a Parquet column's own type: a number in text is read as the
+/// integer or decimal it was written as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InferredType {
     Integer,
     Decimal { precision: u8, scale: i8 },
+    Float,
+    Double,
     Date,
     Timestamp,
     Boolean,
@@ -28,6 +32,8 @@ impl InferredType {
         match self {
             Self::Integer => "INTEGER".to_string(),
             Self::Decimal { precision, scale } => format!("DECIMAL({precision},{scale})"),
+            Self::Float => "FLOAT".to_string(),
+            Self::Double => "DOUBLE".to_string(),
             Self::Date => "DATE".to_string(),
             Self::Timestamp => "TIMESTAMP".to_string(),
             Self::Boolean => "BOOLEAN".to_string(),

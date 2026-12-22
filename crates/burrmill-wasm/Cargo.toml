@@ -20,6 +20,10 @@ serde_json = "1"
 sqlparser = { workspace = true, features = ["visitor"] }
 getrandom = "0.3"
 
+# The fixtures' writer.
+[dev-dependencies]
+parquet = { workspace = true }
+
 # datafusion-common turns on arrow-ipc's zstd. The default zstd-sys build then
 # compiles huf_decompress_amd64.S, which is not a wasm32 object. `no_asm` keeps
 # the C decoder. The crate is still C.

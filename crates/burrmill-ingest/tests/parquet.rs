@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    ArrayRef, BooleanArray, Date32Array, Decimal128Array, FixedSizeBinaryArray, Float64Array,
-    Int32Array, RecordBatch, StringArray, TimestampNanosecondArray, UInt64Array,
+    ArrayRef, AsArray, BooleanArray, Date32Array, Decimal128Array, FixedSizeBinaryArray,
+    Float32Array, Float64Array, Int32Array, RecordBatch, StringArray, TimestampNanosecondArray,
+    UInt64Array,
 };
-use arrow::datatypes::{DataType, TimeUnit};
+use arrow::datatypes::{DataType, Float32Type, Float64Type, TimeUnit};
 use burrmill_ingest::{
     Budget, BudgetBreach, Format, FormatHint, InferredType, IngestError, ingest_bytes,
 };
@@ -109,7 +110,7 @@ fn a_parquet_file_opens_with_its_types() {
             ("ok", InferredType::Boolean),
             ("who", InferredType::Text),
             ("addr", InferredType::Text),
-            ("ratio", InferredType::Text),
+            ("ratio", InferredType::Double),
         ]
     );
     assert_eq!(report.columns[0].nulls, 1);
@@ -143,6 +144,89 @@ fn a_parquet_file_opens_with_its_types() {
     assert_eq!(row(1)[0], None);
     assert_eq!(row(1)[1], cell("18446744073709551615"));
     assert_eq!(row(1)[3], cell("-0.05"));
+}
+
+#[test]
+fn a_float_column_keeps_its_type_and_its_bits() {
+    let double = Float64Array::from(vec![
+        Some(1.5),
+        None,
+        Some(-0.0),
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+        Some(104_949.0),
+        Some(5e-324),
+        Some(f64::MAX),
+    ]);
+    let float = Float32Array::from(vec![
+        Some(0.1),
+        None,
+        Some(-0.0),
+        Some(f32::NAN),
+        Some(f32::NEG_INFINITY),
+        Some(16_777_216.0),
+        Some(f32::MIN_POSITIVE),
+        Some(f32::MAX),
+    ]);
+    let halves = Float32Array::from(vec![0.5, 1.0, -2.0, 0.25, 0.0, 65_504.0, -0.5, 3.0]);
+    let half = arrow::compute::cast(&halves, &DataType::Float16).unwrap();
+    let bytes = write(
+        vec![
+            ("d", Arc::new(double.clone()) as ArrayRef),
+            ("f", Arc::new(float.clone())),
+            ("h", half),
+        ],
+        Compression::SNAPPY,
+    );
+    let table = ingest_bytes(&bytes, FormatHint::Sniff, &Budget::untrusted()).unwrap();
+    let columns = &table.report().columns;
+    let types: Vec<_> = columns.iter().map(|c| c.inferred.name()).collect();
+    assert_eq!(types, ["DOUBLE", "FLOAT", "FLOAT"]);
+    assert_eq!(columns[0].nulls, 1);
+    assert!(columns.iter().all(|c| c.note.is_none()));
+
+    let batch = &table.batches()[0];
+    let read = batch.column(0).as_primitive::<Float64Type>();
+    let bits = |a: &Float64Array| a.iter().map(|v| v.map(f64::to_bits)).collect::<Vec<_>>();
+    assert_eq!(bits(read), bits(&double));
+    let bits = |a: &Float32Array| a.iter().map(|v| v.map(f32::to_bits)).collect::<Vec<_>>();
+    assert_eq!(
+        bits(batch.column(1).as_primitive::<Float32Type>()),
+        bits(&float)
+    );
+    assert_eq!(
+        bits(batch.column(2).as_primitive::<Float32Type>()),
+        bits(&halves)
+    );
+
+    let shown: Vec<_> = table.preview(6).into_iter().map(|r| r[0].clone()).collect();
+    let cell = |s: &str| Some(s.to_string());
+    assert_eq!(
+        shown,
+        [
+            cell("1.5"),
+            None,
+            cell("-0.0"),
+            cell("NaN"),
+            cell("inf"),
+            cell("104949.0")
+        ]
+    );
+}
+
+#[test]
+fn a_double_column_costs_eight_bytes_a_value() {
+    let n = 8 * 8192u64;
+    let thirds = Float64Array::from_iter_values((0..n).map(|i| i as f64 / 3.0));
+    let bytes = write(
+        vec![("x", Arc::new(thirds) as ArrayRef)],
+        Compression::SNAPPY,
+    );
+    // The file, the column as decoded and the column as kept are counted together. Written out as
+    // text a value takes about 21 bytes, which this budget refuses.
+    let budget = Budget::untrusted().max_memory_bytes(bytes.len() as u64 + 2 * 8 * n + 4096);
+    let table = ingest_bytes(&bytes, FormatHint::Sniff, &budget).unwrap();
+    assert_eq!(table.report().rows, n);
 }
 
 #[test]
