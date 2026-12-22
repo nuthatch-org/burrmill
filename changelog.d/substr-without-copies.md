@@ -1,0 +1,1 @@
+- `substr` and `substring` no longer copy each string into a list of characters to cut it, nor a column of string views before reading it, which lowers the CPU TPC-H Q22 takes (#384).
