@@ -428,6 +428,29 @@ fn filter_predicates(e: &mut Expr, top: bool) -> Result<(), String> {
             filter_predicates(right, true)
         }
         Expr::Nested(inner) if top => filter_predicates(inner, true),
+        // A tuple is one non-NULL struct even when a field is NULL. A mark join
+        // therefore suffices, including for an empty correlated group. The
+        // null-aware anti join rejects the extra key from the correlation.
+        Expr::InSubquery {
+            expr,
+            subquery,
+            negated,
+        } if top
+            && *negated
+            && matches!(expr.as_ref(), Expr::Tuple(_))
+            && matches!(
+                plain(subquery).map(|s| s.projection.as_slice()),
+                Some([SelectItem::UnnamedExpr(Expr::Tuple(_))
+                    | SelectItem::ExprWithAlias {
+                        expr: Expr::Tuple(_),
+                        ..
+                    }])
+            ) =>
+        {
+            *negated = false;
+            *e = Expr::IsFalse(Box::new(nested(e.clone())));
+            Ok(())
+        }
         Expr::InSubquery { .. } | Expr::Exists { .. } if top => Ok(()),
         _ => {
             let mut refused = false;
