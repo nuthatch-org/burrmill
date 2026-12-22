@@ -593,10 +593,10 @@ mod tests {
     use datafusion_datasource::file_groups::FileGroup;
     use datafusion_execution::memory_pool::{GreedyMemoryPool, MemoryPool};
     use datafusion_execution::object_store::ObjectStoreUrl;
+    use datafusion_execution::runtime_env::RuntimeEnvBuilder;
     use datafusion_expr::Operator;
     use datafusion_physical_expr::expressions::{BinaryExpr, Column, lit};
     use datafusion_physical_plan::union::UnionExec;
-    use datafusion_execution::runtime_env::RuntimeEnvBuilder;
 
     fn batch(rows: usize) -> RecordBatch {
         let schema = Arc::new(Schema::new(vec![Field::new("k", DataType::Int64, false)]));
@@ -793,8 +793,7 @@ mod tests {
     fn late_rows(files: &[std::path::PathBuf]) -> Arc<dyn ExecutionPlan> {
         let schema = Arc::new(Schema::new(vec![Field::new("k", DataType::Int64, false)]));
         let k: Arc<dyn PhysicalExpr> = Arc::new(Column::new("k", 0));
-        let keep: Arc<dyn PhysicalExpr> =
-            Arc::new(BinaryExpr::new(k, Operator::GtEq, lit(0i64)));
+        let keep: Arc<dyn PhysicalExpr> = Arc::new(BinaryExpr::new(k, Operator::GtEq, lit(0i64)));
         let source = ParquetSource::new(Arc::clone(&schema)).with_predicate(Arc::clone(&keep));
         let groups = files
             .iter()
