@@ -1,0 +1,1 @@
+- An ungrouped `SUM` or `AVG` over integers adds each batch into one total, with no group index per row. ClickBench Q30 (ninety sums) went from 4,480 to 2,932 ms median at eight threads (#385).
