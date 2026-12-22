@@ -1,13 +1,14 @@
 //! A local microbenchmark of the join TPC-H Q21 falls back to under a small pool.
 //!
 //! The planner rule `SpillingJoins` rewrites a hash join whose build side holds more than half
-//! the statement pool into a sort-merge join, which spills through its sorts. This test builds
+//! the statement pool into a grace hash join (`GraceHashJoinExec`), which partitions both sides to
+//! the spill directory. This test builds
 //! that Q21 shape over synthetic keys — a large build table asked by a smaller probe table, in
 //! both a uniform and a skewed key distribution, with NULL keys in each — under a 32 MiB pool,
 //! and runs it two ways:
 //!
 //! - the current spill fallback, unmodified: the same SQL through [`Engine`], whose plan the rule
-//!   turns into a `SortMergeJoinExec`;
+//!   turns into a `GraceHashJoinExec`;
 //! - a partitioned hash join that exists only in this test: both sides are hashed into 16
 //!   partitions, a partition that does not fit in the pool is written to the spill directory as
 //!   Arrow IPC, and each partition is then joined on its own with an in-memory hash table.
@@ -20,7 +21,8 @@
 //! figures the comparison is about — bytes spilled, peak memory, elapsed — which
 //! `docs/bench/q21-join-microbench-2026-12-21.md` records.
 //!
-//! Production planning is untouched: the partitioned hash join is code in this test alone.
+//! The partitioned hash join here is the test's own, a second implementation to hold the engine's
+//! against.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -242,7 +244,7 @@ fn fallback(t: &Tables) -> Fallback {
             .unwrap()
             .to_string();
         assert!(
-            plan.contains("SortMergeJoinExec") && !plan.contains("HashJoinExec"),
+            plan.contains("GraceHashJoinExec") && !plan.contains(" HashJoinExec"),
             "the build side is over half the pool, so the join must fall back: {plan}"
         );
         let mut m = QueryMetrics::default();
@@ -517,7 +519,7 @@ fn run(name: &str, t: &Tables) {
         "{name}: the partitioned hash join answers differently"
     );
     println!(
-        "{name:8} | spill fallback (sort-merge): peak {:>5} MiB, spilled {:>5} MiB, {:>5} ms | \
+        "{name:8} | spill fallback: peak {:>5} MiB, spilled {:>5} MiB, {:>5} ms | \
          partitioned hash join: peak {:>5} MiB, spilled {:>5} MiB, {:>5} ms",
         f.peak_bytes >> 20,
         f.spilled_bytes >> 20,

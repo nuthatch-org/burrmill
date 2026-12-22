@@ -320,7 +320,7 @@ Said plainly, because a README that implies otherwise is the thing this project 
   router tests carry a ten-times allowance under `cfg!(test)`. The time sits in DataFusion's physical
   planning (`equivalence::properties`, `Statistics`), and is the engine's to recover.
 - **Spilling joins.** Under a budget with a spill directory, a hash join whose build side may not
-  fit is planned as a sort-merge join, which can spill, and TPC-H Q21, refused at SF10 under 2 GiB,
+  fit is planned as a grace hash join, which partitions both sides to disk, and TPC-H Q21, refused at SF10 under 2 GiB,
   answers at SF10, SF30 and SF100 (#383, docs/bench/tpch.md). The whole QoS view that at 512 MB
   spilled past 2 GB or ran to the 600 s wall has not been run again since.
 - **The owned operator alone runs 0 of 65 real statements.** Every fold sub-plan in the workload
