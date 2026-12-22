@@ -1,0 +1,1 @@
+- A window whose `RANGE` frame ends `n PRECEDING` now counts all of a NULL or infinite key's peers; past 8,192 rows it could stop at a batch boundary. Such a window reads its whole partition before answering, and that memory counts against the budget (#427)

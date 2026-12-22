@@ -183,3 +183,71 @@ fn a_named_window_is_scoped_to_its_select() {
             .contains("window \"w\" does not exist")
     );
 }
+
+/// A `RANGE` frame ending `n PRECEDING` still ends with the current row's peers where `key - n`
+/// is the key itself: NULL, infinity, a float too large for `n`. The peers here run past the first
+/// batch of 8,192 rows, where the streaming window took the frame as ended.
+#[test]
+fn a_range_end_that_does_not_move_waits_for_all_its_peers() {
+    let e = Engine::open_empty().unwrap();
+    for key in ["NULL", "'inf'::DOUBLE", "1e300"] {
+        for end in ["1 PRECEDING", "0 PRECEDING"] {
+            let got = rows(
+                &e,
+                &format!(
+                    "SELECT min(c) AS lo, max(c) AS hi, min(s) AS s FROM \
+                     (SELECT k, count(*) OVER w AS c, sum(i) OVER w::BIGINT AS s FROM \
+                       (SELECT i, CASE WHEN i < 10 THEN i::DOUBLE ELSE {key} END AS k \
+                        FROM range(0, 20000) r(i)) t \
+                      WINDOW w AS (ORDER BY k RANGE BETWEEN UNBOUNDED PRECEDING AND {end})) q \
+                     WHERE k IS NOT DISTINCT FROM {key}"
+                ),
+            );
+            assert_eq!(
+                got,
+                vec![json!({"lo": 20000, "hi": 20000, "s": 199990000})],
+                "{key} {end}"
+            );
+        }
+    }
+    let got = rows(
+        &e,
+        "SELECT min(c) AS lo, max(c) AS hi FROM (SELECT k, count(*) OVER (ORDER BY k RANGE \
+         BETWEEN 900 PRECEDING AND 900 PRECEDING) AS c FROM \
+         (SELECT CASE WHEN i < 10 THEN i END AS k FROM range(0, 20000) r(i)) t) q \
+         WHERE k IS NULL",
+    );
+    assert_eq!(got, vec![json!({"lo": 19990, "hi": 19990})]);
+}
+
+/// Empty frames over duplicate and NULL keys, as DuckDB 2.0.1 answers them: COUNT is 0, SUM and
+/// FIRST_VALUE are NULL, and a NULL key's `RANGE` offset frame is its peers.
+#[test]
+fn empty_frames_over_peers_and_nulls() {
+    let e = Engine::open_empty().unwrap();
+    let t = "(VALUES (1, 1, 10), (2, 1, NULL), (3, 2, 30), (4, 5, NULL), (5, 5, 50), \
+             (6, NULL, 60), (7, NULL, NULL)) AS t(id, k, v)";
+    let over = |frame: &str| {
+        rows(
+            &e,
+            &format!(
+                "SELECT count(v) OVER ({frame}) AS c, sum(v) OVER ({frame})::BIGINT AS s, \
+                 first_value(v) OVER ({frame}) AS f FROM {t} ORDER BY id"
+            ),
+        )
+        .iter()
+        .map(|r| (r["c"].as_i64(), r["s"].as_i64(), r["f"].as_i64()))
+        .collect::<Vec<_>>()
+    };
+    let empty = (Some(0), None, None);
+    let one = |v| (Some(1), Some(v), Some(v));
+    assert_eq!(
+        over("ORDER BY k, id ROWS BETWEEN 2 PRECEDING AND 2 PRECEDING"),
+        vec![empty, empty, one(10), empty, one(30), empty, one(50)]
+    );
+    let nulls = (Some(1), Some(60), Some(60));
+    assert_eq!(
+        over("ORDER BY k RANGE BETWEEN 1 PRECEDING AND 1 PRECEDING"),
+        vec![empty, empty, one(10), empty, empty, nulls, nulls]
+    );
+}
