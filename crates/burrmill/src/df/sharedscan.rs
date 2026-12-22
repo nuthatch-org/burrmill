@@ -192,14 +192,9 @@ fn bare(node: &Arc<dyn ExecutionPlan>) -> Result<Option<Bare>> {
     };
     let config = FileScanConfigBuilder::from(config.clone())
         .with_source(Arc::new(source))
+        .with_preserve_order(true)
         .build();
-    let scan: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(config);
-    // A cancellable scan, with the check kept.
-    let scan = match filter.input().name() == "CancelExec" {
-        true => replace_children_if_necessary(Arc::clone(filter.input()), vec![scan])?,
-        false => scan,
-    };
-    let bare = replace_children_if_necessary(Arc::clone(node), vec![scan])?;
+    let bare = over(node, filter, config)?;
     // Over the filter's output, which is what the node hands on.
     let schema = bare.schema();
     let applied = applied
@@ -207,6 +202,38 @@ fn bare(node: &Arc<dyn ExecutionPlan>) -> Result<Option<Bare>> {
         .filter_map(|e| reassign_expr_columns(e, &schema).ok())
         .collect();
     Ok(Some((bare, applied)))
+}
+
+/// `node`, the filter `filter`, over a scan of `config`.
+fn over(
+    node: &Arc<dyn ExecutionPlan>,
+    filter: &FilterExec,
+    config: FileScanConfig,
+) -> Result<Arc<dyn ExecutionPlan>> {
+    let scan: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(config);
+    // A cancellable scan, with the check kept.
+    let scan = match filter.input().name() == "CancelExec" {
+        true => replace_children_if_necessary(Arc::clone(filter.input()), vec![scan])?,
+        false => scan,
+    };
+    replace_children_if_necessary(Arc::clone(node), vec![scan])
+}
+
+/// `node` with each partition of its scan reading its own files and no other's. DataFusion's scan
+/// otherwise has its partitions take files from one queue, so what a partition reads depends on
+/// which others are running: a reader taking some partitions from the buffer and the rest from the
+/// files then read rows twice (#435).
+fn own_files(node: &Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
+    let Some(filter) = node.downcast_ref::<FilterExec>() else {
+        return Ok(Arc::clone(node));
+    };
+    let Some((_, config, _)) = parquet_under(filter) else {
+        return Ok(Arc::clone(node));
+    };
+    let config = FileScanConfigBuilder::from(config.clone())
+        .with_preserve_order(true)
+        .build();
+    over(node, filter, config)
 }
 
 impl PhysicalOptimizerRule for SharedScans {
@@ -256,7 +283,7 @@ impl PhysicalOptimizerRule for SharedScans {
                 }
                 Ok(Transformed::yes(Arc::new(SharedScanExec {
                     source: bare,
-                    fallback: p,
+                    fallback: own_files(&p)?,
                     filter: (!applied.is_empty()).then(|| conjunction(applied)),
                     group,
                     metrics: ExecutionPlanMetricsSet::new(),
@@ -562,7 +589,13 @@ mod tests {
     use super::*;
     use arrow::array::Int64Array;
     use arrow::datatypes::{DataType, Field, Schema};
+    use datafusion_datasource::PartitionedFile;
+    use datafusion_datasource::file_groups::FileGroup;
     use datafusion_execution::memory_pool::{GreedyMemoryPool, MemoryPool};
+    use datafusion_execution::object_store::ObjectStoreUrl;
+    use datafusion_expr::Operator;
+    use datafusion_physical_expr::expressions::{BinaryExpr, Column, lit};
+    use datafusion_physical_plan::union::UnionExec;
     use datafusion_execution::runtime_env::RuntimeEnvBuilder;
 
     fn batch(rows: usize) -> RecordBatch {
@@ -754,6 +787,71 @@ mod tests {
         (0..KEYS)
             .filter(|k| k % 1000 == 1 && k % 2 == 1 && k % 3 != 0)
             .count() as i64
+    }
+
+    /// A scan of `files`, one to a partition, under a filter that keeps every row.
+    fn late_rows(files: &[std::path::PathBuf]) -> Arc<dyn ExecutionPlan> {
+        let schema = Arc::new(Schema::new(vec![Field::new("k", DataType::Int64, false)]));
+        let k: Arc<dyn PhysicalExpr> = Arc::new(Column::new("k", 0));
+        let keep: Arc<dyn PhysicalExpr> =
+            Arc::new(BinaryExpr::new(k, Operator::GtEq, lit(0i64)));
+        let source = ParquetSource::new(Arc::clone(&schema)).with_predicate(Arc::clone(&keep));
+        let groups = files
+            .iter()
+            .map(|f| {
+                let size = std::fs::metadata(f).unwrap().len();
+                FileGroup::new(vec![PartitionedFile::new(f.to_str().unwrap(), size)])
+            })
+            .collect();
+        let config =
+            FileScanConfigBuilder::new(ObjectStoreUrl::local_filesystem(), Arc::new(source))
+                .with_file_groups(groups)
+                .build();
+        let scan: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(config);
+        Arc::new(FilterExec::try_new(keep, scan).unwrap())
+    }
+
+    /// The reader finds some partitions kept and others not, and reads the others from the files:
+    /// it must get those partitions' files and no more.
+    #[tokio::test]
+    async fn a_reader_of_partly_kept_partitions_reads_each_row_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..4)
+            .map(|i| {
+                let path = tmp.path().join(format!("{i}.parquet"));
+                let b = batch(1000);
+                let file = std::fs::File::create(&path).unwrap();
+                let mut w = ArrowWriter::try_new(file, b.schema(), None).unwrap();
+                w.write(&b).unwrap();
+                w.close().unwrap();
+                path
+            })
+            .collect();
+        let union = UnionExec::try_new(vec![late_rows(&files), late_rows(&files)]).unwrap();
+        let rule = SharedScans {
+            pool_bytes: 1 << 30,
+        };
+        let plan = rule.optimize(union, &ConfigOptions::new()).unwrap();
+        let [first, second] = plan.children()[..] else {
+            panic!("two reads");
+        };
+        let ctx = Arc::new(TaskContext::default());
+        let read = |node: Arc<dyn ExecutionPlan>, ctx: Arc<TaskContext>| async move {
+            let mut rows = 0;
+            for partition in 0..4 {
+                let mut stream = node.execute(partition, Arc::clone(&ctx)).unwrap();
+                while let Some(b) = stream.try_next().await.unwrap() {
+                    rows += b.num_rows();
+                }
+            }
+            rows
+        };
+        assert_eq!(read(Arc::clone(first), Arc::clone(&ctx)).await, 4000);
+        let driven = first.downcast_ref::<SharedScanExec>().expect("shared");
+        for slot in &driven.group.slots[..2] {
+            *lock(slot) = Slot::Spent;
+        }
+        assert_eq!(read(Arc::clone(second), ctx).await, 4000);
     }
 
     #[test]
