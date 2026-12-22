@@ -25,6 +25,7 @@ box at load 9-17, eight rounds of `main` (85dc29e) and this change run alternate
 | geomean against DuckDB's p50, mean of eight | 1.37 | 1.33 |
 | statements at or under DuckDB's p50 | 83-92 | 84-106 |
 
+These rounds ran with `values_floats` gated too, before it was put back; they were not repeated.
 Per statement, best of eight against best of eight, the geomean is 0.97 of `main`. #348's bar (p50 at
 or below DuckDB's) is not met.
 
