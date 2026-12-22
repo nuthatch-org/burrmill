@@ -1,0 +1,1 @@
+- Skip untyped NULL lists in list_concat and report INTEGER[] for small integer lists concatenated with INTEGER[] in typeof (#420).

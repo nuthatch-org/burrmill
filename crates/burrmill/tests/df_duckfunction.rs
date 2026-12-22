@@ -245,3 +245,18 @@ fn grapheme_reverse_integer_round_and_separators() {
     fails(&e, "SELECT TRIM('hello', 'world', 'aaa')");
     fails(&e, "SELECT [1.0, 2.0] <=> [2.0, 4.0]");
 }
+
+#[test]
+fn list_concat_skips_null_lists_but_pipes_propagate_them() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT list_concat(NULL, [1, 2]) = [1, 2] AS a, list_concat([1], NULL, [2]) = [1, 2] AS b,
+        ([1] || NULL::INT[]) IS NULL AS c, typeof([1] || NULL::INT[]) AS d,
+        typeof(NULL::INT[3] || [2]) AS e, typeof([1] || NULL::BIGINT[]) AS f",
+    );
+    assert_eq!(
+        got,
+        vec![json!({"a":true,"b":true,"c":true,"d":"INTEGER[]","e":"INTEGER[]","f":"BIGINT[]"})]
+    );
+}
