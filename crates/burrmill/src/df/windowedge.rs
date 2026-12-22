@@ -153,11 +153,8 @@ impl PhysicalOptimizerRule for WholeInput {
             }
             let repartition = !w.partition_keys().is_empty();
             let mut input = Arc::clone(w.input());
-            let whole = WindowAggExec::try_new(
-                w.window_expr().to_vec(),
-                Arc::clone(&input),
-                repartition,
-            )?;
+            let whole =
+                WindowAggExec::try_new(w.window_expr().to_vec(), Arc::clone(&input), repartition)?;
             // A window that streamed over input in another order now needs it sorted.
             if w.input_order_mode != InputOrderMode::Sorted
                 && let Some(Some(required)) = whole.required_input_ordering().into_iter().next()
@@ -176,7 +173,8 @@ impl PhysicalOptimizerRule for WholeInput {
                     w.window_expr().to_vec(),
                     input,
                     repartition,
-                )?) as Arc<dyn ExecutionPlan>));
+                )?)
+                    as Arc<dyn ExecutionPlan>));
             }
             Ok(Transformed::yes(Arc::new(whole) as Arc<dyn ExecutionPlan>))
         })
