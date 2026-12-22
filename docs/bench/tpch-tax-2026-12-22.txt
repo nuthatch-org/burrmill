@@ -193,3 +193,14 @@ TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory
 | 22 | 141 | 1068 | 190 | 1068 | 0 | 1.34x | 131 | same |
 
 22 the same as DuckDB, 0 refused, 0 different
+=== Q22, bench-head is 85dc29e, bench-substr has the substr fix ===
+bench-head load 8.89 | 22 | 101 | 402 | 343 | 290 | 0 | 3.40x | 215 | same |
+bench-substr load 8.47 | 22 | 301 | 445 | 132 | 297 | 0 | 0.44x | 129 | same |
+bench-head load 9.00 | 22 | 133 | 402 | 165 | 293 | 0 | 1.24x | 112 | same |
+bench-substr load 8.76 | 22 | 114 | 434 | 114 | 298 | 0 | 1.00x | 114 | same |
+bench-head load 8.76 | 22 | 131 | 429 | 272 | 302 | 0 | 2.08x | 113 | same |
+bench-substr load 9.58 | 22 | 142 | 422 | 131 | 301 | 0 | 0.92x | 126 | same |
+bench-head load 11.06 | 22 | 122 | 408 | 143 | 286 | 0 | 1.17x | 94 | same |
+bench-substr load 11.05 | 22 | 94 | 421 | 116 | 297 | 0 | 1.23x | 102 | same |
+bench-head load 11.05 | 22 | 108 | 414 | 142 | 294 | 0 | 1.32x | 99 | same |
+bench-substr load 11.21 | 22 | 103 | 415 | 104 | 296 | 0 | 1.01x | 106 | same |

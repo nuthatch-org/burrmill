@@ -8,7 +8,7 @@ Newest first. One entry per RFC-0044 slice.
 
 At SF10 and 8 threads Burrmill is now at or under datafusion-cli 55.2.0 on 19 of 22 queries, under a
 load of 11 to 22. Q4 and Q10 are within 1.05x. Q22, at 1.45x, was `burrmill_substr` copying every row;
-it now slices, and Q22 takes 1.5 s of CPU a run against 2.7 s. Filter pushdown set in datafusion-cli
+it now slices, and Q22 takes 1.5 s of CPU a run against 2.7 s, 1.02x datafusion-cli at a load of 8 to 11. Filter pushdown set in datafusion-cli
 makes it slower, so it is not the tax. Table, method and load in `docs/bench/tpch-tax.md`.
 
 ---

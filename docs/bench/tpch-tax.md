@@ -1,6 +1,6 @@
 # Where Burrmill's time over datafusion-cli on TPC-H at SF10 goes (#384)
 
-## 2026-12-22: the gap has closed on all but Q22
+## 2026-12-22: the gap has closed, Q22 after a `substr` fix
 
 Measured on the ThinkPad (32 threads), Burrmill's engine at 85dc29e, TPC-H SF10 as tpchgen-cli
 4.0.0 wrote it (16 parts), **8 threads**, best of 3 warm runs, 2 GiB budget, every answer the same
@@ -62,8 +62,11 @@ The last two columns are datafusion-cli again with one of Burrmill's scan settin
 - **The `substr` fix, in CPU.** Q22 alone, process user and system time of 41 runs less that of one,
   over 40, five alternating pairs at a load of 55 to 70: **2.66 s of CPU a run before, 1.51 s after**
   (medians; before 1.54 to 3.03, after 1.03 to 1.93, lower in four pairs of five). Wall times at that
-  load ran from 157 to 375 ms before and 164 to 407 ms after and show nothing. A quiet-box timing of
-  Q22 against datafusion-cli is still to be made.
+  load ran from 157 to 375 ms before and 164 to 407 ms after and show nothing.
+- **Q22 is level with datafusion-cli after the fix.** Five alternating pairs at a load of 8 to 11,
+  best of 7 each: Burrmill 142 to 343 ms before (median 165) and **104 to 132 ms after (median
+  116)**, datafusion-cli 94 to 215 ms (median 113). Burrmill over datafusion-cli in the same run
+  went from a median of 1.52x to **1.02x**.
 
 **Not remeasured:** the four candidates switched off one at a time, below. The 2,048-row batch is no
 longer one of them, since a budgeted session runs at DataFusion's 8,192.
