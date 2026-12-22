@@ -631,9 +631,9 @@ impl Plan {
                 continue;
             }
             let fixed = match c.inferred {
-                InferredType::Integer | InferredType::Timestamp => rows * 8,
+                InferredType::Integer | InferredType::Double | InferredType::Timestamp => rows * 8,
                 InferredType::Decimal { .. } => rows * 16,
-                InferredType::Date => rows * 4,
+                InferredType::Date | InferredType::Float => rows * 4,
                 InferredType::Boolean => rows.div_ceil(8),
                 InferredType::Text => (rows + batches) * 4 + tallies.get(i).map_or(0, |t| t.bytes),
             };
@@ -721,6 +721,9 @@ impl ColumnBuilder {
                 Self::Timestamp(TimestampMicrosecondBuilder::with_capacity(rows))
             }
             InferredType::Text => Self::Text(StringBuilder::with_capacity(rows, bytes)),
+            InferredType::Float | InferredType::Double => {
+                unreachable!("text is never read as a float")
+            }
         }
     }
 
@@ -1009,6 +1012,8 @@ fn arrow_type(t: &InferredType) -> DataType {
     match t {
         InferredType::Integer => DataType::Int64,
         InferredType::Decimal { precision, scale } => DataType::Decimal128(*precision, *scale),
+        InferredType::Float => DataType::Float32,
+        InferredType::Double => DataType::Float64,
         InferredType::Date => DataType::Date32,
         InferredType::Timestamp => DataType::Timestamp(TimeUnit::Microsecond, None),
         InferredType::Boolean => DataType::Boolean,

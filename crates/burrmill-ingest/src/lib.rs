@@ -35,6 +35,7 @@ use arrow::array::{Array, AsArray, RecordBatch};
 use arrow::datatypes::{
     DataType, Date32Type, Decimal128Type, Int64Type, TimeUnit, TimestampMicrosecondType,
 };
+use arrow::util::display::array_value_to_string;
 
 pub use budget::{Budget, BudgetUse};
 pub use error::{BudgetBreach, IngestError, Result};
@@ -310,6 +311,9 @@ fn cell_string(col: &Arc<dyn Array>, row: usize) -> Option<String> {
             .as_primitive::<TimestampMicrosecondType>()
             .value(row)
             .to_string(),
+        DataType::Float32 | DataType::Float64 => {
+            array_value_to_string(col, row).unwrap_or_default()
+        }
         other => format!("{other:?}"),
     })
 }

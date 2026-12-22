@@ -1022,7 +1022,7 @@ mod tests {
                 "SELECT merchant, round(sum(amount) / count(*), 2) AS mean FROM t GROUP BY merchant",
             )
             .unwrap();
-        assert!(mean.contains(r#""mean":"5""#), "{mean}");
+        assert!(mean.contains(r#""mean":"5.0""#), "{mean}");
         assert_eq!(bucket(0), "0-9");
         assert_eq!(bucket(9), "0-9");
         assert_eq!(bucket(10), "10-99");
