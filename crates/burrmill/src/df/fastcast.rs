@@ -296,23 +296,56 @@ fn duck_decimal(s: &str, precision: u8) -> Option<i128> {
     })
 }
 
-/// An optional `-` and 1..=p significant digits, as i128; `None` sends the value to [`duck_decimal`].
-fn plain(s: &str, precision: u8) -> Option<i128> {
+/// Eight ASCII digits as the number they write; `None` if any byte is not a digit. The bytes are
+/// tested, and neighbours joined into pairs, fours and the eight, inside one `u64`.
+#[inline(always)]
+fn eight_digits(b: &[u8; 8]) -> Option<u64> {
+    const ZEROS: u64 = 0x3030_3030_3030_3030;
+    const HIGH: u64 = 0xf0f0_f0f0_f0f0_f0f0;
+    const PAIRS: u64 = 0x0000_00ff_0000_00ff;
+    let x = u64::from_le_bytes(*b);
+    // `0` to `9` are 0x30 to 0x39: the high half is 3, and still 3 with 6 added.
+    if x & HIGH != ZEROS || x.wrapping_add(0x0606_0606_0606_0606) & HIGH != ZEROS {
+        return None;
+    }
+    let x = x - ZEROS;
+    let x = x * 10 + (x >> 8);
+    let high = (x & PAIRS).wrapping_mul(100 + (1_000_000 << 32));
+    let low = ((x >> 16) & PAIRS).wrapping_mul(1 + (10_000 << 32));
+    Some(high.wrapping_add(low) >> 32)
+}
+
+/// An optional `-` and 1..=p significant digits, p at most 38, as i128; `None` for any other text,
+/// which its caller then reads the slow way. Every text to integer path tries this first.
+pub(super) fn plain(s: &str, precision: u8) -> Option<i128> {
     let b = s.as_bytes();
-    let (neg, digits) = match b.first()? {
+    let (neg, mut digits) = match b.first()? {
         b'-' => (true, &b[1..]),
         _ => (false, b),
     };
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+    if digits.is_empty() {
         return None;
     }
-    let significant = digits.iter().skip_while(|&&d| d == b'0').count();
-    if significant > precision as usize {
-        return None;
+    if digits.len() > precision as usize {
+        let zeros = digits.iter().take_while(|&&d| d == b'0').count();
+        digits = &digits[zeros..];
+        if digits.len() > precision as usize {
+            return None;
+        }
     }
-    let mut v: i128 = 0;
-    for &d in digits {
-        v = v * 10 + (d - b'0') as i128;
+    // The digits left over from the eights come first, so each step after them is one multiply.
+    let (head, eights) = digits.as_rchunks::<8>();
+    let mut first = 0u64;
+    for &d in head {
+        let d = d.wrapping_sub(b'0');
+        if d > 9 {
+            return None;
+        }
+        first = first * 10 + u64::from(d);
+    }
+    let mut v = i128::from(first);
+    for e in eights {
+        v = v * 100_000_000 + i128::from(eight_digits(e)?);
     }
     Some(if neg { -v } else { v })
 }
@@ -383,7 +416,53 @@ impl ScalarUDFImpl for TextToDecimal {
 
 #[cfg(test)]
 mod tests {
-    use super::plain;
+    use super::super::wide::Wide;
+    use super::{duck_int, plain};
+
+    /// [`plain`] a digit at a time, as it was first written.
+    fn by_digit(s: &str, precision: u8) -> Option<i128> {
+        let digits = s.strip_prefix('-').unwrap_or(s);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if digits.trim_start_matches('0').len() > precision as usize {
+            return None;
+        }
+        let v = digits
+            .bytes()
+            .fold(0i128, |v, d| v * 10 + i128::from(d - b'0'));
+        Some(if s.starts_with('-') { -v } else { v })
+    }
+
+    #[test]
+    fn eight_at_a_time_reads_what_a_digit_at_a_time_reads() {
+        // What it reads, the slow readers its callers would have asked read as the same number.
+        let same = |s: &str, p: u8| {
+            let v = plain(s, p);
+            assert_eq!(v, by_digit(s, p), "{s:?} at {p}");
+            if v.is_some() {
+                assert_eq!(duck_int(s), v, "{s:?}");
+                let wide = Wide::<5>::parse_integer(s).unwrap();
+                assert_eq!(wide, v.map(Wide::from_i128), "{s:?}");
+            }
+        };
+        for len in 0..=41usize {
+            for (sign, zeros) in [("", 0), ("-", 0), ("", 1), ("-", 3), ("", 9), ("", len)] {
+                let digits = (0..len).map(|i| match i < zeros {
+                    true => '0',
+                    false => char::from(b'1' + (i * 7 % 9) as u8),
+                });
+                let s: String = sign.chars().chain(digits).collect();
+                (1..=38).for_each(|p| same(&s, p));
+                // Every ASCII byte, and a digit that is not ASCII, at every place.
+                for at in 0..s.len() {
+                    for c in (0..=127u8).map(char::from).chain(['\u{663}', '\u{ff11}']) {
+                        same(&format!("{}{c}{}", &s[..at], &s[at + 1..]), 38);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_fast_path_takes_only_what_is_plainly_an_integer() {
@@ -506,13 +585,11 @@ impl TextToInt {
 
     /// `a` read as `self.to`, a refused value an error or, if `safe`, NULL.
     pub(super) fn convert(&self, a: &ArrayRef) -> Result<ArrayRef> {
-        use arrow::array::{Int64Array, UInt64Array};
+        use arrow::array::{Int64Builder, UInt64Builder};
         let strict = CastOptions {
             safe: self.safe,
             ..Default::default()
         };
-        let text = cast_with_options(a, &DataType::Utf8, &CastOptions::default())?;
-        let text = text.as_string::<i32>();
         let signed = matches!(
             self.to,
             DataType::Int8 | DataType::Int16 | DataType::Int32 | DataType::Int64
@@ -524,15 +601,15 @@ impl TextToInt {
             DataType::Int64 => i64::MIN as i128,
             _ => 0,
         };
-        let max: u128 = match self.to {
-            DataType::Int8 => i8::MAX as u128,
-            DataType::Int16 => i16::MAX as u128,
-            DataType::Int32 => i32::MAX as u128,
-            DataType::Int64 => i64::MAX as u128,
-            DataType::UInt8 => u8::MAX as u128,
-            DataType::UInt16 => u16::MAX as u128,
-            DataType::UInt32 => u32::MAX as u128,
-            _ => u64::MAX as u128,
+        let max: i128 = match self.to {
+            DataType::Int8 => i8::MAX as i128,
+            DataType::Int16 => i16::MAX as i128,
+            DataType::Int32 => i32::MAX as i128,
+            DataType::Int64 => i64::MAX as i128,
+            DataType::UInt8 => u8::MAX as i128,
+            DataType::UInt16 => u16::MAX as i128,
+            DataType::UInt32 => u32::MAX as i128,
+            _ => u64::MAX as i128,
         };
         let refuse = |s: &str| {
             datafusion_common::DataFusionError::Execution(format!(
@@ -540,33 +617,35 @@ impl TextToInt {
                 duck_int_name(&self.to)
             ))
         };
-        let mut vals: Vec<Option<i128>> = Vec::with_capacity(text.len());
-        for i in 0..text.len() {
-            if text.is_null(i) {
-                vals.push(None);
-                continue;
-            }
-            let s = text.value(i);
-            let v = match prefixed(s) {
-                Some(Some(v)) if v <= max => Some(v as i128),
-                Some(_) if self.safe => None,
-                Some(_) => return Err(refuse(s)),
-                None => match duck_int(s) {
-                    Some(v) if v >= min && v <= max as i128 => Some(v),
-                    _ if self.safe => None,
-                    _ => return Err(refuse(s)),
+        let read = |s: &str| -> Result<Option<i128>> {
+            // Plain digits have no prefix, and `duck_int` reads them as the same number.
+            let v = match plain(s, 38) {
+                Some(v) => Some(v),
+                None => match prefixed(s) {
+                    Some(v) => v.and_then(|v| i128::try_from(v).ok()),
+                    None => duck_int(s),
                 },
             };
-            vals.push(v);
-        }
+            match v {
+                Some(v) if v >= min && v <= max => Ok(Some(v)),
+                _ if self.safe => Ok(None),
+                _ => Err(refuse(s)),
+            }
+        };
         let wide: ArrayRef = if signed {
-            Arc::new(Int64Array::from_iter(
-                vals.iter().map(|v| v.map(|v| v as i64)),
-            ))
+            let mut out = Int64Builder::with_capacity(a.len());
+            each_text(a, |s| {
+                out.append_option(s.map(read).transpose()?.flatten().map(|v| v as i64));
+                Ok(())
+            })?;
+            Arc::new(out.finish())
         } else {
-            Arc::new(UInt64Array::from_iter(
-                vals.iter().map(|v| v.map(|v| v as u64)),
-            ))
+            let mut out = UInt64Builder::with_capacity(a.len());
+            each_text(a, |s| {
+                out.append_option(s.map(read).transpose()?.flatten().map(|v| v as u64));
+                Ok(())
+            })?;
+            Arc::new(out.finish())
         };
         Ok(cast_with_options(&wide, &self.to, &strict)?)
     }
@@ -574,7 +653,85 @@ impl TextToInt {
 
 #[cfg(test)]
 mod hex_tests {
-    use super::{duck_int, prefixed};
+    use super::{TextToInt, duck_int, prefixed};
+    use arrow::array::{Array, ArrayRef, LargeStringArray, StringArray, StringViewArray};
+    use arrow::datatypes::DataType;
+    use arrow::util::display::array_value_to_string;
+    use std::sync::Arc;
+
+    #[test]
+    fn integers_stop_at_the_edges_of_their_type() {
+        for (to, least, most, below, above) in [
+            (DataType::Int8, "-128", "127", "-129", "128"),
+            (DataType::Int16, "-32768", "32767", "-32769", "32768"),
+            (
+                DataType::Int32,
+                "-2147483648",
+                "2147483647",
+                "-2147483649",
+                "2147483648",
+            ),
+            (
+                DataType::Int64,
+                "-9223372036854775808",
+                "9223372036854775807",
+                "-9223372036854775809",
+                "9223372036854775808",
+            ),
+            (DataType::UInt8, "0", "255", "-1", "256"),
+            (DataType::UInt16, "0", "65535", "-1", "65536"),
+            (DataType::UInt32, "0", "4294967295", "-1", "4294967296"),
+            (
+                DataType::UInt64,
+                "0",
+                "18446744073709551615",
+                "-1",
+                "18446744073709551616",
+            ),
+        ] {
+            let zeros = format!("{}{most}", "0".repeat(40));
+            let hex = format!("0x{:x}", most.parse::<u64>().unwrap());
+            let long = "9".repeat(60);
+            let texts = [
+                Some(least),
+                Some(most),
+                Some(&zeros),
+                Some(&hex),
+                Some("-0"),
+                Some(" 7 "),
+                Some("1e2"),
+                None,
+                Some(below),
+                Some(above),
+                Some(&long),
+                Some("0xffffffffffffffffffffffffffffffff"),
+                Some("x"),
+            ];
+            let want = [
+                least, most, most, most, "0", "7", "100", "", "", "", "", "", "",
+            ];
+            let arrays: [ArrayRef; 3] = [
+                Arc::new(StringArray::from(texts.to_vec())),
+                Arc::new(LargeStringArray::from(texts.to_vec())),
+                Arc::new(StringViewArray::from(texts.to_vec())),
+            ];
+            for a in arrays {
+                let got = TextToInt::new(to.clone(), true).convert(&a).unwrap();
+                assert_eq!(got.data_type(), &to);
+                for (i, want) in want.iter().enumerate() {
+                    assert_eq!(got.is_null(i), want.is_empty(), "{:?} as {to}", texts[i]);
+                    assert_eq!(&array_value_to_string(&got, i).unwrap(), want);
+                }
+                // `CAST` takes the ones that fit and refuses each of the others.
+                let cast = TextToInt::new(to.clone(), false);
+                assert_eq!(&cast.convert(&a.slice(0, 8)).unwrap(), &got.slice(0, 8));
+                for i in 8..texts.len() {
+                    let e = cast.convert(&a.slice(i, 1)).unwrap_err().to_string();
+                    assert!(e.contains(texts[i].unwrap()), "{e}");
+                }
+            }
+        }
+    }
 
     // Each as DuckDB 1.5 read it (`TRY_CAST(... AS BIGINT)`, `duck-eval`).
     #[test]
@@ -644,10 +801,12 @@ pub(crate) fn literal_as(s: &str, to: &DataType) -> Option<ScalarValue> {
 
 /// Text as DuckDB's HUGEINT cast reads it: all of i128, where DECIMAL(38,0) stops at 38 digits.
 pub(crate) fn duck_hugeint(s: &str) -> Option<i128> {
-    super::wide::Wide::<3>::parse_integer(s)
-        .ok()
-        .flatten()?
-        .to_i128()
+    plain(s, 38).or_else(|| {
+        super::wide::Wide::<3>::parse_integer(s)
+            .ok()
+            .flatten()?
+            .to_i128()
+    })
 }
 
 fn past_decimal(shown: &str) -> datafusion_common::DataFusionError {
