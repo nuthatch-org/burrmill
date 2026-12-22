@@ -1,8 +1,8 @@
 === default-1 ===
 start 23:38:23 load 10.75 23.44 18.42
 end 23:40:25 load 16.02 21.14 18.22 rc 0
-DuckDB: CLI /home/grokbot/orchestra/cargo-target/burrmill/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
-TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
+DuckDB: CLI duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
 | Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | 347 | 741 | 600 | 239 | 0 | 1.73x | 772 | same |
@@ -33,9 +33,9 @@ TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 
 === pushdown-1 ===
 start 23:40:25 load 16.02 21.14 18.22
 end 23:42:47 load 16.93 20.52 18.46 rc 0
-DuckDB: CLI /home/grokbot/orchestra/cargo-target/burrmill/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+DuckDB: CLI duckdb, v2.0.1 (Cyanoptera) 8d78114e90
 datafusion-cli also sets: datafusion.execution.parquet.pushdown_filters=true
-TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
 | Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | 647 | 801 | 1019 | 313 | 0 | 1.57x | 1195 | same |
@@ -66,9 +66,9 @@ TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 
 === nostats-1 ===
 start 23:42:47 load 16.93 20.52 18.46
 end 23:45:10 load 15.57 17.96 17.77 rc 0
-DuckDB: CLI /home/grokbot/orchestra/cargo-target/burrmill/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+DuckDB: CLI duckdb, v2.0.1 (Cyanoptera) 8d78114e90
 datafusion-cli also sets: datafusion.execution.collect_statistics=false
-TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
 | Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | 525 | 814 | 832 | 309 | 0 | 1.58x | 1014 | same |
@@ -99,9 +99,9 @@ TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 
 === nostats-2 ===
 start 23:45:10 load 15.57 17.96 17.77
 end 23:48:12 load 22.12 19.98 18.60 rc 0
-DuckDB: CLI /home/grokbot/orchestra/cargo-target/burrmill/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+DuckDB: CLI duckdb, v2.0.1 (Cyanoptera) 8d78114e90
 datafusion-cli also sets: datafusion.execution.collect_statistics=false
-TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
 | Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | 855 | 808 | 1405 | 298 | 0 | 1.64x | 1688 | same |
@@ -132,9 +132,9 @@ TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 
 === pushdown-2 ===
 start 23:48:12 load 22.12 19.98 18.60
 end 23:51:28 load 22.72 20.99 19.26 rc 0
-DuckDB: CLI /home/grokbot/orchestra/cargo-target/burrmill/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+DuckDB: CLI duckdb, v2.0.1 (Cyanoptera) 8d78114e90
 datafusion-cli also sets: datafusion.execution.parquet.pushdown_filters=true
-TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
 | Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | 472 | 791 | 677 | 304 | 0 | 1.43x | 873 | same |
@@ -165,8 +165,8 @@ TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 
 === default-2 ===
 start 23:51:28 load 22.72 20.99 19.26
 end 23:54:09 load 22.44 21.62 19.78 rc 0
-DuckDB: CLI /home/grokbot/orchestra/cargo-target/burrmill/duckdb-2.0.1/duckdb, v2.0.1 (Cyanoptera) 8d78114e90
-TPC-H over /home/grokbot/burrmill-orchestra/data/tpch/sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
+DuckDB: CLI duckdb, v2.0.1 (Cyanoptera) 8d78114e90
+TPC-H over sf10 at 8 threads, budget 2048 MiB, spilling to a temporary directory, best of 3, engines: both
 | Q | DuckDB ms | DuckDB peak RSS MiB | Burrmill ms | Burrmill peak RSS MiB | most spilled MiB | ratio | datafusion-cli ms | answer |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | 1 | 884 | 804 | 1185 | 303 | 0 | 1.34x | 1507 | same |
