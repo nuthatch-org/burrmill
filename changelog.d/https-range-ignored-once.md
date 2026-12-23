@@ -1,0 +1,1 @@
+- The CLI asks once more when a server answers an `https://` Range GET with 200, without reading that response: Cloudflare does so for the first Range GET after a HEAD of a large file, which made Burrmill refuse ClickBench's public `hits.parquet`. A second 200 is refused as before. (#385)

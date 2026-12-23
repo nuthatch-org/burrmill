@@ -108,6 +108,17 @@ Parquet bytes. The socket received 10,434 bytes including TLS and headers
 (sum of positive TCP receive lengths in strace). The server advertised the
 whole file. Its actual body bytes sent before disconnect are unknown.
 
+Followed up on 2026-12-23. `curl`, without Burrmill, showed that the first Range
+GET after a HEAD of that URL is answered 200, on a new connection too, and the
+Range GET after it 206. A Range GET with no HEAD before it got 206. **Inferred:**
+the HEAD's cache miss at Cloudflare does this. The CLI now asks once more on a
+200 and leaves that response's body unread. With temporary logging in the CLI,
+`COUNT(*)` then returned 99,997,497 from one HEAD and three GETs (one answered
+200), reading 2,504,852 body bytes. The `AdvEngineID <> 0` count returned 630,500
+from one HEAD and 216 GETs (one answered 200), reading 3,446,382 body bytes.
+These counts exclude headers and whatever the server sent of the 200 before the
+connection closed.
+
 As a separate control, a loopback HTTP server served ranges from the downloaded
 file and counted response bodies. Q1 returned 99,997,497 after two GETs
 (2,504,852 bytes). Q2 returned 630,500 after 215 GETs (3,446,382 bytes).
