@@ -17,9 +17,12 @@ This project's build, test and lint commands are [yatr](https://github.com/cargo
 | `asof` | Generated ASOF joins against a nearest-row reference, BURRMILL_CASES cases, 3,000 unless set |  | cached on its inputs |
 | `attribution` | Fail if a commit since the merge base, or the PR title or body, carries AI-tool attribution |  | always runs |
 | `bench-lint` | Clippy on the bench, which builds a bundled DuckDB |  | cached on its inputs |
+| `bindings` | The header is current, and the OCaml, Gleam and Zig examples run (needs cbindgen and each toolchain) |  | always runs |
+| `c-abi` | Clippy on the C ABI and the Gleam NIF, and the C ABI's tests |  | cached on its inputs |
+| `c-header` | Write crates/burrmill-c/include/burrmill.h from the C ABI (needs cbindgen) |  | always runs |
 | `changelog-check` | Fail if a PR changing crates/ adds no changelog.d/ fragment, or adds a bullet to CHANGELOG.md's Unreleased section |  | always runs |
 | `changelog-fold` | Release prep: fold changelog.d/ into a CHANGELOG.md section, `yatr run changelog-fold -- X.Y.Z` |  | always runs |
-| `ci` | Every CI job but demo | `fmt-check`, `fuzz-lock`, `agents-check`, `attribution`, `changelog-check`, `claims-check`, `dist-test`, `lint`, `test`, `cli`, `bench-lint`, `deny`, `ingest`, `ingest-size`, `tab`, `tab-build`, `engine-size`, `sqllogictest` | runs its dependencies only |
+| `ci` | Every CI job but demo and bindings | `fmt-check`, `fuzz-lock`, `agents-check`, `attribution`, `changelog-check`, `claims-check`, `dist-test`, `lint`, `test`, `cli`, `c-abi`, `bench-lint`, `deny`, `ingest`, `ingest-size`, `tab`, `tab-build`, `engine-size`, `sqllogictest` | runs its dependencies only |
 | `claims-check` | Fail if README.md, a crate description or the release notes claim to be faster than DuckDB, unless docs/bench/claims-allowed.txt allows it |  | always runs |
 | `cli` | Clippy and tests on burrmill-cli, the burrmill binary |  | cached on its inputs |
 | `cli-musl` | The burrmill binary static on x86_64 musl, and run (Linux, needs musl-gcc) |  | cached on its inputs |

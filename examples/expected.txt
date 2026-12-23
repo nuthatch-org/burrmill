@@ -1,0 +1,6 @@
+addr total
+alice 42
+bob NULL
+carol 7
+receipt verified
+tampered receipt refused

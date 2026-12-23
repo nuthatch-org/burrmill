@@ -1,0 +1,5 @@
+name = "burrmill"
+version = "0.0.1"
+description = "Burrmill from Gleam, on the BEAM: a Rustler NIF over the C ABI."
+licences = ["MIT", "Apache-2.0"]
+target = "erlang"
