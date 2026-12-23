@@ -56,7 +56,7 @@ fn nearest_quotient(n: u128, d: u128) -> f64 {
     } else {
         (n, d << -shift)
     };
-    let q = n / d | u128::from(!n.is_multiple_of(d));
+    let q = (n / d) | u128::from(!n.is_multiple_of(d));
     q as f64 * 2f64.powi(-shift)
 }
 
