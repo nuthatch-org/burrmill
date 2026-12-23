@@ -283,15 +283,6 @@ fn kind(p: &Path) -> Kind {
 
 /// The table `name` over the file or directory at `path`, read as its extension says.
 fn file(b: EngineBuilder, path: &Path, name: &str) -> EngineBuilder {
-    // A Parquet path with no directory part is read as an object-store key and not found, so
-    // `my.parquet` is opened as `./my.parquet`.
-    let dotted;
-    let path = if path.is_relative() && path.components().count() == 1 {
-        dotted = Path::new(".").join(path);
-        dotted.as_path()
-    } else {
-        path
-    };
     match kind(path) {
         Kind::Csv => b.csv(path, name),
         Kind::Json => b.json(path, name),

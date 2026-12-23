@@ -672,14 +672,35 @@ fn refusals_say_what_to_do_instead() {
 #[test]
 fn a_parquet_path_without_a_directory_part_opens() {
     let t = tempfile::tempdir().unwrap();
-    write(&t.path().join("my.parquet"), 0, 3);
-    let o = Command::new(env!("CARGO_BIN_EXE_burrmill"))
-        .current_dir(t.path())
-        .args(["q", "SELECT COUNT(*) FROM my", "my.parquet"])
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(String::from_utf8_lossy(&o.stdout).contains('3'));
+    write(&t.path().join("o.parquet"), 0, 3);
+    write(&t.path().join("sub/o.parquet"), 0, 3);
+    let absolute = format!("o={}", t.path().join("o.parquet").display());
+    let answer = |table: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_burrmill"))
+            .current_dir(t.path())
+            .args(["q", "SELECT * FROM o ORDER BY 1", table])
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{table}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let expected = answer(&absolute);
+    assert_eq!(expected.lines().count(), 4, "{expected}");
+    for table in [
+        "o=o.parquet",
+        "o.parquet",
+        "o=./o.parquet",
+        "o=sub/o.parquet",
+        // A glob's matches have no directory part either.
+        "o=o*.parquet",
+        "o*.parquet",
+    ] {
+        assert_eq!(answer(table), expected, "{table}");
+    }
 }
 
 /// A server on 127.0.0.1 for one file: HEAD, and GET with or without Range support. It counts the
