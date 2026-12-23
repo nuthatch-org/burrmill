@@ -4,7 +4,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use arrow::array::{Int64Array, StringArray};
+use arrow::array::{
+    Array, ArrayRef, Date32Array, Decimal128Array, Float32Array, Float64Array, Int32Array,
+    Int64Array, ListArray, StringArray, StructArray, TimestampMicrosecondArray,
+    TimestampMillisecondArray,
+};
+use arrow::buffer::OffsetBuffer;
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, BurrmillError, Engine, QueryMetrics};
@@ -307,4 +312,236 @@ fn sql_still_cannot_read_a_file() {
     ] {
         assert!(e.sql(&sql).is_err(), "{sql}");
     }
+}
+
+/// A one-row-group file of the columns given, each nullable or REQUIRED as said.
+fn columns(path: &Path, cols: Vec<(&str, ArrayRef, bool)>) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let batch = RecordBatch::try_from_iter_with_nullable(cols).unwrap();
+    let f = std::fs::File::create(path).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(f, batch.schema(), None).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+}
+
+/// `x` alone, REQUIRED when it holds no NULL, as DuckDB's `COPY table TO` writes it.
+fn x(path: &Path, a: ArrayRef) {
+    let nullable = a.null_count() > 0;
+    columns(path, vec![("x", a, nullable)]);
+}
+
+fn ints(v: &[Option<i64>]) -> ArrayRef {
+    Arc::new(Int64Array::from(v.to_vec()))
+}
+
+fn structs(v: &[Option<i64>]) -> ArrayRef {
+    let nullable = v.iter().any(Option::is_none);
+    let child = Arc::new(Field::new("n", DataType::Int64, nullable));
+    Arc::new(StructArray::from(vec![(child, ints(v))]))
+}
+
+fn lists(v: &[Option<i64>]) -> ArrayRef {
+    let item = Arc::new(Field::new("item", DataType::Int64, v.contains(&None)));
+    let offsets = OffsetBuffer::from_lengths(std::iter::repeat_n(1, v.len()));
+    Arc::new(ListArray::new(item, offsets, ints(v), None))
+}
+
+/// The files `a` and `b` under `t/`, in that path order and then the other.
+fn both_orders(a: &ArrayRef, b: &ArrayRef, mut check: impl FnMut(&Path, &str)) {
+    for (order, first, second) in [("as given", a, b), ("reversed", b, a)] {
+        let tmp = tempfile::tempdir().unwrap();
+        x(&tmp.path().join("t/a.parquet"), first.clone());
+        x(&tmp.path().join("t/b.parquet"), second.clone());
+        check(&tmp.path().join("t"), order);
+    }
+}
+
+fn open(dir: &Path) -> Result<Engine, BurrmillError> {
+    Engine::builder().parquet(dir, "t").open()
+}
+
+#[test]
+fn a_column_is_nullable_if_any_file_says_so() {
+    let (required, nulls) = ([Some(1), Some(2)], [None, Some(3)]);
+    both_orders(&ints(&required), &ints(&nulls), |dir, order| {
+        let e = open(dir).unwrap();
+        let n = |w: &str| count(&e, &format!("SELECT count(*) FROM t WHERE {w}"));
+        assert_eq!(n("x IS NULL"), 1, "{order}");
+        assert_eq!(n("x IS NOT NULL"), 3, "{order}");
+        assert_eq!(count(&e, "SELECT count(x) FROM t"), 3, "{order}");
+        assert_eq!(count(&e, "SELECT sum(x) FROM t"), 6, "{order}");
+    });
+    let strings = |v: Vec<Option<&str>>| -> ArrayRef { Arc::new(StringArray::from(v)) };
+    both_orders(
+        &strings(vec![Some("a")]),
+        &strings(vec![None, Some("b")]),
+        |dir, order| {
+            let e = open(dir).unwrap();
+            let n = count(&e, "SELECT count(*) FROM t WHERE x IS NULL");
+            assert_eq!(n, 1, "{order}");
+        },
+    );
+    for (nested, sql) in [
+        (structs as fn(&[Option<i64>]) -> ArrayRef, "x.n"),
+        (lists, "x[1]"),
+    ] {
+        both_orders(&nested(&required), &nested(&nulls), |dir, order| {
+            let e = open(dir).unwrap();
+            let q = format!("SELECT count(*) FROM t WHERE {sql} IS NULL");
+            assert_eq!(count(&e, &q), 1, "{sql} {order}");
+        });
+    }
+}
+
+#[test]
+fn a_nest_and_a_store_take_nullability_from_every_file() {
+    use object_store::{ObjectStore, ObjectStoreExt, PutPayload, path::Path as Key};
+    both_orders(
+        &ints(&[Some(1), Some(2)]),
+        &ints(&[None, Some(3)]),
+        |dir, order| {
+            let tmp = tempfile::tempdir().unwrap();
+            let segments = tmp.path().join("segments");
+            std::fs::create_dir_all(&segments).unwrap();
+            let store = object_store::memory::InMemory::new();
+            for (from, to) in [("a", "t-0"), ("b", "t-1")] {
+                let file = dir.join(format!("{from}.parquet"));
+                std::fs::copy(&file, segments.join(format!("{to}.parquet"))).unwrap();
+                let payload = PutPayload::from(std::fs::read(&file).unwrap());
+                for key in [
+                    format!("lake/{to}.parquet"),
+                    format!("n/segments/{to}.parquet"),
+                ] {
+                    let key = Key::parse(key).unwrap();
+                    futures::executor::block_on(store.put(&key, payload.clone())).unwrap();
+                }
+            }
+            let store: Arc<dyn ObjectStore> = Arc::new(store);
+            let sql = "SELECT count(*) FROM t WHERE x IS NULL";
+            let nest = Engine::open_nest(tmp.path()).unwrap();
+            assert_eq!(count(&nest, sql), 1, "nest {order}");
+            for builder in [
+                Engine::builder().parquet_store(store.clone(), "lake", "t"),
+                Engine::builder().store(store.clone(), "n"),
+            ] {
+                let e = futures::executor::block_on(builder.budget(budget()).open_async()).unwrap();
+                assert_eq!(count(&e, sql), 1, "store {order}");
+            }
+        },
+    );
+}
+
+/// The later file's `x` would be read through a conversion that changes values, or that a filter
+/// is evaluated on the wrong side of, so the table is refused.
+#[test]
+fn files_whose_types_do_not_convert_exactly_are_refused() {
+    let dec = |scale, v: i128| -> ArrayRef {
+        Arc::new(
+            Decimal128Array::from(vec![v])
+                .with_precision_and_scale(10, scale)
+                .unwrap(),
+        )
+    };
+    let long: ArrayRef = ints(&[Some(1)]);
+    let double: ArrayRef = Arc::new(Float64Array::from(vec![2.7]));
+    let float: ArrayRef = Arc::new(Float32Array::from(vec![0.5]));
+    let date: ArrayRef = Arc::new(Date32Array::from(vec![19_723]));
+    let micros: ArrayRef = Arc::new(TimestampMicrosecondArray::from(vec![123]));
+    let millis: ArrayRef = Arc::new(TimestampMillisecondArray::from(vec![0]));
+    let text: ArrayRef = Arc::new(StringArray::from(vec!["2024-01-01 00:00:00"]));
+    // (first, later): refused in this order.
+    for (first, later) in [
+        (&long, &double),
+        (&long, &dec(2, 270)),
+        (&float, &double),
+        (&dec(2, 313), &dec(4, 31259)),
+        (&micros, &millis),
+        (&millis, &micros),
+        (&long, &date),
+        (&long, &micros),
+        (&text, &micros),
+        (&text, &double),
+        (&text, &dec(2, 313)),
+        (&structs(&[Some(1)]), &{
+            let child = Arc::new(Field::new("n", DataType::Float64, false));
+            Arc::new(StructArray::from(vec![(child, double.clone())])) as ArrayRef
+        }),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        x(&tmp.path().join("t/a.parquet"), first.clone());
+        x(&tmp.path().join("t/b.parquet"), later.clone());
+        let told = open(&tmp.path().join("t")).err().map(|e| e.to_string());
+        let pair = (first.data_type(), later.data_type());
+        assert!(
+            told.as_ref()
+                .is_some_and(|m| m.contains("b.parquet") && m.contains("x")),
+            "{pair:?}: {told:?}"
+        );
+    }
+}
+
+#[test]
+fn files_whose_types_convert_exactly_still_answer() {
+    let dec = |scale, v: i128| -> ArrayRef {
+        Arc::new(
+            Decimal128Array::from(vec![v])
+                .with_precision_and_scale(10, scale)
+                .unwrap(),
+        )
+    };
+    let int: ArrayRef = Arc::new(Int32Array::from(vec![3]));
+    let long: ArrayRef = ints(&[Some(3)]);
+    let double: ArrayRef = Arc::new(Float64Array::from(vec![3.5]));
+    let float: ArrayRef = Arc::new(Float32Array::from(vec![3.5]));
+    for (first, later, filter, want) in [
+        (&int, &long, "x = 3", 2),
+        (&long, &int, "x = 3", 2),
+        (&double, &long, "x < 3.5", 1),
+        (&double, &float, "x = 3.5", 2),
+        (&dec(4, 31300), &dec(2, 313), "x = 3.13", 2),
+        (&dec(4, 31300), &dec(2, 313), "x = 3.1301", 0),
+        (&dec(2, 300), &long, "x < 3.001", 2),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        x(&tmp.path().join("t/a.parquet"), first.clone());
+        x(&tmp.path().join("t/b.parquet"), later.clone());
+        let e = open(&tmp.path().join("t")).unwrap();
+        let got = count(&e, &format!("SELECT count(*) FROM t WHERE {filter}"));
+        assert_eq!(got, want, "{:?} {filter}", later.data_type());
+    }
+}
+
+#[test]
+fn a_later_file_with_other_names_is_refused_and_an_extra_column_is_dropped() {
+    let one = || ints(&[Some(1)]);
+    let two = |name| {
+        let child = Arc::new(Field::new(name, DataType::Int64, false));
+        Arc::new(StructArray::from(vec![(child, ints(&[Some(2)]))])) as ArrayRef
+    };
+    for (first, later, named) in [
+        (
+            vec![("a", one()), ("b", one())],
+            vec![("a", one())],
+            "has no column b",
+        ),
+        (vec![("a", one())], vec![("A", one())], "A"),
+        (vec![("s", two("n"))], vec![("s", two("N"))], "N"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        for (file, cols) in [("a", first), ("b", later)] {
+            let cols = cols.into_iter().map(|(n, a)| (n, a, false)).collect();
+            columns(&tmp.path().join(format!("t/{file}.parquet")), cols);
+        }
+        let told = open(&tmp.path().join("t")).err().map(|e| e.to_string());
+        assert!(told.as_ref().is_some_and(|m| m.contains(named)), "{told:?}");
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    x(&tmp.path().join("t/a.parquet"), one());
+    columns(
+        &tmp.path().join("t/b.parquet"),
+        vec![("y", one(), false), ("x", one(), false)],
+    );
+    let e = open(&tmp.path().join("t")).unwrap();
+    assert_eq!(count(&e, "SELECT sum(x) FROM t"), 2);
+    assert_eq!(e.describe("SELECT * FROM t").unwrap().len(), 1);
 }
