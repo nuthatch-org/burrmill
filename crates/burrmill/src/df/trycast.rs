@@ -4,20 +4,23 @@
 //! DataFusion's `unwrap_cast_in_comparison`, in the optimizer and again in the Parquet reader,
 //! rewrites `CAST(a AS t) > 4` to `a > 4`. That compares the value the cast would have rounded
 //! (`CAST(d AS DECIMAL(10,2)) = 3.13` over 3.1259), and answers for a value the cast refuses or
-//! turns to NULL (apache/datafusion#23095). Such a cast is read through `maybe_null`, which
-//! neither rewrite sees through; a cast that keeps every value is left to them.
+//! turns to NULL (apache/datafusion#23095). Such a cast is read through `burrmill_kept_cast`, an
+//! identity neither rewrite sees through; a cast that keeps every value is left to them.
 //!
 //! Every such cast is read so, not only a compared one: a projected cast is moved into a
 //! predicate by filter pushdown, after this rule has run.
 
 use std::sync::Arc;
 
-use arrow::datatypes::DataType;
+use arrow::datatypes::{DataType, FieldRef};
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
-use datafusion_common::{DFSchema, Result};
+use datafusion_common::{DFSchema, Result, plan_err};
 use datafusion_expr::expr::ScalarFunction;
-use datafusion_expr::{Cast, Expr, ExprSchemable, LogicalPlan, ScalarUDF, TryCast};
+use datafusion_expr::{
+    Cast, ColumnarValue, Expr, ExprSchemable, LogicalPlan, ReturnFieldArgs, ScalarFunctionArgs,
+    ScalarUDF, ScalarUDFImpl, Signature, TryCast, Volatility,
+};
 use datafusion_optimizer::analyzer::AnalyzerRule;
 
 #[derive(Debug)]
@@ -25,7 +28,36 @@ pub struct OpaqueCasts(Arc<ScalarUDF>);
 
 impl Default for OpaqueCasts {
     fn default() -> Self {
-        Self(super::nullsub::NullableSubqueries::default().udf())
+        Self(Arc::new(ScalarUDF::from(KeptCast(Signature::any(
+            1,
+            Volatility::Immutable,
+        )))))
+    }
+}
+
+/// The identity a kept cast is read through: the cast's own type, nullability and metadata, so the
+/// plan above it is typed as before.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct KeptCast(Signature);
+
+impl ScalarUDFImpl for KeptCast {
+    fn name(&self) -> &str {
+        "burrmill_kept_cast"
+    }
+    fn signature(&self) -> &Signature {
+        &self.0
+    }
+    fn return_type(&self, args: &[DataType]) -> Result<DataType> {
+        match args {
+            [t] => Ok(t.clone()),
+            _ => plan_err!("burrmill_kept_cast takes one argument"),
+        }
+    }
+    fn return_field_from_args(&self, args: ReturnFieldArgs) -> Result<FieldRef> {
+        Ok(Arc::clone(&args.arg_fields[0]))
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        Ok(args.args.into_iter().next().expect("one argument"))
     }
 }
 
