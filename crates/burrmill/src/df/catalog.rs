@@ -1375,6 +1375,12 @@ pub(super) fn local_location(
     if !std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file()) {
         return store_location(p, false);
     }
+    // A bare file name's parent is empty, which canonicalising does not take for `.`.
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
     let dir = match parents.get(parent) {
         Some(dir) => dir.clone(),
         None => {

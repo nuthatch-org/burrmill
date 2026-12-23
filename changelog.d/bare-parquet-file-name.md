@@ -1,0 +1,1 @@
+- A Parquet file named without a directory part, such as `o.parquet`, now opens through `EngineBuilder::parquet` and `parquet_files`, and through a CLI glob that matches it; each failed with "No such file or directory". (#539)

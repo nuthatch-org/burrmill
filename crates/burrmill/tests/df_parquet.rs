@@ -73,6 +73,48 @@ fn budget() -> Budget {
     }
 }
 
+/// A bare file name is relative to the working directory, which a test cannot change for itself
+/// alone, so this runs itself again in the directory that holds the file.
+#[test]
+fn a_file_opens_by_bare_relative_dotted_and_absolute_paths() {
+    const CHILD: &str = "BURRMILL_TEST_IN_DATA_DIR";
+    if std::env::var_os(CHILD).is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "o.parquet", 0, 3);
+        write(tmp.path(), "sub/o.parquet", 0, 3);
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_file_opens_by_bare_relative_dotted_and_absolute_paths",
+            ])
+            .current_dir(tmp.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(o.status.success() && out.contains("1 passed"), "{out}");
+        return;
+    }
+    let absolute = std::env::current_dir().unwrap().join("o.parquet");
+    for path in [
+        Path::new("o.parquet"),
+        Path::new("./o.parquet"),
+        Path::new("sub/o.parquet"),
+        &absolute,
+    ] {
+        for b in [
+            Engine::builder().parquet(path, "o"),
+            Engine::builder().parquet_files(&[path.to_path_buf()], "o"),
+        ] {
+            let e = b
+                .budget(budget())
+                .open()
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!(count(&e, "SELECT COUNT(*) FROM o"), 3, "{}", path.display());
+        }
+    }
+}
+
 #[test]
 fn a_directory_of_any_names_is_one_table_and_markers_are_skipped() {
     let tmp = tempfile::tempdir().unwrap();
