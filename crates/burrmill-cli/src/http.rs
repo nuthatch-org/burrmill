@@ -3,8 +3,8 @@
 //!
 //! [`HttpStore`] is an `ObjectStore` over the one URL. The size comes from one HEAD's
 //! `Content-Length`, kept for the session. A read is a `Range` GET that must be answered `206`; a
-//! server that answers `200`, or sends no `Content-Length`, is refused with an error naming the
-//! URL. Reads that touch the file's last [`TAIL`] bytes, where the Parquet footer is, are kept and
+//! `200` is asked for once more. A server that answers `200` twice, or sends no `Content-Length`,
+//! is refused with an error naming the URL. Reads that touch the file's last [`TAIL`] bytes, where the Parquet footer is, are kept and
 //! served again to every later read inside them, so the footer is fetched once per session.
 
 use std::fmt;
@@ -155,13 +155,20 @@ impl Inner {
 
     /// One Range GET of `r`, which the server must answer 206 with exactly those bytes.
     async fn fetch(&self, r: Range<u64>) -> Result<Bytes> {
-        let resp = self
-            .client
-            .get(self.url.clone())
-            .header(RANGE, format!("bytes={}-{}", r.start, r.end - 1))
-            .send()
-            .await
-            .map_err(|e| fail(&self.url, e))?;
+        let get = || {
+            self.client
+                .get(self.url.clone())
+                .header(RANGE, format!("bytes={}-{}", r.start, r.end - 1))
+                .send()
+        };
+        let mut resp = get().await.map_err(|e| fail(&self.url, e))?;
+        // Cloudflare answers the first Range GET after a HEAD of a file too large for its cache
+        // with 200 and the whole file, and the next one with 206. Ask once more, dropping the 200
+        // with its body unread.
+        if resp.status() == StatusCode::OK {
+            drop(resp);
+            resp = get().await.map_err(|e| fail(&self.url, e))?;
+        }
         if resp.status() != StatusCode::PARTIAL_CONTENT {
             return Err(fail(
                 &self.url,

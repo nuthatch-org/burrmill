@@ -682,15 +682,30 @@ fn a_parquet_path_without_a_directory_part_opens() {
     assert!(String::from_utf8_lossy(&o.stdout).contains('3'));
 }
 
-/// A server on 127.0.0.1 for one file: HEAD, and GET with or without Range support. It counts the
-/// bytes it sends for GETs and the GETs that carried no Range header.
+/// How the test server treats a Range GET.
+#[derive(Clone, Copy, PartialEq)]
+enum Ranges {
+    Served,
+    Ignored,
+    /// The first GET after each HEAD is answered 200, as Cloudflare does for a large file.
+    IgnoredAfterHead,
+    /// 206 promising the whole range, closed after half of it.
+    CutOff,
+    /// A complete 206 of half the range, with a Content-Range that says so.
+    Short,
+}
+
+/// A server on 127.0.0.1 for one file: HEAD, and GET treating Range as `Ranges` says. It counts
+/// HEADs, GETs, GETs answered with the whole file, and the body bytes of its 206 answers.
 struct Server {
     url: String,
+    heads: Arc<std::sync::atomic::AtomicU64>,
+    gets: Arc<std::sync::atomic::AtomicU64>,
     sent: Arc<std::sync::atomic::AtomicU64>,
     whole: Arc<std::sync::atomic::AtomicU64>,
 }
 
-fn serve(file: &Path, ranges: bool, length: bool) -> Server {
+fn serve(file: &Path, ranges: Ranges, length: bool) -> Server {
     use std::io::{BufRead, BufReader, Write};
     use std::sync::atomic::Ordering::SeqCst;
     let body = Arc::new(std::fs::read(file).unwrap());
@@ -698,11 +713,16 @@ fn serve(file: &Path, ranges: bool, length: bool) -> Server {
     let port = listener.local_addr().unwrap().port();
     let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let whole = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let heads = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let gets = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let after_head = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (s2, w2) = (sent.clone(), whole.clone());
+    let (h2, g2) = (heads.clone(), gets.clone());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { break };
             let (body, sent, whole) = (body.clone(), s2.clone(), w2.clone());
+            let (heads, gets, after_head) = (h2.clone(), g2.clone(), after_head.clone());
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut out = stream;
@@ -733,6 +753,20 @@ fn serve(file: &Path, ranges: bool, length: bool) -> Server {
                             String::new()
                         }
                     };
+                    let ignore = match method.as_str() {
+                        "HEAD" => {
+                            heads.fetch_add(1, SeqCst);
+                            after_head.store(true, SeqCst);
+                            false
+                        }
+                        _ => {
+                            gets.fetch_add(1, SeqCst);
+                            let first = after_head.swap(false, SeqCst);
+                            ranges == Ranges::Ignored
+                                || (ranges == Ranges::IgnoredAfterHead && first)
+                        }
+                    };
+                    let mut close = false;
                     let (head, payload): (String, &[u8]) = match (method.as_str(), range) {
                         ("HEAD", _) => (
                             format!(
@@ -741,14 +775,24 @@ fn serve(file: &Path, ranges: bool, length: bool) -> Server {
                             ),
                             &[],
                         ),
-                        ("GET", Some((a, b))) if ranges => {
-                            let b = b.min(n - 1);
+                        ("GET", Some((a, b))) if !ignore => {
+                            let mut b = b.min(n - 1);
+                            if ranges == Ranges::Short {
+                                b = a + (b - a) / 2;
+                            }
+                            let mut part = &body[a..=b];
+                            let promised = part.len();
+                            if ranges == Ranges::CutOff {
+                                part = &part[..promised / 2];
+                                close = true;
+                            }
+                            sent.fetch_add(part.len() as u64, SeqCst);
                             (
                                 format!(
                                     "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{n}\r\n\r\n",
-                                    b - a + 1
+                                    promised
                                 ),
-                                &body[a..=b],
+                                part,
                             )
                         }
                         _ => {
@@ -759,10 +803,10 @@ fn serve(file: &Path, ranges: bool, length: bool) -> Server {
                             )
                         }
                     };
-                    if method == "GET" {
-                        sent.fetch_add(payload.len() as u64, SeqCst);
-                    }
-                    if out.write_all(head.as_bytes()).is_err() || out.write_all(payload).is_err() {
+                    if out.write_all(head.as_bytes()).is_err()
+                        || out.write_all(payload).is_err()
+                        || close
+                    {
                         return;
                     }
                 }
@@ -771,6 +815,8 @@ fn serve(file: &Path, ranges: bool, length: bool) -> Server {
     });
     Server {
         url: format!("http://127.0.0.1:{port}/lake/trades.parquet"),
+        heads,
+        gets,
         sent,
         whole,
     }
@@ -783,7 +829,7 @@ fn a_url_answers_as_the_same_file_read_locally() {
     let f = t.path().join("trades.parquet");
     write(&f, 0, 200_000);
     let size = std::fs::metadata(&f).unwrap().len();
-    let server = serve(&f, true, true);
+    let server = serve(&f, Ranges::Served, true);
     for sql in [
         "SELECT COUNT(*) AS n FROM trades",
         "SELECT SUM(id) AS s, COUNT(*) AS n FROM trades WHERE id BETWEEN 1000 AND 1999",
@@ -815,10 +861,52 @@ fn a_server_without_ranges_is_refused_naming_the_url() {
     let t = tempfile::tempdir().unwrap();
     let f = t.path().join("trades.parquet");
     write(&f, 0, 10);
-    let server = serve(&f, false, true);
+    let server = serve(&f, Ranges::Ignored, true);
     let (code, _, err) = burrmill(&["q", "SELECT COUNT(*) FROM trades", &server.url]);
     assert_ne!(code, 0);
     assert!(err.contains(&server.url) && err.contains("206"), "{err}");
+    // Asked twice, then refused.
+    assert_eq!(server.gets.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_range_ignored_once_after_head_is_asked_again() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("trades.parquet");
+    write(&f, 0, 200_000);
+    let sql = "SELECT SUM(id) AS s FROM trades";
+    let local = burrmill(&["q", sql, f.to_str().unwrap()]);
+    let [plain, ignoring] = [Ranges::Served, Ranges::IgnoredAfterHead].map(|mode| {
+        let server = serve(&f, mode, true);
+        let remote = burrmill(&["q", sql, &server.url]);
+        assert_eq!(remote.0, 0, "{}", remote.2);
+        assert_eq!(remote.1, local.1);
+        let count = [&server.heads, &server.gets, &server.whole, &server.sent];
+        count.map(|c| c.load(SeqCst))
+    });
+    let [heads, gets, whole, sent] = plain;
+    println!("HEAD {heads}, GET {gets}, 206 body bytes {sent}");
+    assert_eq!((heads, whole), (1, 0));
+    // One more GET, answered with the whole file; the same ranges are read.
+    assert_eq!(ignoring, [1, gets + 1, 1, sent]);
+}
+
+#[test]
+fn a_truncated_206_is_refused_naming_the_url() {
+    let t = tempfile::tempdir().unwrap();
+    let f = t.path().join("trades.parquet");
+    write(&f, 0, 10);
+    for (mode, says) in [
+        (Ranges::CutOff, "response body"),
+        (Ranges::Short, "for other bytes"),
+    ] {
+        let server = serve(&f, mode, true);
+        let (code, _, err) = burrmill(&["q", "SELECT COUNT(*) FROM trades", &server.url]);
+        assert_ne!(code, 0);
+        assert!(err.contains(&server.url) && err.contains(says), "{err}");
+        assert_eq!(server.gets.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 }
 
 #[test]
@@ -826,7 +914,7 @@ fn a_server_without_content_length_is_refused_naming_the_url() {
     let t = tempfile::tempdir().unwrap();
     let f = t.path().join("trades.parquet");
     write(&f, 0, 10);
-    let server = serve(&f, true, false);
+    let server = serve(&f, Ranges::Served, false);
     let (code, _, err) = burrmill(&["q", "SELECT COUNT(*) FROM trades", &server.url]);
     assert_ne!(code, 0);
     assert!(
