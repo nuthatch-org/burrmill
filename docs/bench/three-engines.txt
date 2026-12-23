@@ -1,0 +1,127 @@
+date: 2026-12-23
+burrmill: burrmill 0.5.11, datafusion 55.3.0
+duckdb: v2.0.1 (Cyanoptera) 8d78114e90
+datafusion-cli: datafusion-cli 55.2.0
+host: 32 CPUs, load 14.07 18.54 31.29
+
+=== overflow-multiply
+sql: SELECT 10000000000 * 10000000000 AS x
+--- burrmill (exit 1)
+burrmill: exact arithmetic overflow, refused: Overflow happened on: 10000000000 * 10000000000
+  hint: the result does not fit its type and Burrmill will not wrap it. Cast an operand to a wider type (CAST(x AS HUGEINT) or DECIMAL(38,0)), or filter out the rows that are out of range; TRY_CAST gives NULL instead of an error.
+--- duckdb (exit 1)
+Out of Range Error: Overflow in multiplication of INT64 (10000000000 * 10000000000)!
+x
+--- datafusion-cli (exit 0)
+x
+7766279631452241920
+
+=== overflow-sum
+sql: SELECT SUM(x) AS s FROM (VALUES (9223372036854775807), (1)) t(x)
+--- burrmill (exit 0)
+s
+9223372036854775808
+--- duckdb (exit 0)
+s
+9223372036854775808
+--- datafusion-cli (exit 0)
+s
+-9223372036854775808
+
+=== decimal-divide
+sql: SELECT CAST(1 AS DECIMAL(18,2)) / CAST(3 AS DECIMAL(18,2)) AS q
+--- burrmill --strict (exit 1)
+burrmill: plan error: strict_written
+caused by
+Error during planning: strict decimals: / is not exact here; write div(a, b, scale, 'half_even'), or // for integer division
+--- duckdb (exit 0)
+q
+0.3333333333333333
+--- datafusion-cli (exit 0)
+q
+0.333333
+
+=== hugeint-max
+sql: SELECT CAST('170141183460469231731687303715884105727' AS HUGEINT) AS x
+--- burrmill (exit 1)
+burrmill: substrate error: Execution error: Could not convert string '170141183460469231731687303715884105727' to DECIMAL(38,0)
+--- duckdb (exit 0)
+x
+170141183460469231731687303715884105727
+--- datafusion-cli (exit 1)
+Error: This feature is not implemented: Unsupported SQL type HUGEINT
+
+=== read-a-file
+sql: SELECT * FROM '$work/outside.csv'
+--- burrmill (exit 1)
+burrmill: no segments: Catalog Error: Table with name $work/outside.csv does not exist!
+Error during planning: no table $work/outside.csv
+--- duckdb (exit 0)
+who,amount
+ann,10
+--- datafusion-cli (exit 0)
+who,amount
+ann,10
+
+=== read-a-file-locked-down
+--- duckdb, enable_external_access=false (exit 1)
+Permission Error: Cannot access file "$work/outside.csv" - file system operations are disabled by configuration
+
+=== write-a-file
+sql: COPY (SELECT 1 AS x) TO '$work/written.csv'
+--- burrmill (exit 1)
+burrmill: not in the admitted subset: COPY is not in the grammar we expose
+written.csv: not there
+--- duckdb (exit 0)
+
+written.csv: exists
+--- datafusion-cli (exit 0)
+count
+1
+written.csv: exists
+
+=== create-table
+sql: CREATE TABLE made (x INT)
+--- burrmill (exit 1)
+burrmill: not in the admitted subset: statement not admitted: CREATE TABLE
+--- duckdb (exit 0)
+
+--- datafusion-cli (exit 0)
+
+
+=== determinism
+sql: SELECT SUM(x) AS s, AVG(x) AS a FROM t
+layouts: one file, sixteen files; threads 1 2 4 8 16; 3 runs each, 30 runs
+--- burrmill: 1 distinct answers, 0 failed runs
+     30 4.429366002210757e22,2.2146830011053784e16
+--- burrmill-deterministic: 1 distinct answers, 0 failed runs
+     30 4.429366002210757e22,2.2146830011053784e16
+--- duckdb: 25 distinct answers, 0 failed runs
+      3 4.429366002206289e+22,2.2146830011031444e+16
+      3 4.429366002206277e+22,2.2146830011031388e+16
+      2 4.429366002210465e+22,2.2146830011052324e+16
+      1 4.429366002210464e+22,2.214683001105232e+16
+--- datafusion-cli: 4 distinct answers, 0 failed runs
+     18 4.429366002210753e22,2.2146830011053764e16
+      5 4.4293660022107535e22,2.214683001105377e16
+      4 4.429366002210752e22,2.214683001105376e16
+      3 4.429366002210758e22,2.2146830011053788e16
+
+=== receipt
+--- burrmill q --receipt (exit 0)
+n
+2000000
+--- burrmill verify (exit 0)
+verified: SELECT COUNT(*) AS n FROM r
+--- burrmill verify, the file changed (exit 1)
+burrmill: receipt does not verify: the inputs differ: 1 of 1 named are not here
+--- duckdb: lines of --help naming "receipt" or "verify": 0
+--- datafusion-cli: lines of --help naming "receipt" or "verify": 0
+
+=== csv-read
+sql: SELECT COUNT(*) AS n, SUM(qty) AS q, MAX(who) AS w FROM big
+bytes: 1008246831; 8 threads; one warm-up, then 3 timed runs, wall milliseconds
+--- burrmill: answer 22000000,10999989000000,w999; ms 1206 1324 1446
+--- duckdb: answer 22000000,10999989000000,w999; ms 660 616 608
+--- datafusion-cli: answer 22000000,10999989000000,w999; ms 462 492 472
+load after: 14.82 18.39 30.96

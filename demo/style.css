@@ -62,3 +62,5 @@ th, td { border-bottom: 1px solid #3a332c; text-align: left; padding: 0.25rem 0.
 input[type="file"] { max-width: 100%; }
 svg { width: 100%; height: auto; background: #12100e; }
 #status, #stored, #name-warn { color: #d7a15f; }
+a { color: #d7a15f; }
+#compare { overflow-x: auto; }

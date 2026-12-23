@@ -4,6 +4,16 @@ Newest first. One entry per RFC-0044 slice.
 
 ---
 
+## Burrmill, DuckDB and datafusion-cli, side by side (#394) — 2026-12-23
+
+The README and `demo/compare.html` now lead with general-purpose use and one table of three
+engines, every cell linked into `docs/bench`; `yatr compare-check` holds the two copies equal and
+the links live. The behaviour rows, the `.wasm` sizes and a 1 GB CSV count are new measurements
+([bench/three-engines.md](bench/three-engines.md)); the TPC-H rows are sums of the 2026-11-25
+tables ([bench/tpch.md](bench/tpch.md#totals-394)). No engine change.
+
+---
+
 ## Re-measured against DuckDB 2.0.1; TPC-H Q2 at SF10 within 1.5x datafusion-cli (#414, #382) — 2026-11-25
 
 DuckDB 2.0.1 (2026-11-20) is the release now, and every DuckDB figure in `docs/bench/tpch.md`,
