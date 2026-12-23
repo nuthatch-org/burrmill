@@ -230,6 +230,11 @@ run = [
 ]
 no_cache = true
 
+[tasks.dist-test]
+desc = "install.sh and the Homebrew formula script against a fake release, offline"
+run = ["scripts/dist-test.sh"]
+no_cache = true
+
 [tasks.changelog-fold]
 desc = "Release prep: fold changelog.d/ into a CHANGELOG.md section, `yatr run changelog-fold -- X.Y.Z`"
 run = ["scripts/changelog-fold.sh"]
@@ -237,5 +242,5 @@ no_cache = true
 
 [tasks.ci]
 desc = "Every CI job but demo"
-depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
+depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "dist-test", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
 run = []

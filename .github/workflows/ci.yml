@@ -48,6 +48,9 @@ jobs:
       # No faster-than-DuckDB claim in the README, a crate description or the release notes.
       - name: no faster-than-DuckDB claims
         run: yatr claims-check
+      # install.sh and the Homebrew formula script, against a fake release.
+      - name: installer and formula
+        run: yatr dist-test
 
   # Also changelog-check, which needs the same full history.
   # AI-tool attribution in a commit message or the PR text fails the PR. The title and body come

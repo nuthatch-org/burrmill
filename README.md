@@ -27,6 +27,23 @@ with nothing built. The progress log has each with its figures.
 
 ## Try it
 
+**Install the `burrmill` binary:**
+
+    curl -fsSL https://raw.githubusercontent.com/nuthatch-org/burrmill/main/install.sh | sh
+
+This fetches the prebuilt archive for your platform from
+[GitHub Releases](https://github.com/nuthatch-org/burrmill/releases), checks it against the release's
+`SHA256SUMS`, and puts `burrmill` in `~/.local/bin` (`BURRMILL_INSTALL_DIR` changes that,
+`BURRMILL_VERSION=vX.Y.Z` picks a release). The archives and `SHA256SUMS` can also be downloaded by hand
+from the Releases page; on Windows that is the way. What each download weighs, next to DuckDB's CLI, is
+in [docs/bench/release-size.md](docs/bench/release-size.md). To build from source instead:
+
+    git clone https://github.com/nuthatch-org/burrmill && cd burrmill
+    cargo install --path crates/burrmill-cli
+
+Either way, `burrmill --version` checks it is installed: it prints `burrmill X.Y.Z, datafusion N`, the
+same string a receipt records as its `engine`.
+
 **In a browser tab, with nothing to install:** [burrmill-demo.vercel.app](https://burrmill-demo.vercel.app).
 Drop a CSV, JSON or Parquet file and query it as table `t`. The file is read and queried inside the tab:
 typing a statement and pressing **Run here** sends nothing anywhere. Asking a model to write the SQL is
@@ -36,22 +53,6 @@ lists. The page is `demo/` in this repo.
 **Over chain data:** Burrmill is what answers `nuthatch sql`, so the
 [nuthatch quickstart](https://github.com/nuthatch-org/nuthatch#readme) is the way to run it over sealed
 segments. As a library it is `burrmill::Engine`.
-
-**Install the `burrmill` binary:**
-
-    curl -fsSL https://raw.githubusercontent.com/nuthatch-org/burrmill/main/install.sh | sh
-
-This fetches the prebuilt archive for your platform from
-[GitHub Releases](https://github.com/nuthatch-org/burrmill/releases), checks it against the release's
-`SHA256SUMS`, and puts `burrmill` in `~/.local/bin` (`BURRMILL_INSTALL_DIR` changes that,
-`BURRMILL_VERSION=vX.Y.Z` picks a release). The archives and `SHA256SUMS` can also be downloaded by hand
-from the Releases page; on Windows that is the way. To build from source instead:
-
-    git clone https://github.com/nuthatch-org/burrmill && cd burrmill
-    cargo install --path crates/burrmill-cli
-
-Either way, `burrmill --version` checks it is installed: it prints `burrmill X.Y.Z, datafusion N`, the
-same string a receipt records as its `engine`.
 
 **Over Parquet, CSV and JSON files:** `burrmill` is worth
 having for three things datafusion-cli and DuckDB do not do: `--strict` decimals, `--deterministic`
