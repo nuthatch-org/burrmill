@@ -29,6 +29,8 @@ use datafusion_physical_plan::metrics::{
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use parquet::arrow::async_reader::AsyncFileReader;
 
+use super::unify::unify;
+
 pub(super) fn view_schema(schema: &Schema) -> Schema {
     let fields: Vec<Arc<Field>> = schema
         .fields()
@@ -114,9 +116,15 @@ pub fn discover_tables(segments: &Path) -> crate::Result<Vec<NestTable>> {
     let mut tables = Vec::new();
     for (name, mut files) in by_table {
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        let f = std::fs::File::open(&files[0].0)?;
-        let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
-        let schema = Arc::new(view_schema(meta.schema()));
+        let schemas = super::host::file_schemas(&files)?;
+        let each = files.iter().zip(&schemas);
+        let each: Vec<_> = each
+            .map(|((p, _), s)| (p.display().to_string(), s))
+            .collect();
+        let schema = Arc::new(unify(
+            &name,
+            each.iter().map(|(p, s)| (p.as_str(), s.as_ref())),
+        )?);
         tables.push(NestTable {
             name,
             schema,
@@ -1337,8 +1345,7 @@ pub async fn discover_store_tables(
     let mut tables = Vec::new();
     for (name, mut files) in by_table {
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        let (first, size) = &files[0];
-        let schema = footer_schema(store, &first.to_string_lossy(), *size).await?;
+        let schema = store_schema(store, &name, &files).await?;
         tables.push(NestTable {
             name,
             schema,
@@ -1372,6 +1379,29 @@ pub async fn footer_schema(
     let footer = reader.get_metadata(Some(&opts)).await?;
     let meta = ArrowReaderMetadata::try_new(footer, opts)?;
     Ok(Arc::new(view_schema(meta.schema())))
+}
+
+/// Every segment's footer, asked for together, as one schema.
+pub(super) async fn store_schema(
+    store: &Arc<dyn object_store::ObjectStore>,
+    table: &str,
+    files: &[(PathBuf, u64)],
+) -> crate::Result<SchemaRef> {
+    use futures::{StreamExt, TryStreamExt};
+    let keys: Vec<(String, u64)> = files
+        .iter()
+        .map(|(p, len)| (p.to_string_lossy().into_owned(), *len))
+        .collect();
+    let schemas: Vec<SchemaRef> = futures::stream::iter(&keys)
+        .map(|(key, len)| footer_schema(store, key, *len))
+        .buffered(FOOTERS_IN_FLIGHT)
+        .try_collect()
+        .await?;
+    let each = keys.iter().zip(&schemas);
+    Ok(Arc::new(unify(
+        table,
+        each.map(|((k, _), s)| (k.as_str(), s.as_ref())),
+    )?))
 }
 
 /// What `store_location` gives a local file, canonicalising its directory once per `parents`.

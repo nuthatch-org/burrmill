@@ -5,18 +5,20 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arrow::datatypes::{DataType, Field, FieldRef};
+use arrow::datatypes::{DataType, Field, FieldRef, SchemaRef};
 use datafusion_common::ScalarValue;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 
-use super::catalog::{NestTable, footer_schema, view_schema};
+use super::catalog::{NestTable, store_schema, view_schema};
+use super::unify::unify;
 use crate::error::{BurrmillError, Result};
 
 /// What Hive writes for a NULL partition value.
 const HIVE_NULL: &str = "__HIVE_DEFAULT_PARTITION__";
 
 /// The table `name` over the Parquet at `path`: the file itself, or every `.parquet` file beneath
-/// the directory. Its columns are the first file's in path order, as DuckDB's `read_parquet`.
+/// the directory. Its columns are the first file's in path order, as DuckDB's `read_parquet`, under
+/// the rules of [`super::unify`].
 pub(super) fn local_table(path: &Path, name: &str) -> Result<NestTable> {
     let mut files = Vec::new();
     if path.is_file() {
@@ -40,9 +42,7 @@ pub(super) fn local_table(path: &Path, name: &str) -> Result<NestTable> {
                 .replace(std::path::MAIN_SEPARATOR, "/")
         })
         .collect();
-    let f = std::fs::File::open(&files[0].0)?;
-    let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
-    let schema = Arc::new(view_schema(meta.schema()));
+    let schema = local_schema(name, &files)?;
     table(name, schema, files, &relative, false)
 }
 
@@ -65,10 +65,22 @@ pub(super) fn files_table(paths: &[PathBuf], name: &str) -> Result<NestTable> {
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
         })
         .collect();
-    let f = std::fs::File::open(&files[0].0)?;
-    let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
-    let schema = Arc::new(view_schema(meta.schema()));
+    let schema = local_schema(name, &files)?;
     table(name, schema, files, &relative, false)
+}
+
+/// Every file's footer, as one schema.
+fn local_schema(name: &str, files: &[(PathBuf, u64)]) -> Result<SchemaRef> {
+    let mut schemas = Vec::with_capacity(files.len());
+    for (path, _) in files {
+        let meta = std::fs::File::open(path)
+            .map_err(BurrmillError::from)
+            .and_then(|f| Ok(ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?))
+            .map_err(|e| BurrmillError::Substrate(format!("{}: {e}", path.display())))?;
+        schemas.push((path.display().to_string(), view_schema(meta.schema())));
+    }
+    let each = schemas.iter().map(|(f, s)| (f.as_str(), s));
+    Ok(Arc::new(unify(name, each)?))
 }
 
 /// As [`local_table`], over every `.parquet` key under `prefix` in the store registered at `url`.
@@ -85,12 +97,16 @@ pub(super) async fn store_table(
     let mut listed: Vec<_> = store.list(Some(&root)).try_collect().await.map_err(sub)?;
     listed.retain(|m| m.location.filename().is_some_and(is_data_file));
     listed.sort_by(|a, b| a.location.cmp(&b.location));
-    let Some(first) = listed.first() else {
+    if listed.is_empty() {
         return Err(BurrmillError::NoSegments(format!(
             "no .parquet files under {prefix}"
         )));
     };
-    let schema = footer_schema(store, first.location.as_ref(), first.size).await?;
+    let files: Vec<(PathBuf, u64)> = listed
+        .iter()
+        .map(|m| (PathBuf::from(m.location.as_ref()), m.size))
+        .collect();
+    let schema = store_schema(store, name, &files).await?;
     let relative: Vec<String> = listed
         .iter()
         .map(|m| {
@@ -100,10 +116,6 @@ pub(super) async fn store_table(
                 .trim_start_matches('/')
                 .to_string()
         })
-        .collect();
-    let files = listed
-        .iter()
-        .map(|m| (PathBuf::from(m.location.as_ref()), m.size))
         .collect();
     let mut t = table(name, schema, files, &relative, true)?;
     t.store_url = Some(url.to_string());
@@ -144,7 +156,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, u64)>) -> Result<()> {
 
 fn table(
     name: &str,
-    schema: arrow::datatypes::SchemaRef,
+    schema: SchemaRef,
     files: Vec<(PathBuf, u64)>,
     relative: &[String],
     keyed: bool,

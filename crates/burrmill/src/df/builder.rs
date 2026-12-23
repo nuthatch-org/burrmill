@@ -109,7 +109,9 @@ impl EngineBuilder {
 
     /// The table `table` over a Parquet file, or every `.parquet` file beneath a directory, whatever
     /// their names. `key=value` directories become columns after the files' own, typed BIGINT, DATE
-    /// or VARCHAR from the values they take; the files' columns are the first file's in path order.
+    /// or VARCHAR from the values they take; the files' columns are the first file's in path order,
+    /// nullable where any file says so. A later file that lacks one, or holds a type that does not
+    /// convert to the first's with every answer unchanged, refuses the table.
     /// Beside any other source, and once per table.
     pub fn parquet(mut self, path: &Path, table: &str) -> Self {
         self.parquet
@@ -158,7 +160,8 @@ impl EngineBuilder {
     }
 
     /// As [`EngineBuilder::parquet`], over exactly the Parquet files in `paths`, which may sit in
-    /// different directories: one table of all their rows, columns from the first in path order.
+    /// different directories: one table of all their rows, columns from the first in path order, under
+    /// the same rule for the later files as [`EngineBuilder::parquet`].
     /// No `key=value` partitions are read from their paths.
     pub fn parquet_files(mut self, paths: &[PathBuf], table: &str) -> Self {
         self.parquet
