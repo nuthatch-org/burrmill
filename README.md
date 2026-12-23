@@ -80,6 +80,11 @@ is `my`. `NAME=PATH` picks the name yourself. The same answer, from Parquet, wit
 
 `verify` prints `verified: ` and the statement.
 
+**For BI tools and notebooks,** `burrmill serve data/` answers over Arrow Flight SQL and the Postgres
+wire protocol, sandboxed unless `--trusted` is given. The release binaries do not have it yet; build
+with `cargo install --path crates/burrmill-cli --features flight,pg`. What it does and does not do:
+[docs/serve.md](docs/serve.md).
+
 Coming from DuckDB? [docs/coming-from-duckdb.md](docs/coming-from-duckdb.md) lists what changes.
 
 More forms:
