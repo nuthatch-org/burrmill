@@ -1,0 +1,8 @@
+tpch       time   22 queries, failed []: wall 21.7 s, user 110.9 s, sys 21.8 s, load 35.8-43.9
+tpch       duckdb 22 queries, failed []: wall 12.4 s, user 66.6 s, sys 15.7 s, load 33.5-35.8
+tpch       cpu    22 queries, failed []: wall 15.8 s, user 76.5 s, sys 16.0 s, load 24.9-26.7
+tpch       dhat   22 queries, failed []: wall 1032.9 s, user 4551.3 s, sys 44.6 s, load 11.7-39.3
+clickbench time   43 queries, failed []: wall 108.2 s, user 609.6 s, sys 70.2 s, load 21.5-35.4
+clickbench duckdb 43 queries, failed []: wall 72.4 s, user 452.3 s, sys 50.7 s, load 21.3-24.9
+clickbench cpu    43 queries, failed []: wall 111.5 s, user 644.6 s, sys 71.9 s, load 22.1-26.9
+clickbench dhat   28 queries, failed []: wall 502.0 s, user 2682.3 s, sys 48.9 s, load 12.4-65.2
