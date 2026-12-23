@@ -139,7 +139,7 @@ jobs:
 
   # Read-only: also runs on a dry run, so the checksum step is exercised.
   checksums:
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
