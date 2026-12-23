@@ -5226,6 +5226,94 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
     }
 }
 
+fn rounds_to_whole(e: &Expr) -> bool {
+    matches!(e, Expr::ScalarFunction(f) if matches!(f.func.name(), "floor" | "ceil" | "trunc"))
+}
+
+/// `floor`, `ceil` and `trunc` of a sum that is a HUGEINT, as DuckDB has them: the first two go by
+/// DOUBLE and `trunc` leaves it alone. A sum of integers is typed `DECIMAL(38,0)` from the start
+/// (#421), over which these are otherwise refused. Run before coercion, whose casts
+/// [`duck_decimal`] would take for written ones.
+fn whole_of_hugeint_sum(
+    e: Expr,
+    schema: &DFSchema,
+    inputs: &[&LogicalPlan],
+) -> DFResult<Transformed<Expr>> {
+    if !rounds_to_whole(&e) {
+        return Ok(Transformed::no(e));
+    }
+    let Expr::ScalarFunction(mut f) = e else {
+        return Ok(Transformed::no(e));
+    };
+    let hugeint = matches!(f.args.as_slice(), [a]
+        if matches!(a.get_type(schema)?, DataType::Decimal128(_, 0))
+            && from_sum(a, inputs)
+            && !duck_decimal(a, schema, inputs));
+    if !hugeint {
+        return Ok(Transformed::no(Expr::ScalarFunction(f)));
+    }
+    if f.func.name() == "trunc" {
+        return Ok(Transformed::yes(f.args.remove(0)));
+    }
+    let a = f.args.remove(0);
+    f.args
+        .push(Expr::Cast(Cast::new(Box::new(a), DataType::Float64)));
+    Ok(Transformed::yes(Expr::ScalarFunction(f)))
+}
+
+/// Whether `e` is, or is computed from, a `sum`; a column is followed to what produced it.
+fn from_sum(e: &Expr, inputs: &[&LogicalPlan]) -> bool {
+    use datafusion_expr::expr::WindowFunctionDefinition;
+    e.exists(|e| {
+        Ok(match e {
+            Expr::AggregateFunction(f) => f.func.name() == "sum",
+            Expr::WindowFunction(w) => {
+                matches!(&w.fun, WindowFunctionDefinition::AggregateUDF(f) if f.name() == "sum")
+            }
+            Expr::Column(c) => inputs.iter().any(|p| {
+                p.schema()
+                    .maybe_index_of_column(c)
+                    .is_some_and(|i| sum_output(p, i))
+            }),
+            Expr::ScalarSubquery(s) => sum_output(&s.subquery, 0),
+            _ => false,
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// Whether output column `i` of `p` comes from a `sum`, by [`from_sum`].
+#[recursive::recursive]
+fn sum_output(p: &LogicalPlan, i: usize) -> bool {
+    let produced = |e: Option<&Expr>, input: &LogicalPlan| e.is_some_and(|e| from_sum(e, &[input]));
+    match p {
+        LogicalPlan::Projection(x) => produced(x.expr.get(i), &x.input),
+        LogicalPlan::Aggregate(x) => {
+            if x.group_expr
+                .iter()
+                .any(|g| matches!(g, Expr::GroupingSet(_)))
+            {
+                return false;
+            }
+            let e = match i.checked_sub(x.group_expr.len()) {
+                Some(a) => x.aggr_expr.get(a),
+                None => x.group_expr.get(i),
+            };
+            produced(e, &x.input)
+        }
+        LogicalPlan::Window(x) => match i.checked_sub(x.input.schema().fields().len()) {
+            Some(w) => produced(x.window_expr.get(w), &x.input),
+            None => sum_output(&x.input, i),
+        },
+        LogicalPlan::Union(u) => u.inputs.iter().any(|x| sum_output(x, i)),
+        LogicalPlan::SubqueryAlias(_)
+        | LogicalPlan::Filter(_)
+        | LogicalPlan::Sort(_)
+        | LogicalPlan::Limit(_) => p.inputs().first().is_some_and(|x| sum_output(x, i)),
+        _ => false,
+    }
+}
+
 /// DuckDB's date arithmetic types: `date_trunc` of a DATE and `DATE ± INTERVAL` are TIMESTAMP (in
 /// microseconds, where DataFusion gives nanoseconds or keeps the DATE and drops the hours).
 /// `TRY(x)`: a cast becomes `TRY_CAST`, a function call is evaluated with failures as NULL
@@ -5879,19 +5967,20 @@ fn comparisons(p: LogicalPlan, below: bool) -> DFResult<Transformed<LogicalPlan>
             p,
             LogicalPlan::Projection(_) | LogicalPlan::Aggregate(_) | LogicalPlan::Window(_)
         );
-        let mut intdiv = false;
+        // `//` and the rounding of a sum read what is below this node.
+        let mut reads_below = false;
         p.apply_expressions(|e| {
             e.apply(|x| {
-                intdiv |=
-                    matches!(x, Expr::ScalarFunction(f) if f.func.name() == "burrmill_intdiv");
-                Ok(if intdiv {
+                reads_below |= rounds_to_whole(x)
+                    || matches!(x, Expr::ScalarFunction(f) if f.func.name() == "burrmill_intdiv");
+                Ok(if reads_below {
                     TreeNodeRecursion::Stop
                 } else {
                     TreeNodeRecursion::Continue
                 })
             })
         })?;
-        let inputs: Vec<LogicalPlan> = if intdiv {
+        let inputs: Vec<LogicalPlan> = if reads_below {
             p.inputs().into_iter().cloned().collect()
         } else {
             vec![]
@@ -5901,7 +5990,8 @@ fn comparisons(p: LogicalPlan, below: bool) -> DFResult<Transformed<LogicalPlan>
             super::dag::keeping_name(e, names_matter, |e| {
                 e.transform_up(|e| {
                     compare_as_duckdb(e, &schema)?
-                        .transform_data(|e| decimal_intdiv(e, &schema, &inputs))
+                        .transform_data(|e| decimal_intdiv(e, &schema, &inputs))?
+                        .transform_data(|e| whole_of_hugeint_sum(e, &schema, &inputs))
                 })
             })
         })?;

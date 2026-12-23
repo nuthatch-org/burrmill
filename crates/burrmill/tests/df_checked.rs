@@ -978,3 +978,70 @@ fn hugeint_try_cast_of_a_float_past_38_digits_refuses_or_answers_as_duckdb() {
     );
     assert!(m.contains("does not fit"), "{m}");
 }
+
+/// #421: a sum is 128-bit before coercion chooses casts, so arithmetic beside a decimal holds a
+/// total past BIGINT. Every expected value is DuckDB 2.0.1's.
+#[test]
+fn a_sum_past_bigint_holds_beside_a_decimal() {
+    let big = vec![i64::MAX; 1000];
+    let (_t, e) = engine(&[("t", vec![i64s(&big)]), ("small", vec![i64s(&[1, 2, 3])])]);
+    let s = "9223372036854775807000";
+    for (sql, want) in [
+        ("sum(v) + 1.5", "9223372036854775807001.5"),
+        ("sum(v) - 1.5", "9223372036854775806998.5"),
+        ("sum(v) * 1.5", "13835058055282163710500.0"),
+        (
+            "sum(v) + CAST(1 AS DECIMAL(10,2))",
+            "9223372036854775807001.00",
+        ),
+        ("coalesce(sum(v), 1.5)", "9223372036854775807000.0"),
+        ("greatest(sum(v), 1.5)", "9223372036854775807000.0"),
+        (
+            "CASE WHEN count(*) > 0 THEN sum(v) ELSE 1.5 END",
+            "9223372036854775807000.0",
+        ),
+        ("sum(v) > 1.5", "true"),
+        ("sum(v) % 7", "0"),
+        ("trunc(sum(v))", s),
+    ] {
+        assert_eq!(one(&e, &format!("SELECT {sql} FROM t")), want, "{sql}");
+    }
+    let union = rows(&e, "SELECT sum(v) FROM t UNION ALL SELECT 1.5");
+    assert_eq!(union.len(), 2, "{union:?}");
+
+    // No rows, and only NULLs: NULL, or the other side of the coalesce.
+    for from in [
+        "small WHERE v > 9",
+        "(SELECT CAST(NULL AS BIGINT) AS v FROM small) u",
+    ] {
+        let q = |x: &str| one(&e, &format!("SELECT {x} FROM {from}"));
+        assert_eq!(q("sum(v) + 1.5"), "NULL", "{from}");
+        assert_eq!(q("coalesce(sum(v), 1.5)"), "1.5", "{from}");
+        assert_eq!(q("floor(sum(v))"), "NULL", "{from}");
+    }
+    assert!(rows(&e, "SELECT sum(v) + 1.5 FROM small WHERE v > 9 GROUP BY v").is_empty());
+
+    // Past 38 digits is still refused.
+    let over = format!("SELECT sum(v) * CAST('{D38MAX}' AS HUGEINT) FROM small");
+    overflowed(&e, &over);
+}
+
+/// DuckDB's `floor` and `ceil` of a HUGEINT sum are DOUBLE and `trunc` keeps it.
+#[test]
+fn a_sum_rounds_to_whole_as_duckdb_has_it() {
+    let (_t, e) = engine(&[("t", vec![i64s(&[1, 2, 3])])]);
+    for (sql, ty) in [
+        ("SELECT floor(sum(v)) FROM t", DataType::Float64),
+        (
+            "SELECT ceil(s + 1) FROM (SELECT sum(v) AS s FROM t) u",
+            DataType::Float64,
+        ),
+        (
+            "SELECT floor((SELECT sum(v) FROM t)) FROM t",
+            DataType::Float64,
+        ),
+        ("SELECT trunc(sum(v)) FROM t", DataType::Decimal128(38, 0)),
+    ] {
+        assert_eq!(result_type(&e, sql), ty, "{sql}");
+    }
+}
