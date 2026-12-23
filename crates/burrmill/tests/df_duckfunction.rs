@@ -260,3 +260,133 @@ fn list_concat_skips_null_lists_but_pipes_propagate_them() {
         vec![json!({"a":true,"b":true,"c":true,"d":"INTEGER[]","e":"INTEGER[]","f":"BIGINT[]"})]
     );
 }
+
+/// `COALESCE` reaches every argument up to the first that is not a NULL constant, so a division by
+/// zero there raises (test/sql/function/generic/constant_argument_errors.test:24). One behind an
+/// argument that may hold a value stays NULL.
+#[test]
+fn coalesce_raises_from_an_argument_it_must_reach() {
+    let e = Engine::open_empty().unwrap();
+    for t in ["TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT"] {
+        fails(
+            &e,
+            &format!("SELECT COALESCE(NULL::{t}, -(1::{t} // 0::{t})) AS a"),
+        );
+    }
+    fails(&e, "SELECT ifnull(NULL, 1 // 0) AS a");
+    fails(&e, "SELECT coalesce(1 // 0, 2) AS a");
+    fails(
+        &e,
+        "SELECT coalesce(a // b, 5) AS a FROM (VALUES (1, 0)) t(a, b)",
+    );
+    let got = rows(
+        &e,
+        "SELECT coalesce(a, 1 // 0) AS a, coalesce(NULL, 7, 1 // 0) AS b FROM (VALUES (1), (2)) t(a) \
+         ORDER BY a",
+    );
+    assert_eq!(got, vec![json!({"a": 1, "b": 7}), json!({"a": 2, "b": 7})]);
+}
+
+/// `min` and `max` of structs put a NULL field after every value
+/// (test/sql/function/list/aggregates/minmax_nested.test:36,
+/// test/sql/types/nested/struct/struct_aggregates.test:34).
+#[test]
+fn min_and_max_of_structs_order_a_null_field_last() {
+    let e = Engine::open_empty().unwrap();
+    let t = "(VALUES ({'i': 1}), ({'i': NULL}), (NULL)) t(s)";
+    let got = rows(
+        &e,
+        &format!("SELECT min(s).i AS a, max(s).i AS b, max(s) IS NULL AS c FROM {t}"),
+    );
+    assert_eq!(got, vec![json!({"a": 1, "b": null, "c": false})]);
+    let got = rows(
+        &e,
+        &format!("SELECT DISTINCT m.i AS a FROM (SELECT max(s) OVER () AS m FROM {t}) w"),
+    );
+    assert_eq!(got, vec![json!({"a": null})]);
+    // A frame that rows leave.
+    let got = rows(
+        &e,
+        "SELECT m.i AS a, m IS NULL AS n FROM (SELECT x, max(s) OVER (ORDER BY x \
+         ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS m FROM (VALUES (1, {'i': 3}), (2, {'i': 1}), \
+         (3, {'i': 2}), (4, {'i': NULL}), (5, {'i': 0}), (6, NULL), (7, NULL)) t(x, s)) w ORDER BY x",
+    );
+    let row = |a: Option<i64>, n: bool| json!({"a": a, "n": n});
+    assert_eq!(
+        got,
+        vec![
+            row(Some(3), false),
+            row(Some(3), false),
+            row(Some(2), false),
+            row(None, false),
+            row(None, false),
+            row(Some(0), false),
+            row(None, true)
+        ]
+    );
+    // Over several batches, and grouped.
+    let got = rows(
+        &e,
+        "SELECT g, m.a AS a, m.b AS b FROM (SELECT v % 2 AS g, \
+         max({'a': v % 3, 'b': nullif(v, 7)}) AS m FROM range(20000) r(v) GROUP BY g) x ORDER BY g",
+    );
+    assert_eq!(
+        got,
+        vec![
+            json!({"g": 0, "a": 2, "b": 19994}),
+            json!({"g": 1, "a": 2, "b": 19997})
+        ]
+    );
+}
+
+/// A step whose parts differ in sign is refused unless a bound is NULL
+/// (test/sql/function/list/generate_series_timestamp.test:63).
+#[test]
+fn a_series_step_of_mixed_signs_raises() {
+    let e = Engine::open_empty().unwrap();
+    let step = "INTERVAL '3' MONTH - INTERVAL '3' DAY";
+    for f in ["generate_series", "range"] {
+        for kind in ["TIMESTAMP", "DATE"] {
+            let sql = format!("SELECT {f}({kind} '2020-01-01', {kind} '2020-06-01', {step}) AS a");
+            let err = e.sql(&sql).expect_err(&sql).to_string();
+            assert!(err.contains("mix of negative/positive"), "{sql}: {err}");
+        }
+    }
+    let got = rows(
+        &e,
+        &format!("SELECT generate_series(TIMESTAMP '2020-01-01', NULL, {step}) IS NULL AS a"),
+    );
+    assert_eq!(got, vec![json!({"a": true})]);
+}
+
+/// `unnest` inside a lambda is refused, as DuckDB refuses it
+/// (test/sql/function/list/lambdas/incorrect.test:225); it answered a row per element.
+#[test]
+fn unnest_inside_a_lambda_is_refused() {
+    let e = Engine::open_empty().unwrap();
+    let t = "FROM (VALUES ([[1, 2]], [3, 4])) t(i, other)";
+    for sql in [
+        format!("SELECT list_transform(i, x -> UNNEST(other)) {t}"),
+        format!("SELECT list_transform(i, x -> UNNEST(x)) {t}"),
+        format!("SELECT list_filter(other, x -> unnest([true])) {t}"),
+        format!("SELECT [UNNEST(other) FOR y IN i] {t}"),
+    ] {
+        let err = e.sql(&sql).expect_err(&sql).to_string();
+        assert!(err.contains("UNNEST in lambda"), "{sql}: {err}");
+    }
+    let got = rows(&e, "SELECT unnest(list_transform([1], x -> x + 1)) AS a");
+    assert_eq!(got, vec![json!({"a": 2})]);
+}
+
+/// A DECIMAL becomes the nearest DOUBLE, so a literal just below a half stays below it
+/// (test/sql/function/numeric/test_round_double_exact_midpoint.test:38).
+#[test]
+fn a_long_decimal_literal_becomes_the_nearest_double() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT CAST(0.049999999999999996::DOUBLE AS VARCHAR) AS a, \
+         CAST((0.049999999999999996::DOUBLE)::DECIMAL(3,1) AS VARCHAR) AS b",
+    );
+    assert_eq!(got, vec![json!({"a": "0.049999999999999996", "b": "0.0"})]);
+}

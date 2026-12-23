@@ -21,15 +21,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use arrow::array::{Array, ArrayData, ArrayRef, AsArray, BooleanArray, make_array};
-use arrow::buffer::Buffer;
+use arrow::buffer::{Buffer, NullBuffer};
 use arrow::datatypes::{
     DataType, Field, FieldRef, Int8Type, Int16Type, Int32Type, Int64Type, IntervalMonthDayNanoType,
-    Schema, UInt8Type, UInt16Type, UInt32Type, UInt64Type,
+    IntervalUnit, Schema, UInt8Type, UInt16Type, UInt32Type, UInt64Type,
 };
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
-use datafusion_common::{DataFusionError, ExprSchema, Result, ScalarValue};
+use datafusion_common::{DataFusionError, ExprSchema, Result, ScalarValue, exec_err};
 use datafusion_execution::memory_pool::{MemoryConsumer, MemoryPool, MemoryReservation};
 use datafusion_expr::expr::{Case, Lambda, ScalarFunction};
 use datafusion_expr::interval_arithmetic::Interval;
@@ -798,6 +798,42 @@ impl Bounded {
     }
 }
 
+/// DuckDB's `range` and `generate_series` over dates and timestamps refuse a step whose months,
+/// days and time differ in sign, unless a bound is NULL; DataFusion steps by it.
+fn refuse_mixed_interval(args: &[ColumnarValue], rows: usize) -> Result<()> {
+    let [start, stop, step] = args else {
+        return Ok(());
+    };
+    if !matches!(
+        step.data_type(),
+        DataType::Interval(IntervalUnit::MonthDayNano)
+    ) {
+        return Ok(());
+    }
+    let step = step.to_array(rows)?;
+    let (start, stop) = (start.to_array(rows)?, stop.to_array(rows)?);
+    let (start, stop) = (start.logical_nulls(), stop.logical_nulls());
+    for (i, v) in step
+        .as_primitive::<IntervalMonthDayNanoType>()
+        .iter()
+        .enumerate()
+    {
+        let Some(v) = v else { continue };
+        let null = |n: &Option<NullBuffer>| n.as_ref().is_some_and(|n| n.is_null(i));
+        let signs = [i64::from(v.months), i64::from(v.days), v.nanoseconds];
+        if signs.iter().any(|s| *s > 0)
+            && signs.iter().any(|s| *s < 0)
+            && !null(&start)
+            && !null(&stop)
+        {
+            return exec_err!(
+                "Invalid Input Error: Interval with mix of negative/positive entries not supported"
+            );
+        }
+    }
+    Ok(())
+}
+
 impl ScalarUDFImpl for Bounded {
     fn name(&self) -> &str {
         self.imp().name()
@@ -848,6 +884,9 @@ impl ScalarUDFImpl for Bounded {
         }
         if matches!(self.name(), "lpad" | "rpad") {
             pad_arguments(self.name(), &args.args, args.number_rows)?;
+        }
+        if matches!(self.name(), "range" | "generate_series") {
+            refuse_mixed_interval(&args.args, args.number_rows)?;
         }
         if !builds(args.return_field.data_type()) {
             return self.inner.invoke_with_args(args);
