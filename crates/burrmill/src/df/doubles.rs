@@ -30,10 +30,34 @@ pub fn decimal_to_double(v: i128, scale: i8) -> f64 {
     if v.unsigned_abs() <= 1u128 << 53 && (1..=22).contains(&scale) {
         return v as f64 / 10f64.powi(i32::from(scale));
     }
-    // Rust reads decimal text to the nearest double.
+    // 10^21 is under 2^70, so the shifted numerator below fits in 128 bits.
+    if v != 0 && (1..=21).contains(&scale) {
+        let q = nearest_quotient(v.unsigned_abs(), 10u128.pow(scale as u32));
+        return if v < 0 { -q } else { q };
+    }
+    through_text(v, scale)
+}
+
+/// The double nearest to `v / 10^scale`, read from decimal text, which Rust rounds correctly.
+fn through_text(v: i128, scale: i8) -> f64 {
     format!("{v}e{}", -i32::from(scale))
         .parse()
         .expect("digits and an exponent are a number")
+}
+
+/// The double nearest to `n / d`, for `n` over zero and `d` under 2^70: `n / d` is scaled by a
+/// power of two to a quotient of 55 or 56 bits, whose lowest bit records a remainder, so the one
+/// conversion to a double rounds as the exact quotient would.
+fn nearest_quotient(n: u128, d: u128) -> f64 {
+    let bits = |x: u128| 128 - x.leading_zeros() as i32;
+    let shift = 55 + bits(d) - bits(n);
+    let (n, d) = if shift >= 0 {
+        (n << shift, d)
+    } else {
+        (n, d << -shift)
+    };
+    let q = n / d | u128::from(!n.is_multiple_of(d));
+    q as f64 * 2f64.powi(-shift)
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -169,6 +193,40 @@ impl AnalyzerRule for DuckDoubles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The integer path gives what reading the decimal text gives, over every scale it takes and
+    /// values of every width, ties and their neighbours among them.
+    #[test]
+    fn the_integer_path_rounds_as_reading_the_text_does() {
+        let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for i in 0..200_000_u32 {
+            let scale = (next() % 21 + 1) as i8;
+            let wide = (u128::from(next()) << 64 | u128::from(next())) >> (next() % 127 + 1);
+            let v = wide as i128 * if i % 2 == 0 { 1 } else { -1 };
+            // A multiple of the unit, so the quotient lands on or beside a tie between doubles.
+            let unit = 10i128.pow(scale as u32);
+            let tie = ((1i128 << 53) + i128::from(next() % 64) * 2 + 1).checked_mul(unit);
+            for v in [Some(v), tie, tie.map(|t| t - 1), tie.map(|t| t + 1)] {
+                let Some(v) = v else { continue };
+                assert_eq!(
+                    decimal_to_double(v, scale),
+                    through_text(v, scale),
+                    "{v}e-{scale}"
+                );
+            }
+        }
+        for v in [i128::MAX, i128::MIN, 1, -1] {
+            for scale in 1..=21 {
+                assert_eq!(decimal_to_double(v, scale), through_text(v, scale));
+            }
+        }
+    }
 
     #[test]
     fn rounds_as_duckdb_does() {
