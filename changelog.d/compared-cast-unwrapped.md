@@ -1,0 +1,1 @@
+- A `CAST` or `TRY_CAST` that can round, drop or refuse a value is no longer removed from a comparison: `CAST(x AS DECIMAL(10,2)) > 4` refuses a value it cannot hold instead of returning it, and `CAST(d AS DECIMAL(10,2)) = 3.13` compares the rounded value. Such a comparison no longer skips row groups by their statistics (#23095 in apache/datafusion).

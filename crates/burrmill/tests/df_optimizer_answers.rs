@@ -1,6 +1,10 @@
 //! Answers the optimizer must not change (test/sql/optimizer): a constant moved out of range, a
-//! narrowing TRY_CAST, and the order of a ROLLUP over a join.
+//! narrowing CAST or TRY_CAST, and the order of a ROLLUP over a join.
 
+use std::sync::Arc;
+
+use arrow::array::{ArrayRef, Decimal128Array, Int64Array};
+use arrow::record_batch::RecordBatch;
 use burrmill::Engine;
 use serde_json::{Value, json};
 
@@ -79,4 +83,97 @@ fn a_parenthesized_list_beside_grouping_sets_is_refused() {
     let engine = Engine::open_empty().unwrap();
     let sql = "SELECT a, b FROM (VALUES (1, 1)) AS t(a, b) GROUP BY GROUPING SETS (a, b), (a, b)";
     assert!(engine.sql(sql).is_err());
+}
+
+/// `t(x BIGINT, d DECIMAL(10,4))` in a Parquet file, so the reader's own rewrite is met too.
+fn overflowing(dir: &std::path::Path) -> Engine {
+    let batch = RecordBatch::try_from_iter([
+        (
+            "x",
+            Arc::new(Int64Array::from(vec![5, 999_999_999_999])) as ArrayRef,
+        ),
+        (
+            "d",
+            Arc::new(
+                Decimal128Array::from(vec![31_259, 10_000])
+                    .with_precision_and_scale(10, 4)
+                    .unwrap(),
+            ),
+        ),
+    ])
+    .unwrap();
+    let file = dir.join(format!("t-{:064x}.parquet", 0));
+    let out = std::fs::File::create(&file).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(out, batch.schema(), None).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+    let len = std::fs::metadata(&file).unwrap().len();
+    let mut e = Engine::open_empty().unwrap();
+    e.register_facts("t", &[], vec![(file, len)], &[], (None, None))
+        .unwrap();
+    e
+}
+
+fn column(e: &Engine, sql: &str) -> Vec<Value> {
+    e.sql(sql)
+        .unwrap_or_else(|err| panic!("{sql}\n{err}"))
+        .iter()
+        .flat_map(|b| burrmill::df::encode::rows(b).unwrap())
+        .map(|r| r.as_object().unwrap().values().next().unwrap().clone())
+        .collect()
+}
+
+/// DuckDB 2.0.1 refuses each of these: the cast does not hold 999999999999.
+#[test]
+fn a_compared_cast_still_refuses_what_it_does_not_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = overflowing(dir.path());
+    for p in [
+        "CAST(x AS DECIMAL(10,2)) > 4",
+        "x::DECIMAL(10,2) = 5",
+        "CAST(x AS INTEGER) = 5",
+        "CAST(x AS SMALLINT) < 100",
+        "CAST(x AS TINYINT) > 4",
+        "CAST(x AS UINTEGER) <> 5",
+        "4 < CAST(x AS INTEGER)",
+        "CAST(x AS INTEGER) IN (5, 6, 7, 8, 9)",
+        "CAST(x AS INTEGER) BETWEEN 4 AND 10",
+        "CAST(CAST(x AS INTEGER) AS BIGINT) = 5",
+    ] {
+        let sql = format!("SELECT x FROM t WHERE {p}");
+        assert!(e.sql(&sql).is_err(), "{sql} answered");
+    }
+    let through = "SELECT c FROM (SELECT CAST(x AS INTEGER) AS c FROM t) AS s WHERE c = 5";
+    assert!(e.sql(through).is_err(), "{through} answered");
+}
+
+/// The expected values are DuckDB 2.0.1's.
+#[test]
+fn a_compared_cast_compares_the_value_it_gives() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = overflowing(dir.path());
+    let count = |p: &str| column(&e, &format!("SELECT count(*) FROM t WHERE {p}"))[0].clone();
+    for (p, expect) in [
+        ("CAST(d AS DECIMAL(10,2)) = 3.13", 1),
+        ("CAST(d AS DECIMAL(10,2)) <> 3.13", 1),
+        ("CAST(d AS DECIMAL(10,2)) >= 3.13", 1),
+        ("CAST(d AS DECIMAL(10,2)) IN (3.13, 7.00)", 1),
+        ("d::DECIMAL(10,0) = 3", 1),
+        ("CAST(d AS INTEGER) = 3", 1),
+        ("CAST(d AS INTEGER) > 3", 0),
+        ("CAST(CAST(d AS DECIMAL(10,2)) AS DECIMAL(20,2)) = 3.13", 1),
+        ("TRY_CAST(d AS DECIMAL(10,2)) = 3.13", 1),
+        ("TRY_CAST(x AS DECIMAL(10,2)) > 4", 1),
+        ("TRY_CAST(x AS INTEGER) = 5", 1),
+        ("TRY_CAST(x AS INTEGER) <> 5", 0),
+        ("TRY_CAST(x AS INTEGER) IN (5, 6, 7, 8, 9)", 1),
+    ] {
+        assert_eq!(count(p), json!(expect), "{p}");
+    }
+    for sql in [
+        "SELECT count(*) FROM (SELECT CAST(d AS DECIMAL(10,2)) AS c FROM t) AS s WHERE c = 3.13",
+        "SELECT count(*) FILTER (WHERE CAST(d AS DECIMAL(10,2)) = 3.13) FROM t",
+    ] {
+        assert_eq!(column(&e, sql), [json!(1)], "{sql}");
+    }
 }
