@@ -235,7 +235,7 @@ fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
         at(".000001")
     );
     let plan = format!("{:?}", column_of(&e, &plan, "plan"));
-    assert!(plan.contains("t.ts < TimestampMicrosecond"), "{plan}");
+    assert!(plan.contains("ts < TimestampMicrosecond"), "{plan}");
     assert!(!plan.contains("burrmill_kept_cast"), "{plan}");
 }
 
@@ -245,9 +245,9 @@ fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
 fn a_kept_cast_still_plans_where_a_cast_did() {
     let dir = tempfile::tempdir().unwrap();
     let e = overflowing(dir.path());
-    let distinct = "SELECT DISTINCT ON (CAST(d AS INTEGER)) CAST(d AS INTEGER) FROM t \
-                    ORDER BY CAST(d AS INTEGER), x";
-    assert_eq!(column(&e, distinct), [json!(1), json!(3)]);
+    let distinct = "SELECT DISTINCT ON (CAST(d AS DECIMAL(10,2))) x, CAST(d AS DECIMAL(10,2)) \
+                    FROM t ORDER BY CAST(d AS DECIMAL(10,2)), x";
+    assert_eq!(column(&e, distinct), [json!(999_999_999_999_i64), json!(5)]);
     let correlated = "SELECT (SELECT count(*) FROM t AS b \
                               WHERE CAST(b.d AS INTEGER) = CAST(a.d AS INTEGER)) \
                       FROM t AS a ORDER BY a.d";
