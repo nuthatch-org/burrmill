@@ -1,0 +1,4 @@
+- The sqllogictest harness runs a file past `load` and `restart`, and past `BEGIN`, so more of DuckDB's suite is compared. (#429)
+- `X'F'`, a hex literal with an odd number of digits, is refused as DuckDB refuses it, rather than padded with a zero. (#429)
+- A regexp pattern that does not compile fails under `TRY` too, as in DuckDB, rather than answering NULL. (#429)
+- A `UNION` of a DECIMAL list with a DOUBLE list is a DOUBLE list, not a DECIMAL one. (#429)

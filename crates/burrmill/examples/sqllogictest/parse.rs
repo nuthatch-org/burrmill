@@ -57,6 +57,14 @@ pub enum Item {
     },
     ResetLabel(String),
     Halt,
+    /// `load`: the database the runner closes this one for, `None` in memory. DuckDB deletes
+    /// the file first unless it is opened `readonly`.
+    Load {
+        path: Option<String>,
+        readonly: bool,
+    },
+    /// `restart`: the same database, closed and opened again.
+    Restart,
     /// `set ignore_error_messages`: an error containing one of these ends the file, as in DuckDB.
     IgnoreErrors(Vec<String>),
 }
@@ -385,6 +393,13 @@ pub fn parse(path: &Path, env: &HashMap<String, String>) -> std::io::Result<Scri
             },
             "hash-threshold" | "tags" | "sleep" | "reconnect" => {}
             "halt" => push!(Node::Item(Item::Halt)),
+            "load" => push!(Node::Item(Item::Load {
+                path: params.first().filter(|p| *p != ":memory:").cloned(),
+                readonly: params
+                    .get(1)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("readonly")),
+            })),
+            "restart" => push!(Node::Item(Item::Restart)),
             "loop" | "concurrentloop" => {
                 let a = params.get(1).and_then(|v| v.parse::<i64>().ok());
                 let b = params.get(2).and_then(|v| v.parse::<i64>().ok());
@@ -491,6 +506,13 @@ fn substitute(text: &str, vars: &[(String, String)]) -> String {
 fn expand(nodes: &[Node], vars: &mut Vec<(String, String)>, out: &mut Vec<Item>) {
     for node in nodes {
         match node {
+            Node::Item(Item::Load {
+                path: Some(path),
+                readonly,
+            }) => out.push(Item::Load {
+                path: Some(substitute(path, vars)),
+                readonly: *readonly,
+            }),
             Node::Item(item) => out.push(item.clone()),
             Node::Record {
                 line,

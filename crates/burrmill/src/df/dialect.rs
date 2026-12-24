@@ -58,6 +58,7 @@ pub(crate) fn parse_statements_until(
     let expanded = super::exclude::blank(&expanded).map_err(BurrmillError::Parse)?;
     let expanded = super::literals::strip_separators(&expanded);
     let expanded = super::literals::join_adjacent(&expanded)?;
+    super::literals::refuse_odd_hex(&expanded)?;
     let (expanded, asof_at) = super::asof::blank(&expanded);
     let parsed = bounded(&expanded, token, || {
         DFParser::parse_sql_with_dialect(expanded.as_str(), &Duck)
@@ -5916,6 +5917,40 @@ fn comparisons(p: LogicalPlan, below: bool) -> DFResult<Transformed<LogicalPlan>
 
 const DUP_ROW: &str = "__burrmill_dup";
 
+/// A list's element type under every level of list, and how many levels there are.
+fn list_leaf(t: &DataType) -> (&DataType, usize) {
+    match t {
+        DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _) => {
+            let (leaf, depth) = list_leaf(f.data_type());
+            (leaf, depth + 1)
+        }
+        t => (t, 0),
+    }
+}
+
+/// The type a `UNION` column takes where a float meets any other number: DOUBLE, or a list of it
+/// where every input is a list as deep (a NULL input aside). `None` where DataFusion's type stands.
+fn union_float_type(types: &[&DataType]) -> Option<DataType> {
+    let leaves: Vec<(&DataType, usize)> = types
+        .iter()
+        .filter(|t| !t.is_null())
+        .map(|t| list_leaf(t))
+        .collect();
+    let depth = leaves.first()?.1;
+    let wanted = leaves
+        .iter()
+        .all(|(t, d)| *d == depth && (numeric(t) || t.is_null()))
+        && leaves.iter().any(|(t, _)| t.is_floating())
+        && leaves
+            .iter()
+            .any(|(t, _)| numeric(t) && **t != DataType::Float64);
+    wanted.then(|| {
+        (0..depth).fold(DataType::Float64, |t, _| {
+            DataType::List(Arc::new(arrow::datatypes::Field::new_list_field(t, true)))
+        })
+    })
+}
+
 /// A `UNION` column where a float meets any other number: DOUBLE in DuckDB, where DataFusion's
 /// coercion makes a DECIMAL and casts the floats into it, binary error and all.
 fn union_floats(p: &LogicalPlan) -> DFResult<Option<LogicalPlan>> {
@@ -5924,19 +5959,17 @@ fn union_floats(p: &LogicalPlan) -> DFResult<Option<LogicalPlan>> {
         return Ok(None);
     };
     let width = u.schema.fields().len();
-    let doubles: Vec<bool> = (0..width)
+    let doubles: Vec<Option<DataType>> = (0..width)
         .map(|i| {
             let types: Vec<&DataType> = u
                 .inputs
                 .iter()
                 .map(|x| x.schema().field(i).data_type())
                 .collect();
-            types.iter().all(|t| numeric(t) || t.is_null())
-                && types.iter().any(|t| t.is_floating())
-                && types.iter().any(|t| numeric(t) && **t != DataType::Float64)
+            union_float_type(&types)
         })
         .collect();
-    if !doubles.contains(&true) {
+    if doubles.iter().all(Option::is_none) {
         return Ok(None);
     }
     let inputs = u
@@ -5948,11 +5981,12 @@ fn union_floats(p: &LogicalPlan) -> DFResult<Option<LogicalPlan>> {
                 .map(|i| {
                     let (q, f) = s.qualified_field(i);
                     let c = Expr::Column(datafusion_common::Column::from((q, f)));
-                    if doubles[i] && *f.data_type() != DataType::Float64 {
-                        Expr::Cast(Cast::new(Box::new(c), DataType::Float64))
-                            .alias_qualified(q.cloned(), f.name())
-                    } else {
-                        c
+                    match &doubles[i] {
+                        Some(to) if f.data_type() != to => {
+                            Expr::Cast(Cast::new(Box::new(c), to.clone()))
+                                .alias_qualified(q.cloned(), f.name())
+                        }
+                        _ => c,
                     }
                 })
                 .collect();

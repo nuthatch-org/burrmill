@@ -215,9 +215,35 @@ pub(crate) fn join_adjacent(sql: &str) -> Result<String> {
     Ok(out)
 }
 
+/// DuckDB's refusal of `X'..'` with an odd number of digits, which DataFusion pads with a zero.
+/// Read after [`join_adjacent`], which may have made one even literal of two odd ones.
+pub(crate) fn refuse_odd_hex(sql: &str) -> Result<()> {
+    if !sql.contains("x'") && !sql.contains("X'") {
+        return Ok(());
+    }
+    let Ok(tokens) = Tokenizer::new(&Duck, sql).tokenize() else {
+        return Ok(());
+    };
+    let odd = |t: &Token| matches!(t, Token::HexStringLiteral(s) if s.len() % 2 == 1);
+    if tokens.iter().any(odd) {
+        return Err(BurrmillError::Parse(
+            "Parser Error: Hex string literal must have an even number of hex digits".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::join_adjacent;
+    use super::{join_adjacent, refuse_odd_hex};
+
+    #[test]
+    fn a_hex_literal_has_an_even_number_of_digits() {
+        assert!(refuse_odd_hex("SELECT X'F'").is_err());
+        assert!(refuse_odd_hex("SELECT x'0ff', 1").is_err());
+        assert!(refuse_odd_hex("SELECT X'0F', X'', 'x''F'").is_ok());
+        assert!(refuse_odd_hex(&joined("SELECT X'4'\n'8'")).is_ok());
+    }
 
     fn joined(sql: &str) -> String {
         join_adjacent(sql).unwrap()

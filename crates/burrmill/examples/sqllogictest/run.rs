@@ -8,6 +8,7 @@
 //! `SELECT` with each value cast to its column's type, an update its `CASE WHEN` over the table.
 //! What the harness cannot map skips the record, and when DuckDB would have changed state there,
 //! skips the rest of the file, so no answer is compared against state DuckDB never had.
+//! `load` and `restart` change which of those tables there are, as they change the database.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -101,6 +102,7 @@ enum Plan {
     /// `CREATE TABLE name AS <query>`, the query as written.
     Ctas {
         name: String,
+        temporary: bool,
         or_replace: bool,
         if_not_exists: bool,
         query: String,
@@ -144,6 +146,19 @@ struct State {
     tables: BTreeMap<String, Table>,
     /// In creation order: (key, name as written, body).
     views: Vec<(String, String, String)>,
+    /// Keys of the `TEMP` tables and views, which closing the database drops.
+    temporary: HashSet<String>,
+}
+
+impl State {
+    /// What a database file holds: everything but the temporary tables and views.
+    fn persisted(&self) -> State {
+        let mut s = self.clone();
+        s.tables.retain(|k, _| !self.temporary.contains(k));
+        s.views.retain(|(k, _, _)| !self.temporary.contains(k));
+        s.temporary.clear();
+        s
+    }
 }
 
 pub struct Session {
@@ -155,6 +170,11 @@ pub struct Session {
     /// A resource limit the file set that the harness does not impose, so that an error DuckDB
     /// raises under it says nothing about the engine.
     limited: Option<String>,
+    /// The database file `load` opened; `None` in memory.
+    database: Option<String>,
+    /// What each file the test has closed holds.
+    files: HashMap<String, State>,
+    read_only: bool,
     timeout: Duration,
 }
 
@@ -560,21 +580,47 @@ fn text_name(s: &str) -> Option<String> {
     table_name(&name)
 }
 
+/// Whether a name as written is qualified by the `temp` catalog or schema.
+fn in_temp(name: &str) -> bool {
+    name.split('.')
+        .rev()
+        .skip(1)
+        .any(|p| p.trim_matches('"').eq_ignore_ascii_case("temp"))
+}
+
+/// The key of the table or view a plan creates, and whether it is temporary.
+fn creates(p: &Plan) -> Option<(String, bool)> {
+    let (name, temporary) = match p {
+        Plan::Ctas {
+            name, temporary, ..
+        } => return Some((key(name), *temporary)),
+        Plan::Mapped(s) => match s.as_ref() {
+            Statement::CreateTable(c) => (&c.name, c.temporary),
+            Statement::CreateView(c) => (&c.name, c.temporary),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let temporary = temporary || in_temp(&name.to_string());
+    Some((key(&table_name(name)?), temporary))
+}
+
 /// `CREATE TABLE ... AS` and `INSERT INTO ... SELECT`, recognised in the text so the query runs as
 /// written, whether or not sqlparser reads DuckDB's syntax in it. `values` admits a `VALUES`
 /// source too, for an `INSERT` sqlparser could not read.
 fn text_plan(sql: &str, values: bool) -> Option<Plan> {
     let ctas = regex::Regex::new(&format!(
-        r"(?is)^\s*CREATE\s+(OR\s+REPLACE\s+)?(?:(?:TEMP|TEMPORARY)\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?({NAME})\s+AS\s+(.+?)\s*;?\s*$"
+        r"(?is)^\s*CREATE\s+(OR\s+REPLACE\s+)?((?:TEMP|TEMPORARY)\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?({NAME})\s+AS\s+(.+?)\s*;?\s*$"
     ))
     .ok()?;
     if let Some(c) = ctas.captures(sql) {
-        return Some(match text_name(&c[3]) {
+        return Some(match text_name(&c[4]) {
             Some(name) => Plan::Ctas {
                 name,
+                temporary: c.get(2).is_some() || in_temp(&c[4]),
                 or_replace: c.get(1).is_some(),
-                if_not_exists: c.get(2).is_some(),
-                query: c[4].to_string(),
+                if_not_exists: c.get(3).is_some(),
+                query: c[5].to_string(),
             },
             None => Plan::Unmappable {
                 why: "a schema the harness has not".into(),
@@ -774,22 +820,29 @@ fn error_matches(expected: &str, actual: &str) -> bool {
     false
 }
 
+/// One runtime worker as well as one partition, so the order of rows a statement leaves unordered
+/// (a UNION ALL's branches) does not depend on scheduling; and a bound, so a statement that would
+/// take the machine's memory is refused instead.
+fn open_engine() -> Result<Engine, BurrmillError> {
+    Engine::open_empty_budgeted(burrmill::Budget {
+        memory_bytes: MEMORY_BYTES,
+        threads: 1,
+        spill: None,
+    })
+}
+
 impl Session {
     pub fn new(timeout: Duration) -> Result<Session, BurrmillError> {
         Ok(Session {
-            // One runtime worker as well as one partition, so the order of rows a statement leaves
-            // unordered (a UNION ALL's branches) does not depend on scheduling; and a bound, so a
-            // statement that would take the machine's memory is refused instead.
-            engine: Engine::open_empty_budgeted(burrmill::Budget {
-                memory_bytes: MEMORY_BYTES,
-                threads: 1,
-                spill: None,
-            })?,
+            engine: open_engine()?,
             state: State::default(),
             txn: None,
             labels: HashMap::new(),
             ignore: Vec::new(),
             limited: None,
+            database: None,
+            files: HashMap::new(),
+            read_only: false,
             timeout,
         })
     }
@@ -843,15 +896,13 @@ impl Session {
 
     /// Rebinds every table and view from the harness's state, as after a rollback.
     fn rebind_all(&mut self, before: &State) -> Result<(), Fail> {
-        for (k, t) in &before.tables {
-            if !self.state.tables.contains_key(k) {
-                self.engine.drop_relation(&t.name);
-            }
+        // Every one, not only those gone: the engine knows a relation by its name as written, and
+        // one made again under another case would stay beside the one restored.
+        for t in before.tables.values() {
+            self.engine.drop_relation(&t.name);
         }
-        for (k, n, _) in &before.views {
-            if !self.state.views.iter().any(|(k2, _, _)| k2 == k) {
-                self.engine.drop_relation(n);
-            }
+        for (_, n, _) in &before.views {
+            self.engine.drop_relation(n);
         }
         let tables: Vec<Table> = self.state.tables.values().cloned().collect();
         for t in tables {
@@ -859,6 +910,45 @@ impl Session {
         }
         self.rebind_views();
         Ok(())
+    }
+
+    /// Closes the database and opens `state` in a new engine. A transaction left open is lost.
+    fn reopen(&mut self, state: State) -> Result<(), Fail> {
+        self.engine = open_engine()?;
+        self.txn = None;
+        self.state = state;
+        self.rebind_all(&State::default())
+    }
+
+    /// What the open database would hold once closed: nothing of an open transaction.
+    fn committed(&self) -> State {
+        self.txn.as_ref().unwrap_or(&self.state).persisted()
+    }
+
+    fn load(&mut self, path: Option<&str>, read_only: bool) -> Result<(), String> {
+        if let Some(d) = &self.database {
+            let held = self.committed();
+            self.files.insert(d.clone(), held);
+        }
+        let state = match path {
+            Some(p) if read_only => self
+                .files
+                .get(p)
+                .cloned()
+                .ok_or("`load` of a database the test did not write")?,
+            _ => State::default(),
+        };
+        self.database = path.map(str::to_string);
+        self.read_only = read_only && path.is_some();
+        self.reopen(state).map_err(|f| f.msg)
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        let state = match self.database {
+            Some(_) => self.committed(),
+            None => State::default(),
+        };
+        self.reopen(state).map_err(|f| f.msg)
     }
 
     fn bind_table(&mut self, t: &Table) -> Result<(), Fail> {
@@ -1646,6 +1736,7 @@ impl Session {
                         or_replace,
                         if_not_exists,
                         query,
+                        ..
                     } => match self.may_create(name, *or_replace, *if_not_exists) {
                         Ok(true) => self.ctas_into(name.clone(), query),
                         Ok(false) => Ok(Done::Harness),
@@ -1658,6 +1749,17 @@ impl Session {
                     } => self.insert_query(name, columns, query),
                     _ => unreachable!(),
                 };
+                // `IF NOT EXISTS` over a relation already there leaves it as it was.
+                if r.is_ok()
+                    && let Some((k, temporary)) = creates(plan)
+                    && !matches!(r, Ok(Done::Harness))
+                {
+                    if temporary {
+                        self.state.temporary.insert(k);
+                    } else {
+                        self.state.temporary.remove(&k);
+                    }
+                }
                 if r.is_err() {
                     // A failed write leaves nothing behind, as a failed statement in DuckDB.
                     let now = std::mem::replace(&mut self.state, before);
@@ -1713,6 +1815,22 @@ impl Session {
             return outcome(Class::Skipped, format!("no-op setting: {why}"));
         }
         let writes = plans.iter().any(plan_writes);
+        // In a transaction DuckDB's clock stands still; the harness runs each statement alone.
+        if self.txn.is_some() && reads_clock(&rec.sql) {
+            let why = "the transaction's clock, which the harness does not keep";
+            return Outcome {
+                stop: writes.then(|| why.to_string()),
+                ..outcome(Class::Skipped, why)
+            };
+        }
+        // DuckDB refuses the write, or (a temporary table) makes it; the harness does neither.
+        if writes && self.read_only {
+            let why = "a write on a read-only database";
+            return Outcome {
+                stop: expect_ok.then(|| why.to_string()),
+                ..outcome(Class::Skipped, why)
+            };
+        }
         // A write the engine is handed inside a query (`INSERT ... RETURNING`, a DML CTE) never
         // reaches the harness's tables, whatever the engine answers.
         let unapplied = plans
@@ -1753,6 +1871,7 @@ impl Session {
             }
             _ => true,
         };
+        let failed = failure.is_some();
         let mut out = self.judge(rec, failure, last, engine_used, writes);
         if unapplied && out.stop.is_none() && expect_ok {
             out.stop = Some("a write inside a query, which the harness does not apply".into());
@@ -1812,7 +1931,10 @@ impl Session {
                 stop: Some("ignore_error_messages".into()),
             };
         }
-        if in_txn && out.class != Class::Pass && out.stop.is_none() {
+        // DuckDB aborts a transaction on some errors. A statement the harness decides alone and
+        // nothing fails (`BEGIN`, a `DROP`) is skipped without being one.
+        let harness_only = out.class == Class::Skipped && !failed && expect_ok;
+        if in_txn && out.class != Class::Pass && !harness_only && out.stop.is_none() {
             out.stop = Some("a failure inside a transaction".into());
         }
         out
@@ -2008,7 +2130,19 @@ impl Session {
                 stop: Some("halt".into()),
                 ..outcome(Class::Skipped, "halt")
             }),
+            // Neither is a record, so only a failure has anything to say: it ends the file.
+            Item::Load { path, readonly } => {
+                self.load(path.as_deref(), *readonly).err().map(ends_file)
+            }
+            Item::Restart => self.restart().err().map(ends_file),
         }
+    }
+}
+
+fn ends_file(why: String) -> Outcome {
+    Outcome {
+        stop: Some(why.clone()),
+        ..outcome(Class::Skipped, why)
     }
 }
 
@@ -2101,6 +2235,17 @@ fn plan_writes(p: &Plan) -> bool {
     }
 }
 
+/// Whether SQL reads the current time.
+fn reads_clock(sql: &str) -> bool {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\b(?:now|today|get_current_timestamp|get_current_time|transaction_timestamp|current_localtimestamp|current_localtime)\s*\(|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b",
+        )
+        .expect("a valid pattern")
+    });
+    RE.is_match(&strip_comments(sql))
+}
+
 /// Whether SQL handed to the engine as a query holds a write: `INSERT INTO`, `UPDATE ... SET`,
 /// `DELETE FROM` or `MERGE INTO` outside string literals and comments.
 fn dml_text(sql: &str) -> bool {
@@ -2154,6 +2299,96 @@ mod tests {
         assert!(unordered_plan(&plan_lines(unsorted)));
         let def_union = "SharedDefsExec: 1 shared, then the statement\n  UnionExec\n    DataSourceExec: partitions=1\n    DataSourceExec: partitions=1\n  ProjectionExec: expr=[]\n    SharedExec: computed once";
         assert!(unordered_plan(&plan_lines(def_union)));
+    }
+
+    /// Runs a file's text and gives each record's class, by line, and why the file stopped.
+    fn run_file(text: &str) -> (Vec<Class>, Option<String>) {
+        static FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("slt-run-{}-{n}.test", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let script = crate::parse::parse(&path, &HashMap::new()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut s = Session::new(Duration::from_secs(30)).unwrap();
+        let mut classes = Vec::new();
+        for item in &script.items {
+            let Some(o) = s.item(item) else { continue };
+            classes.push(o.class);
+            if o.stop.is_some() {
+                return (classes, o.stop);
+            }
+        }
+        (classes, None)
+    }
+
+    const MADE: &str = "statement ok\nCREATE TABLE t AS SELECT 1 AS a\n\n";
+    const READ: &str = "query I\nSELECT a FROM t\n----\n1\n\n";
+    const GONE: &str = "statement error\nSELECT a FROM t\n----\n\n";
+
+    #[test]
+    fn a_read_write_load_opens_an_empty_database_and_restart_keeps_it() {
+        let text = format!(
+            "load {{TEST_DIR}}/a.db\n\n{MADE}restart\n\n{READ}load {{TEST_DIR}}/b.db\n\n{GONE}\
+             load {{TEST_DIR}}/a.db readonly\n\n{READ}load {{TEST_DIR}}/a.db\n\n{GONE}"
+        );
+        assert_eq!(run_file(&text), (vec![Class::Pass; 5], None));
+        // In memory, `restart` keeps nothing.
+        let text = format!("{MADE}restart\n\n{GONE}");
+        assert_eq!(run_file(&text), (vec![Class::Pass; 2], None));
+    }
+
+    #[test]
+    fn restart_drops_temporary_relations_and_an_open_transaction() {
+        let text = format!(
+            "load {{TEST_DIR}}/a.db\n\nstatement ok\nCREATE TEMP TABLE t AS SELECT 1 AS a\n\n\
+             statement ok\nCREATE TABLE u (i INTEGER)\n\nstatement ok\nBEGIN\n\n\
+             statement ok\nINSERT INTO u VALUES (1)\n\nrestart\n\n{GONE}\
+             query I\nSELECT count(*) FROM u\n----\n0\n"
+        );
+        let (classes, stop) = run_file(&text);
+        assert_eq!(stop, None);
+        assert_eq!(classes[4..], [Class::Pass, Class::Pass]);
+    }
+
+    #[test]
+    fn begin_does_not_end_the_file_and_a_failure_in_a_transaction_does() {
+        let text = format!(
+            "statement ok\nBEGIN\n\n{MADE}statement ok\nDROP TABLE t\n\nstatement ok\nROLLBACK\n\n\
+             statement ok\nBEGIN\n\nstatement error\nDROP TABLE t\n----\n\n{READ}"
+        );
+        let (classes, stop) = run_file(&text);
+        assert_eq!(classes.len(), 6);
+        assert_eq!(stop.as_deref(), Some("a failure inside a transaction"));
+    }
+
+    #[test]
+    fn a_rollback_forgets_a_table_made_again_in_another_case() {
+        let text = "statement ok\nCREATE TABLE t (a INTEGER)\n\nstatement ok\nBEGIN\n\n\
+                    statement ok\nDROP TABLE t\n\nstatement ok\nCREATE TABLE T (b INTEGER)\n\n\
+                    statement ok\nROLLBACK\n\nstatement error\nSELECT b FROM T\n----\n";
+        let (classes, _) = run_file(text);
+        assert_eq!(classes.last(), Some(&Class::Pass));
+    }
+
+    #[test]
+    fn nothing_is_written_to_a_read_only_database() {
+        let text = format!(
+            "load {{TEST_DIR}}/a.db\n\n{MADE}load {{TEST_DIR}}/a.db readonly\n\n\
+             statement error\nDROP TABLE t\n----\n\n{READ}statement ok\nDROP TABLE t\n"
+        );
+        let (classes, stop) = run_file(&text);
+        assert_eq!(
+            classes,
+            [Class::Pass, Class::Skipped, Class::Pass, Class::Skipped]
+        );
+        assert_eq!(stop.as_deref(), Some("a write on a read-only database"));
+    }
+
+    #[test]
+    fn a_load_of_a_database_the_test_did_not_write_ends_the_file() {
+        let (classes, stop) = run_file(&format!("load data/storage/x.db readonly\n\n{READ}"));
+        assert_eq!(classes, [Class::Skipped]);
+        assert!(stop.unwrap().contains("did not write"));
     }
 
     #[test]

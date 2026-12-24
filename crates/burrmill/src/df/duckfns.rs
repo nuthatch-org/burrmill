@@ -846,8 +846,11 @@ impl ScalarUDFImpl for TryCall {
         Ok(Arc::new(f.as_ref().clone().with_nullable(true)))
     }
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
-        if let Ok(v) = self.inner.invoke_with_args(args.clone()) {
-            return Ok(v);
+        match self.inner.invoke_with_args(args.clone()) {
+            Ok(v) => return Ok(v),
+            // DuckDB reads the pattern when it binds, which `TRY` does not cover.
+            Err(e @ datafusion_common::DataFusionError::Plan(_)) => return Err(e),
+            Err(_) => {}
         }
         let n = args.number_rows;
         let mut rows: Vec<ArrayRef> = Vec::with_capacity(n);
@@ -1260,8 +1263,9 @@ impl ScalarUDFImpl for RegexpExtract {
             };
             let pat = p.value(i);
             if cache.as_ref().is_none_or(|(c, _)| c != pat) {
+                // A pattern that does not compile fails the statement, `TRY` or no `TRY`.
                 let re = regex::Regex::new(pat).map_err(|e| {
-                    datafusion_common::DataFusionError::Execution(format!("regexp_extract: {e}"))
+                    datafusion_common::DataFusionError::Plan(format!("regexp_extract: {e}"))
                 })?;
                 cache = Some((pat.to_string(), re));
             }
@@ -1386,9 +1390,7 @@ impl ScalarUDFImpl for RegexpReplace {
                     .multi_line(opts.contains('m'))
                     .build()
                     .map_err(|e| {
-                        datafusion_common::DataFusionError::Execution(format!(
-                            "regexp_replace: {e}"
-                        ))
+                        datafusion_common::DataFusionError::Plan(format!("regexp_replace: {e}"))
                     })?;
                 cache = Some((pat.to_string(), opts.to_string(), re));
             }
