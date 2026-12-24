@@ -69,7 +69,7 @@ yatr run --agent generated-folds asof determinism
 CASES=1000 SEED=7 cargo run --locked -p burrmill-bench --release -- fuzz
 ```
 
-Expect an `ok` line per task, then exit 0 and a last line ending `0 one refuses, 0 differ` (this
+Expect an `ok` line per task, then exit 0 and a last line starting `FUZZ` that has `looser=0` and `differ=0` (this
 builds a bundled DuckDB, which is slow the first time). A generated failure names a seed: rerun it with
 `BURRMILL_SEED=<n>`; a fuzz difference with `SEED=<n> CASES=1 PRINT=1`.
 
