@@ -83,6 +83,7 @@ it, or none is written) and, for each engine:
   are its `.timer`'s, to 1 ms.
 - `peak_rss_kib`: the median peak of the cold processes.
 - `instructions` and `heap`: one thread, under callgrind and DHAT, the same way for both engines;
-  instructions are the median of the three `instruction_runs`.
+  instructions are the median of the three `instruction_runs`, under valgrind's `--fair-sched=yes`,
+  and DuckDB is given `async_threads = 0` for them.
   DHAT sees `malloc` only, so **DuckDB's heap figures leave out what it takes from the jemalloc
   linked into it**: they are a floor, and are not comparable with Burrmill's.

@@ -71,6 +71,10 @@ impl Duck {
 /// The views DuckDB reads the same files through.
 fn views(data: &Path, threads: usize) -> anyhow::Result<String> {
     let mut out = format!("SET threads = {threads};\n");
+    // Its I/O threads are apart from `threads`, 32 by default: none for a one-thread count.
+    if threads == 1 {
+        out += "SET async_threads = 0;\n";
+    }
     for (name, path) in tables(data)? {
         let files = if path.is_dir() {
             path.join("*.parquet")
@@ -215,12 +219,13 @@ fn measure(
     }
     let warm = warm_ms(&probe::run(clone(&at_threads.warm))?.stdout)?;
     ensure!(warm.len() == RUNS, "{} warm times, not {RUNS}", warm.len());
-    // Three counts: DuckDB starts a pool of threads at any setting, and one spinning on a loaded
-    // machine has multiplied a count many times over. All are kept, so that shows.
+    // DuckDB's threads spin when they wait, and valgrind runs one thread at a time: without a fair
+    // turn a count can be many times over. Three counts, all kept, so that would show.
+    let fair = ["--fair-sched=yes"];
     let mut counts = Vec::new();
     for _ in 0..3 {
-        let once = probe::instructions(&at_one.once, home)?;
-        counts.push(once.saturating_sub(probe::instructions(&at_one.setup, home)?));
+        let once = probe::instructions(&at_one.once, home, &fair)?;
+        counts.push(once.saturating_sub(probe::instructions(&at_one.setup, home, &fair)?));
     }
     let mut sorted = counts.clone();
     sorted.sort_unstable();

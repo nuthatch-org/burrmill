@@ -80,14 +80,15 @@ fn under(command: &Command, tool: &[String], home: &Path) -> Command {
     c
 }
 
-/// Instructions the whole process executed, every thread's.
-pub fn instructions(target: &Command, home: &Path) -> anyhow::Result<u64> {
+/// Instructions the whole process executed, every thread's. `options` are more of valgrind's.
+pub fn instructions(target: &Command, home: &Path, options: &[&str]) -> anyhow::Result<u64> {
     let file = tempfile::NamedTempFile::new()?;
-    let tool = [
+    let mut tool = vec![
         "--tool=callgrind".to_string(),
         "-q".to_string(),
         format!("--callgrind-out-file={}", file.path().display()),
     ];
+    tool.extend(options.iter().map(|o| o.to_string()));
     run(under(target, &tool, home))?;
     let text = std::fs::read_to_string(file.path())?;
     text.lines()

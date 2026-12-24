@@ -204,7 +204,7 @@ fn measure(home: &Path, paths: &Paths, id: &str, setup: u64) -> anyhow::Result<M
     let ran = probe::run(run_command(home, &data, &queries, id, 1, &[])?)?;
     let report: Value = serde_json::from_str(&ran.stdout)?;
     let counted = run_command(home, &data, &queries, id, 1, &["--no-answer"])?;
-    let total = probe::instructions(&counted, home)?;
+    let total = probe::instructions(&counted, home, &[])?;
     Ok(Measured {
         instructions: total.saturating_sub(setup),
         allocations: report["allocations"].as_u64().context("allocations")?,
@@ -242,7 +242,7 @@ fn check(args: &[String], paths: &Paths) -> anyhow::Result<bool> {
         1,
         &["--setup-only"],
     )?;
-    let setup = probe::instructions(&setup, home.path())?;
+    let setup = probe::instructions(&setup, home.path(), &[])?;
 
     let mut failed = false;
     let mut entries = serde_json::Map::new();
