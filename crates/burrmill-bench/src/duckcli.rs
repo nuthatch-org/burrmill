@@ -230,7 +230,8 @@ pub(crate) fn one_line(sql: &str) -> String {
             }
         }
     }
-    out.trim().to_string()
+    // The caller ends the statement itself, or puts it in parentheses.
+    out.trim().trim_end_matches(';').trim_end().to_string()
 }
 
 /// The release this harness compares against, and nothing else.
@@ -260,6 +261,7 @@ mod tests {
         );
         assert_eq!(one_line("SELECT 'it''s' -- x"), "SELECT 'it''s'");
         assert_eq!(one_line("SELECT 4-2, 4/2"), "SELECT 4-2, 4/2");
+        assert_eq!(one_line("SELECT ';'; -- after"), "SELECT ';'");
     }
 
     #[test]
