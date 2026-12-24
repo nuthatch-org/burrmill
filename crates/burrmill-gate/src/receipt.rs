@@ -299,6 +299,20 @@ fn duckdb(
     })
 }
 
+/// `receipt --rss-only`: the peak RSS of each engine's cold process, 10 runs, into the receipt
+/// already written. The rest of it stands.
+fn peak_rss(home: &Path, path: &Path, engines: [Engine; 2]) -> anyhow::Result<()> {
+    let mut receipt = read_json(path)?;
+    for (name, engine) in ["burrmill", "duckdb"].into_iter().zip(engines) {
+        let mut runs = Vec::new();
+        for _ in 0..RUNS {
+            runs.push(probe::run(clone(&engine.once))?.peak_rss_kib as f64);
+        }
+        receipt[name]["peak_rss_kib"] = (median(&runs) as u64).into();
+    }
+    write_json(path, &receipt)
+}
+
 /// A receipt for each fixed query, or for each of `bench/queries/corpus` over `--corpus DIR`.
 pub fn receipts(args: &[String], paths: &Paths) -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
@@ -339,6 +353,15 @@ pub fn receipts(args: &[String], paths: &Paths) -> anyhow::Result<()> {
             continue;
         }
         eprintln!("{}", q.id);
+        if args.iter().any(|a| a == "--rss-only") {
+            let engines = [
+                burrmill(home, &data, &queries_dir, &q.id, threads)?,
+                duckdb(&duck, home, &data, &q.sql, threads)?,
+            ];
+            let path = paths.bench.join("receipts").join(format!("{}.json", q.id));
+            peak_rss(home, &path, engines)?;
+            continue;
+        }
         let ours = probe::run(run_command(home, &data, &queries_dir, &q.id, 1, &[])?)?;
         let ours: Value = serde_json::from_str(&ours.stdout)?;
         let answer = ours["answer"].as_str().context("answer")?;

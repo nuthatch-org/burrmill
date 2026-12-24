@@ -85,10 +85,22 @@ pub fn data_checksum(data: &Path) -> anyhow::Result<String> {
             vec![path]
         };
         for part in parts {
-            let bytes = std::fs::read(&part)?;
             let file = part.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            hash.update(format!("{name}/{file}:{}\n", bytes.len()));
-            hash.update(&bytes);
+            hash.update(format!(
+                "{name}/{file}:{}\n",
+                std::fs::metadata(&part)?.len()
+            ));
+            // In pieces: a child's peak RSS starts at its parent's, so the whole file must never
+            // be held by the process that goes on to measure.
+            let mut reader = std::fs::File::open(&part)?;
+            let mut piece = vec![0; 1 << 16];
+            loop {
+                let n = std::io::Read::read(&mut reader, &mut piece)?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&piece[..n]);
+            }
         }
     }
     Ok(hex(&hash.finalize()))

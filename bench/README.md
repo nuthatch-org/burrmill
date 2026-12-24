@@ -81,7 +81,8 @@ it, or none is written) and, for each engine:
   runs dropped (Tukey's fences) and why. Cold is a fresh process, wall time from spawn to exit,
   with the files already in the page cache; warm is a repeat in one process. DuckDB's warm times
   are its `.timer`'s, to 1 ms.
-- `peak_rss_kib`: the median peak of the cold processes.
+- `peak_rss_kib`: the median peak of the cold processes. A child starts from its parent's peak, so
+  the tool keeps its own small; `receipt --rss-only` measures this one figure again.
 - `instructions` and `heap`: one thread, under callgrind and DHAT, the same way for both engines;
   instructions are the median of the three `instruction_runs`, under valgrind's `--fair-sched=yes`,
   and DuckDB is given `async_threads = 0` for them.
