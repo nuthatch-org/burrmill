@@ -1,0 +1,135 @@
+namespace bkernel;
+
+/// Every failure the kernel reports: a message, a nonzero exit, never a trap.
+pub enum Bad { Msg { text: str } }
+
+pub fn bad(text: str) -> Bad { Bad.Msg { text: text.clone() } }
+
+/// One column of a loaded BKC1 file, as positions inside the file buffer.
+@derive(Copy)
+pub struct Col {
+    ty: u8 = 0,
+    scale: u8 = 0,
+    has_valid: bool = false,
+    valid_at: u64 = 0,
+    data_at: u64 = 0,
+    offsets_at: u64 = 0,
+}
+
+pub struct Table { rows: u64, cols: Vec<Col>, names: Vec<str> }
+
+/// Word-wise FNV-1a over `d[from..from + len]`, tail zero padded, length mixed in last.
+@overflow(wrap)
+pub fn checksum(d: [u8], from: u64, len: u64) -> u64 {
+    let p: u64 = 0x0000_0100_0000_01b3
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    let words: u64 = len / 8
+    for i in 0..words {
+        h = (h ^ std.bytes.load_u64_le(d, from + i * 8)) * p
+    }
+    let done: u64 = words * 8
+    if done < len {
+        let w: u64 = 0
+        for i in 0..(len - done) {
+            w = w | (d[from + done + i].to_u64() << (i * 8))
+        }
+        h = (h ^ w) * p
+    }
+    (h ^ len) * p
+}
+
+/// Returns the position of the next `n` bytes and steps over them.
+fn take(d: [u8], mut pos: u64, n: u64) -> u64 fails { Bad } {
+    if n > d.len() - pos { fail bad("truncated file") }
+    let at = pos
+    pos = pos + n
+    at
+}
+
+/// Parses and verifies a whole BKC1 file.
+pub fn parse(d: [u8]) -> Table fails { Bad } {
+    let pos: u64 = 0
+    let m = take(d, mut pos, 4)?
+    if d[m] != 66 || d[m + 1] != 75 || d[m + 2] != 67 || d[m + 3] != 49 { fail bad("bad magic") }
+    let ncols: u64 = std.bytes.load_u32_le(d, take(d, mut pos, 4)?).to_u64()
+    let rows: u64 = std.bytes.load_u64_le(d, take(d, mut pos, 8)?)
+    if ncols == 0 || ncols > 64 { fail bad("wrong column count") }
+    if rows > d.len() { fail bad("wrong column length") }
+    let cols: Vec<Col> = []
+    let names: Vec<str> = []
+    for _ in 0..ncols {
+        let h = take(d, mut pos, 4)?
+        let ty = d[h]
+        let nulls = d[h + 1] != 0
+        let scale = d[h + 2]
+        let name_len = d[h + 3].to_u64()
+        let name_at = take(d, mut pos, name_len)?
+        let name = try {
+            std.text.from_utf8_slice(d[name_at..name_at + name_len])?
+        } catch {
+            std.Malformed { .. } => { fail bad("column name is not UTF-8") },
+        }
+        let len = std.bytes.load_u64_le(d, take(d, mut pos, 8)?)
+        let sum = std.bytes.load_u64_le(d, take(d, mut pos, 8)?)
+        let at = take(d, mut pos, len)?
+        let want = checksum(d, at, len)
+            .wrapping_add(checksum(d, h, 4 + name_len).wrapping_mul(3))
+            .wrapping_add(checksum(d, 8, 8).wrapping_mul(5))
+        if want != sum { fail bad("checksum mismatch") }
+        let col = Col { ty: ty, scale: scale, has_valid: nulls }
+        let left = len
+        let p = at
+        if nulls {
+            if left < rows { fail bad("wrong column length") }
+            col.valid_at = p
+            p = p + rows
+            left = left - rows
+        }
+        if ty == 4 {
+            if left < (rows + 1) * 8 { fail bad("wrong column length") }
+            col.offsets_at = p
+            p = p + (rows + 1) * 8
+            left = left - (rows + 1) * 8
+            let prev: u64 = 0
+            for i in 0..=rows {
+                let o = std.bytes.load_u64_le(d, col.offsets_at + i * 8)
+                if o < prev || o > left || (i == 0 && o != 0) { fail bad("bad string offsets") }
+                prev = o
+            }
+            if prev != left { fail bad("wrong column length") }
+        } else {
+            let width: u64 = if ty == 1 || ty == 3 { 8 } else if ty == 2 { 4 } else if ty == 5 { 1 } else { 0 }
+            if width == 0 { fail bad("unsupported column type") }
+            if left != rows * width { fail bad("wrong column length") }
+        }
+        col.data_at = p
+        cols.push(move col)
+        names.push(move name)
+    }
+    if pos != d.len() { fail bad("trailing bytes") }
+    Table { rows: rows, cols: move cols, names: move names }
+}
+
+pub fn Table.col(t: Table, name: str) -> Col fails { Bad } {
+    for i in 0..t.names.len() {
+        if t.names[i] == name { return t.cols[i] }
+    }
+    fail bad("missing column $name")
+}
+
+/// A column that must have the given type, and scale 2 when it is a decimal.
+pub fn Table.typed(t: Table, name: str, ty: u8) -> Col fails { Bad } {
+    let c = t.col(name)?
+    if c.ty != ty { fail bad("column $name has the wrong type") }
+    if ty == 1 && c.scale != 2 { fail bad("decimal scale must be 2") }
+    c
+}
+
+@inline
+pub fn valid(d: [u8], c: Col, i: u64) -> bool { !c.has_valid || d[c.valid_at + i] != 0 }
+
+@inline
+pub fn get_i64(d: [u8], c: Col, i: u64) -> i64 { std.bytes.load_i64_le(d, c.data_at + i * 8) }
+
+@inline
+pub fn get_date(d: [u8], c: Col, i: u64) -> i32 { std.bytes.load_u32_le(d, c.data_at + i * 4).to_i32() }

@@ -1,0 +1,18 @@
+# Standalone spike crate: its own workspace, never a member of the burrmill one.
+[workspace]
+
+[package]
+name = "bkspike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+arrow = { version = "59", default-features = false }
+parquet = { version = "59", default-features = false, features = ["arrow", "snap", "zstd"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+overflow-checks = true
