@@ -126,23 +126,23 @@ fn a_join_larger_than_its_budget_spills() {
     }
 
     let spilling = engine(&file, budget, Some(&spill));
-    // Its keys are not in order, so the `<>` stays beside the rows and the join sorts them.
+    // Its keys are not in order, so the `<>` stays beside the rows and the join spills them.
     for sql in [EXISTS, NOT_EXISTS] {
         let p = plan(&spilling, sql);
         assert!(
-            p.contains("SortMergeJoinExec") && !p.contains("__other_smallest"),
+            p.contains("GraceHashJoinExec") && !p.contains("__other_smallest"),
             "{p}"
         );
     }
     assert_eq!(count(&spilling, EXISTS).unwrap(), odd);
     assert_eq!(count(&spilling, NOT_EXISTS).unwrap(), 3 * KEYS - odd);
 
-    // Any other comparison beside the key keeps the sort-merge join, which spills.
+    // Any other comparison beside the key keeps the join that spills.
     let later = "SELECT count(*) AS n FROM t a WHERE EXISTS \
         (SELECT 1 FROM t b WHERE b.k = a.k AND b.s > a.s)";
     let p = plan(&spilling, later);
     assert!(
-        p.contains("SortMergeJoinExec") && !p.contains("HashJoinExec"),
+        p.contains("GraceHashJoinExec") && !p.contains(" HashJoinExec"),
         "{p}"
     );
     assert_eq!(count(&spilling, later).unwrap(), later_rows());
@@ -254,7 +254,7 @@ fn a_join_that_fits_keeps_its_hash_join() {
     let roomy = engine(&file, 256 << 20, Some(&spill));
     let p = plan(&roomy, EXISTS);
     assert!(
-        p.contains("HashJoinExec") && !p.contains("SortMergeJoinExec"),
+        p.contains("HashJoinExec") && !p.contains("GraceHashJoinExec"),
         "{p}"
     );
     assert_eq!(count(&roomy, EXISTS).unwrap(), 3 * (KEYS / 2));
@@ -285,7 +285,7 @@ fn a_join_building_on_groups_keeps_its_hash_join() {
         .unwrap();
     let p = plan(&e, sql);
     assert!(
-        p.contains("HashJoinExec") && !p.contains("SortMergeJoinExec"),
+        p.contains("HashJoinExec") && !p.contains("GraceHashJoinExec"),
         "{p}"
     );
     assert_eq!(count(&e, sql).unwrap(), 6 * (KEYS / 2));
@@ -310,7 +310,7 @@ fn a_filtered_build_side_keeps_its_hash_join() {
     let e = engine(&file, budget, Some(&spill));
     let p = plan(&e, filtered);
     assert!(
-        p.contains("HashJoinExec") && !p.contains("SortMergeJoinExec"),
+        p.contains("HashJoinExec") && !p.contains("GraceHashJoinExec"),
         "{p}"
     );
     // The odd keys have a supplier per pass; a key below 700000 has one row with s = 1.
@@ -323,16 +323,16 @@ fn a_filtered_build_side_keeps_its_hash_join() {
         (SELECT 1 FROM t b WHERE b.k = a.k AND b.s > a.s AND b.s > b.k)";
     let p = plan(&e, half);
     assert!(
-        p.contains("SortMergeJoinExec") && !p.contains("HashJoinExec"),
+        p.contains("GraceHashJoinExec") && !p.contains(" HashJoinExec"),
         "{p}"
     );
 }
 
 /// An inner join of a table with itself has equal row counts on both sides, so the footers do not
 /// place its build side, and its build side is over the budget by the bytes its files hold: it is
-/// a sort-merge join, as it was before the footers' row counts were used.
+/// a join that spills, as it was before the footers' row counts were used.
 #[test]
-fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_join() {
+fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_spills() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("t.parquet");
     write(&file);
@@ -347,7 +347,7 @@ fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_joi
     let spilling = engine(&file, budget, Some(&spill));
     let p = plan(&spilling, sql);
     assert!(
-        p.contains("SortMergeJoinExec") && !p.contains("HashJoinExec"),
+        p.contains("GraceHashJoinExec") && !p.contains(" HashJoinExec"),
         "{p}"
     );
     count(&spilling, sql).unwrap();

@@ -81,6 +81,7 @@ mod files;
 mod floatsum;
 mod fold;
 mod gate;
+mod gracejoin;
 mod grouptotal;
 mod havinggroups;
 mod host;
@@ -1256,6 +1257,7 @@ fn scans(p: &Arc<dyn datafusion_physical_plan::ExecutionPlan>) -> Result<u64> {
         | "ProgressiveFilterExec"
         | "HashJoinExec"
         | "SortMergeJoinExec"
+        | "GraceHashJoinExec"
         | "CrossJoinExec"
         | "AggregateExec"
         | "SortExec"
