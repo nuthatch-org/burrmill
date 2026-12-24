@@ -397,8 +397,17 @@ impl AggregateUDFImpl for ExactDoubles {
     fn signature(&self) -> &Signature {
         self.inner.signature()
     }
+    /// An exact `sum` is typed from the start as the checked rewrite will make it (#421). Typed as
+    /// DataFusion's `Int64`, coercion cast `sum(v) + 1.5` or `coalesce(sum(v), 1.5)` to a decimal
+    /// with 19 or 20 integer digits, and those casts stayed when the sum became 128-bit.
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
-        self.inner.return_type(arg_types)
+        match arg_types {
+            [t] if !self.avg() => match super::checked::sum_type(t) {
+                Some(out) => Ok(out),
+                None => self.inner.return_type(arg_types),
+            },
+            _ => self.inner.return_type(arg_types),
+        }
     }
     fn is_nullable(&self) -> bool {
         self.inner.is_nullable()
