@@ -11,14 +11,20 @@
 //! sort keys read, with each row's number in its file, keeps the k first rows by the sort keys,
 //! then scans every column for those rows alone, through a [`ParquetAccessPlan`]. The filters and
 //! the sort stay above it and see only rows that pass them.
+//!
+//! The first pass reads its columns in every row group. Where the file is laid out by the leading
+//! sort key, the sort's own dynamic filter lets the scan it replaces skip most row groups, so
+//! there, by the footers' statistics, it is that scan that runs.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-use arrow::array::{Array, ArrayRef, AsArray, Int64Array, RecordBatch, UInt32Array};
+use arrow::array::{Array, ArrayRef, AsArray, Int64Array, RecordBatch, Scalar, UInt32Array};
+use arrow::compute::kernels::cmp::{gt_eq, lt_eq};
 use arrow::compute::{
-    SortColumn, SortOptions, concat_batches, filter_record_batch, lexsort_to_indices,
+    SortColumn, SortOptions, and, concat, concat_batches, filter_record_batch, lexsort_to_indices,
     take_record_batch,
 };
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
@@ -48,7 +54,9 @@ use datafusion_physical_plan::{
 use datafusion_session::PhysicalOptimizerRule;
 use futures::{StreamExt, TryStreamExt};
 use parquet::arrow::RowNumber;
+use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
 use parquet::arrow::arrow_reader::{RowSelection, RowSelector};
+use tokio::sync::OnceCell;
 
 /// The largest `LIMIT` read this way. Each row it keeps costs a page of every column.
 const MAX_ROWS: usize = 1000;
@@ -186,6 +194,11 @@ struct Passes {
     order: Vec<PhysicalSortExpr>,
     filters: Vec<Arc<dyn PhysicalExpr>>,
     k: usize,
+    /// The scan as it was planned, and the file column the leading sort key reads, if one.
+    original: Arc<dyn ExecutionPlan>,
+    lead: Option<String>,
+    /// [`Passes::order_clustered`], asked once: it is a property of the files.
+    clustered: OnceCell<bool>,
 }
 
 #[derive(Debug)]
@@ -300,6 +313,15 @@ impl LateRowsExec {
             .build();
         let keys: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(keys);
 
+        let lead = order.first().and_then(|o| {
+            let used: Vec<Column> = collect_columns(&o.expr).into_iter().collect();
+            let [c] = used.as_slice() else {
+                return None;
+            };
+            let field = table.file_schema().fields().get(columns[c.index()])?;
+            Some(field.name().clone())
+        });
+
         // The filters and keys, over the first pass's columns.
         let schema = keys.schema();
         let at = |e: &Arc<dyn PhysicalExpr>| {
@@ -327,10 +349,17 @@ impl LateRowsExec {
                 order,
                 filters,
                 k,
+                original: Arc::clone(scan),
+                lead,
+                clustered: OnceCell::new(),
             }),
             properties: Arc::clone(exec.properties()),
         }))
     }
+}
+
+fn external(e: impl std::error::Error + Send + Sync + 'static) -> DataFusionError {
+    DataFusionError::External(Box::new(e))
 }
 
 fn one_each(files: &[PartitionedFile]) -> Vec<FileGroup> {
@@ -445,6 +474,63 @@ impl Passes {
             .collect())
     }
 
+    /// Whether the row groups hold separate ranges of the leading sort key, so that a scan in
+    /// their order soon has its k rows and can skip the rest: each range meets, on average, no
+    /// more than a quarter of them.
+    async fn order_clustered(&self) -> Result<bool> {
+        let Some(lead) = &self.lead else {
+            return Ok(false);
+        };
+        let schema = self.source.table_schema().file_schema();
+        let factory = self
+            .source
+            .parquet_file_reader_factory()
+            .expect("checked when planned");
+        let unmetered = ExecutionPlanMetricsSet::new();
+        let (mut mins, mut maxes) = (Vec::new(), Vec::new());
+        let mut seen = HashSet::new();
+        for file in &self.files {
+            if !seen.insert(&file.object_meta.location) {
+                continue;
+            }
+            let footer = factory
+                .create_reader(0, file.clone(), None, &unmetered)?
+                .get_metadata(None)
+                .await
+                .map_err(external)?;
+            let statistics =
+                StatisticsConverter::try_new(lead, schema, footer.file_metadata().schema_descr())
+                    .map_err(external)?;
+            mins.push(
+                statistics
+                    .row_group_mins(footer.row_groups())
+                    .map_err(external)?,
+            );
+            maxes.push(
+                statistics
+                    .row_group_maxes(footer.row_groups())
+                    .map_err(external)?,
+            );
+        }
+        let all =
+            |arrays: &[ArrayRef]| concat(&arrays.iter().map(|a| a.as_ref()).collect::<Vec<_>>());
+        let (mins, maxes) = (all(&mins)?, all(&maxes)?);
+        let groups = mins.len();
+        let mut met = 0;
+        for i in 0..groups {
+            // A group with no statistics compares as null and counts for nothing, so it is
+            // counted as meeting every group instead.
+            if mins.is_null(i) || maxes.is_null(i) {
+                met += groups;
+                continue;
+            }
+            let from_below = lt_eq(&mins, &Scalar::new(maxes.slice(i, 1)))?;
+            let from_above = gt_eq(&maxes, &Scalar::new(mins.slice(i, 1)))?;
+            met += and(&from_below, &from_above)?.true_count();
+        }
+        Ok(met.saturating_mul(4) <= groups.saturating_mul(groups))
+    }
+
     /// The scan's columns for `winners` alone.
     async fn rows(
         self: Arc<Self>,
@@ -488,7 +574,7 @@ impl Passes {
                 .create_reader(0, file.clone(), None, &unmetered)?
                 .get_metadata(None)
                 .await
-                .map_err(|e| DataFusionError::External(Box::new(e)))?;
+                .map_err(external)?;
             let mut plan = ParquetAccessPlan::new_none(footer.num_row_groups());
             let mut rows = rows.into_iter().peekable();
             let mut start = 0u64;
@@ -576,14 +662,24 @@ impl ExecutionPlan for LateRowsExec {
         ctx: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
         let schema: SchemaRef = Arc::clone(self.properties.eq_properties.schema());
-        // The k rows are found once, over every file, and come out of the first partition.
-        let rows = if partition == 0 {
-            futures::stream::once(Arc::clone(&self.passes).rows(ctx))
-                .try_flatten()
-                .boxed()
-        } else {
-            futures::stream::empty().boxed()
-        };
+        let passes = Arc::clone(&self.passes);
+        // Which way to read is one answer for every partition. The k rows are found once, over
+        // every file, and come out of the first; the planned scan keeps its own partitions.
+        let rows = futures::stream::once(async move {
+            let clustered = *passes
+                .clustered
+                .get_or_try_init(|| passes.order_clustered())
+                .await?;
+            Ok::<_, DataFusionError>(if clustered {
+                passes.original.execute(partition, ctx)?.boxed()
+            } else if partition == 0 {
+                Arc::clone(&passes).rows(ctx).await?
+            } else {
+                futures::stream::empty().boxed()
+            })
+        })
+        .try_flatten()
+        .boxed();
         Ok(Box::pin(RecordBatchStreamAdapter::new(schema, rows)))
     }
 
