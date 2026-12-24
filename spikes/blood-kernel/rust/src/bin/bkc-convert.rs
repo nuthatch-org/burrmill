@@ -26,12 +26,18 @@ fn push(c: &mut Col, a: &dyn Array) -> Result<(), Box<dyn Error>> {
         c.valid.push(u8::from(!null));
         macro_rules! val {
             ($t:ty) => {
-                a.as_any().downcast_ref::<$t>().ok_or("type changed between files")?
+                a.as_any()
+                    .downcast_ref::<$t>()
+                    .ok_or("type changed between files")?
             };
         }
         match (c.ty, a.data_type()) {
             (I64, DataType::Decimal128(..)) => {
-                let v = if null { 0 } else { val!(Decimal128Array).value(i) };
+                let v = if null {
+                    0
+                } else {
+                    val!(Decimal128Array).value(i)
+                };
                 c.data.extend(i64::try_from(v)?.to_le_bytes());
             }
             (I64, DataType::Int64) => {
@@ -43,7 +49,11 @@ fn push(c: &mut Col, a: &dyn Array) -> Result<(), Box<dyn Error>> {
                 c.data.extend(v.to_le_bytes());
             }
             (F64, DataType::Float64) => {
-                let v = if null { 0.0 } else { val!(Float64Array).value(i) };
+                let v = if null {
+                    0.0
+                } else {
+                    val!(Float64Array).value(i)
+                };
                 c.data.extend(v.to_bits().to_le_bytes());
             }
             (STR | CHAR1, t) => {
@@ -96,8 +106,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for f in &files {
         let b = ParquetRecordBatchReaderBuilder::try_new(File::open(f)?)?;
         let schema = b.schema().clone();
-        let roots: Vec<usize> =
-            names.iter().map(|n| schema.index_of(n)).collect::<Result<_, _>>()?;
+        let roots: Vec<usize> = names
+            .iter()
+            .map(|n| schema.index_of(n))
+            .collect::<Result<_, _>>()?;
         if cols.is_empty() {
             for (n, &i) in names.iter().zip(&roots) {
                 let (ty, scale) = match schema.field(i).data_type() {
@@ -105,9 +117,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     DataType::Int64 => (I64, 0),
                     DataType::Date32 => (DATE, 0),
                     DataType::Float64 => (F64, 0),
-                    DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
-                        (if char1.split(',').any(|c| c == *n) { CHAR1 } else { STR }, 0)
-                    }
+                    DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => (
+                        if char1.split(',').any(|c| c == *n) {
+                            CHAR1
+                        } else {
+                            STR
+                        },
+                        0,
+                    ),
                     t => return Err(format!("{n}: unsupported type {t}").into()),
                 };
                 cols.push(Col {
@@ -146,7 +163,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         payload.extend(&c.data);
-        let mut head = vec![c.ty, u8::from(c.nulls), c.scale, u8::try_from(c.name.len())?];
+        let mut head = vec![
+            c.ty,
+            u8::from(c.nulls),
+            c.scale,
+            u8::try_from(c.name.len())?,
+        ];
         head.extend(c.name.as_bytes());
         w.write_all(&head)?;
         w.write_all(&(payload.len() as u64).to_le_bytes())?;

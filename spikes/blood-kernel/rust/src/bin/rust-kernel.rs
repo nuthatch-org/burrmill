@@ -79,7 +79,11 @@ fn load<'a>(mut f: &'a [u8], want: &[(&str, u8)]) -> Result<(usize, Vec<Col<'a>>
             return Err("checksum mismatch".into());
         }
         let mut p = payload;
-        let valid = if nulls != 0 { Some(take(&mut p, rows)?) } else { None };
+        let valid = if nulls != 0 {
+            Some(take(&mut p, rows)?)
+        } else {
+            None
+        };
         let width = match ty {
             I64 | F64 => 8,
             DATE => 4,
@@ -93,7 +97,12 @@ fn load<'a>(mut f: &'a [u8], want: &[(&str, u8)]) -> Result<(usize, Vec<Col<'a>>
             if want[k].1 != ty {
                 return Err(format!("column {} has the wrong type", want[k].0));
             }
-            found[k] = Some(Col { ty, scale, valid, data: p });
+            found[k] = Some(Col {
+                ty,
+                scale,
+                valid,
+                data: p,
+            });
         }
     }
     if !f.is_empty() {
@@ -113,6 +122,7 @@ fn mul(a: i64, b: i64) -> Result<i64, String> {
         .ok_or_else(|| "overflow in DECIMAL(18) multiplication".to_string())
 }
 
+#[allow(clippy::manual_range_contains)] // written as the Blood kernel writes it
 fn q6(n: usize, c: &[Col]) -> Result<String, String> {
     let [ship, disc, qty, price] = [c[0], c[1], c[2], c[3]];
     let (mut sum, mut any) = (0i128, false);
@@ -127,7 +137,11 @@ fn q6(n: usize, c: &[Col]) -> Result<String, String> {
             any = true;
         }
     }
-    Ok(if any { format!("revenue\n{sum}\n") } else { "revenue\n\\N\n".into() })
+    Ok(if any {
+        format!("revenue\n{sum}\n")
+    } else {
+        "revenue\n\\N\n".into()
+    })
 }
 
 /// count, then per sum: (value, non-null count). qty, price, disc_price, charge, discount.
@@ -147,8 +161,16 @@ fn q1(n: usize, c: &[Col]) -> Result<String, String> {
         if !ship.ok(i) || ship.date(i) > 10471 {
             continue;
         }
-        let f = if flag.ok(i) { usize::from(flag.data[i]) } else { 256 };
-        let s = if status.ok(i) { usize::from(status.data[i]) } else { 256 };
+        let f = if flag.ok(i) {
+            usize::from(flag.data[i])
+        } else {
+            256
+        };
+        let s = if status.ok(i) {
+            usize::from(status.data[i])
+        } else {
+            256
+        };
         let key = f * 257 + s;
         if slot[key] == 0 {
             groups.push((key, Group::default()));
@@ -173,16 +195,32 @@ fn q1(n: usize, c: &[Col]) -> Result<String, String> {
             add!(4, disc.i64(i));
         }
         if p && d {
-            let dp = mul(price.i64(i), 100i64.checked_sub(disc.i64(i)).ok_or("overflow")?)?;
+            let dp = mul(
+                price.i64(i),
+                100i64.checked_sub(disc.i64(i)).ok_or("overflow")?,
+            )?;
             add!(2, dp);
             if t {
-                add!(3, mul(dp, 100i64.checked_add(tax.i64(i)).ok_or("overflow")?)?);
+                add!(
+                    3,
+                    mul(dp, 100i64.checked_add(tax.i64(i)).ok_or("overflow")?)?
+                );
             }
         }
     }
-    let hex = |k: usize| if k == 256 { "\\N".to_string() } else { format!("{k:02X}") };
+    let hex = |k: usize| {
+        if k == 256 {
+            "\\N".to_string()
+        } else {
+            format!("{k:02X}")
+        }
+    };
     let sum = |g: &Group, k: usize| {
-        if g.n[k] == 0 { "\\N".to_string() } else { g.sum[k].to_string() }
+        if g.n[k] == 0 {
+            "\\N".to_string()
+        } else {
+            g.sum[k].to_string()
+        }
     };
     // As DuckDB 2.0.1: avg(x) beside sum(x) is the sum as a double over the count; avg(discount),
     // with no sum beside it, is the sum over count times scale.
@@ -191,7 +229,11 @@ fn q1(n: usize, c: &[Col]) -> Result<String, String> {
             "\\N".to_string()
         } else {
             let (x, n) = (g.sum[k] as f64, g.n[k] as f64);
-            let v = if k == 4 { x / (n * 100.0) } else { x / 100.0 / n };
+            let v = if k == 4 {
+                x / (n * 100.0)
+            } else {
+                x / 100.0 / n
+            };
             format!("f{}", v.to_bits())
         }
     };
@@ -222,7 +264,12 @@ fn run(query: &str, path: &str, timing: bool) -> Result<(), String> {
     let start = Instant::now();
     let file = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
     let want: &[(&str, u8)] = match query {
-        "q6" => &[("l_shipdate", DATE), ("l_discount", I64), ("l_quantity", I64), ("l_extendedprice", I64)],
+        "q6" => &[
+            ("l_shipdate", DATE),
+            ("l_discount", I64),
+            ("l_quantity", I64),
+            ("l_extendedprice", I64),
+        ],
         "q1" => &[
             ("l_shipdate", DATE),
             ("l_returnflag", CHAR1),
@@ -238,7 +285,11 @@ fn run(query: &str, path: &str, timing: bool) -> Result<(), String> {
     let loaded = start.elapsed();
     let (a0, b0) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
     let k = Instant::now();
-    let out = if query == "q6" { q6(n, &cols)? } else { q1(n, &cols)? };
+    let out = if query == "q6" {
+        q6(n, &cols)?
+    } else {
+        q1(n, &cols)?
+    };
     let kernel = k.elapsed();
     let (a1, b1) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
     print!("{out}");
