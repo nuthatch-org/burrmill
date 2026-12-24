@@ -1,0 +1,17 @@
+{
+  "duckdb": "v2.0.1 (Cyanoptera) 8d78114e90",
+  "data_sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c",
+  "answers": {
+    "q01_filter": "5a99e534805c90e18007cc7687946244e72f2c1dbd1ffbb90eb3f0f0dc0a482a",
+    "q02_group_text": "686551dee8c26d2505de2b1b8c3dd3022a75f6814b5cd3c60b401d84c694f144",
+    "q03_group_topk": "7ae4934c466dbaa2708fda38f22a0a7711a38e489b8b6ad51ddcbd1362e542bb",
+    "q04_join_group": "af431bf199b872e29ec91cef2eff52219a2de1d82354bb17c0b365d02c3bf4b1",
+    "q05_window": "f7203c5699c1fcaa119aaa9f57a5f814ea94fb58325d0f376516670196ea57b9",
+    "q06_distinct": "0e818fb635ec6024babfac1d57fa4a19876f2c980e67d1cc1339b4b4ae1649d8",
+    "q07_decimal": "207c79b8e8923e4eb7816ae689b58a12729262a14c53ae53952e734e980278ce",
+    "q08_like": "54ebe01c6db99621f07ce7e38845f06014faf18c6336d11e63b4bb068364015e",
+    "s01_nested_subqueries": "d8fa5b459fea7cabac8b56b757258c54705796d48745ca11e65f8e7e0adc4272",
+    "s02_case_or_chain": "3eb995da7a10f38a4e53d178b221e8cae54557c3a8d66c6fc769bb4a3fb3c38a",
+    "s03_wide_join": "2b7eea3c6ad4bf154f1511b3a029e3774ecc3884775ccd69cb3579bd809db78f"
+  }
+}
