@@ -2,7 +2,8 @@
 
 Run this end to end, in order, before opening or updating a PR. A step passes when it has been run
 and exits 0. **A step that was skipped, cancelled or could not run is not a pass**: say so in the PR
-body, with the reason.
+body, with the reason. The same goes for a failure that also happens on `origin/main`: it is not yours
+to fix in this PR, but report it, with the command that reproduces it.
 
 ## 0. Setup
 
