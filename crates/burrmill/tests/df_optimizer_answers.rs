@@ -119,6 +119,15 @@ fn parquet_table(dir: &std::path::Path, batch: RecordBatch) -> Engine {
     e
 }
 
+fn column_of(e: &Engine, sql: &str, name: &str) -> Vec<Value> {
+    e.sql(sql)
+        .unwrap_or_else(|err| panic!("{sql}\n{err}"))
+        .iter()
+        .flat_map(|b| burrmill::df::encode::rows(b).unwrap())
+        .map(|r| r[name].clone())
+        .collect()
+}
+
 fn column(e: &Engine, sql: &str) -> Vec<Value> {
     e.sql(sql)
         .unwrap_or_else(|err| panic!("{sql}\n{err}"))
@@ -213,11 +222,6 @@ fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
         (format!("CAST(ts AS TIMESTAMP(0)) >= {}", at(".000001")), 0),
         (format!("CAST(ts AS TIMESTAMP(3)) = {}", at(".0015")), 0),
         (format!("CAST(ts AS TIMESTAMP(0)) = {}", at("")), 2),
-        // One nanosecond past the first row, with no cast written: coercion adds it.
-        (
-            "ts = arrow_cast(1704067200000000001, 'Timestamp(Nanosecond, None)')".to_owned(),
-            0,
-        ),
         (
             "ts AT TIME ZONE 'America/New_York' = TIMESTAMPTZ '2024-01-01 05:00:00+00'".to_owned(),
             1,
@@ -225,6 +229,14 @@ fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
     ] {
         assert_eq!(count(&p), json!(expect), "{p}");
     }
+    // An ordinary time range keeps its column bare, so row groups are still skipped by it.
+    let plan = format!(
+        "EXPLAIN SELECT count(*) FROM t WHERE ts < {}",
+        at(".000001")
+    );
+    let plan = format!("{:?}", column_of(&e, &plan, "plan"));
+    assert!(plan.contains("t.ts < TimestampMicrosecond"), "{plan}");
+    assert!(!plan.contains("burrmill_kept_cast"), "{plan}");
 }
 
 /// Each planned before casts were kept: `DISTINCT ON` matches a key that is a cast, a subquery

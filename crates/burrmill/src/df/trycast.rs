@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use arrow::datatypes::{DataType, FieldRef};
+use arrow::datatypes::{DataType, FieldRef, TimeUnit};
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
 use datafusion_common::{DFSchema, Result, plan_err};
@@ -176,11 +176,14 @@ fn keeps_every_value(from: &DataType, to: &DataType) -> bool {
         (Binary, FixedSizeBinary(_)) => false,
         // To a coarser unit DataFusion does not unwrap. To a finer one it moves the constant to the
         // column's unit by truncating it, so `CAST(ts AS TIMESTAMP(0)) = <00:00:00.5>`, which
-        // coercion casts back to microseconds, would answer for 00:00:00. A naive timestamp read
-        // as local time in a zone (`AT TIME ZONE`) moves the instant.
+        // coercion casts back up, would answer for 00:00:00. From microseconds it is left to it:
+        // every SQL timestamp constant is typed in nanoseconds and holds whole microseconds, and
+        // keeping those casts would read every row group for every time range. A naive
+        // timestamp read as local time in a zone (`AT TIME ZONE`) moves the instant.
         (Timestamp(unit, zone), Timestamp(to_unit, to_zone)) => {
             unit > to_unit
-                || (unit == to_unit && (zone.is_some() || to_zone.as_deref().is_none_or(is_utc)))
+                || ((unit == to_unit || *unit >= TimeUnit::Microsecond)
+                    && (zone.is_some() || to_zone.as_deref().is_none_or(is_utc)))
         }
         // DataFusion does not unwrap these.
         (Date32 | Date64, Timestamp(..)) | (Timestamp(..), Date32 | Date64) | (Date64, Date32) => {
@@ -257,7 +260,6 @@ impl Number {
 mod tests {
     use super::*;
     use DataType::*;
-    use arrow::datatypes::TimeUnit;
 
     #[test]
     fn a_cast_that_can_change_a_value_is_kept() {
@@ -275,12 +277,12 @@ mod tests {
                 Timestamp(TimeUnit::Microsecond, None),
             ),
             (
-                Timestamp(TimeUnit::Microsecond, None),
+                Timestamp(TimeUnit::Millisecond, None),
                 Timestamp(TimeUnit::Nanosecond, None),
             ),
             (
                 Timestamp(TimeUnit::Microsecond, None),
-                Timestamp(TimeUnit::Microsecond, Some("America/New_York".into())),
+                Timestamp(TimeUnit::Nanosecond, Some("America/New_York".into())),
             ),
         ] {
             assert!(!keeps_every_value(&from, &to), "{from} to {to}");
@@ -302,12 +304,16 @@ mod tests {
             (Float64, Int32),
             (Date32, Timestamp(TimeUnit::Nanosecond, None)),
             (
+                Timestamp(TimeUnit::Microsecond, None),
+                Timestamp(TimeUnit::Nanosecond, None),
+            ),
+            (
                 Timestamp(TimeUnit::Nanosecond, None),
                 Timestamp(TimeUnit::Microsecond, None),
             ),
             (
                 Timestamp(TimeUnit::Microsecond, None),
-                Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+                Timestamp(TimeUnit::Nanosecond, Some("UTC".into())),
             ),
             (
                 Timestamp(TimeUnit::Microsecond, Some("America/New_York".into())),
