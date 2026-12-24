@@ -8,12 +8,15 @@ use std::sync::Arc;
 use arrow::datatypes::{DataType, SchemaRef, TimeUnit};
 use arrow::record_batch::{RecordBatch, RecordBatchReader};
 use datafusion_catalog::MemTable;
+use datafusion_catalog::Session;
 use datafusion_catalog::default_table_source::provider_as_source;
 #[cfg(not(target_arch = "wasm32"))]
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use super::{Engine, df_err, dialect, plan_query};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{PLAN_STACK_BYTES, cancel};
 use crate::error::{BurrmillError, Result};
 
 fn io(e: impl std::fmt::Display) -> BurrmillError {
@@ -21,13 +24,45 @@ fn io(e: impl std::fmt::Display) -> BurrmillError {
 }
 
 impl Engine {
-    /// `sql`'s result schema, from its plan and without running it, with the names a statement's
-    /// batches carry. A host writing a result as an Arrow stream needs it when there is no batch.
+    /// `sql`'s result schema, from its plan and without running it, with the names and types a
+    /// statement's batches carry. A host writing a result as an Arrow stream needs it when there is
+    /// no batch, and a server describing a statement before it runs.
     pub fn result_schema(&self, sql: &str) -> Result<SchemaRef> {
         self.refuse_long_sql(sql)?;
         let logical = plan_query(&self.session, sql, &self.cancel)?;
-        let empty = RecordBatch::new_empty(Arc::new(logical.schema().as_arrow().clone()));
+        let plan = self.optimized_or(logical)?;
+        let empty = RecordBatch::new_empty(Arc::new(plan.schema().as_arrow().clone()));
         Ok(dialect::strip_dup_suffix(empty).schema())
+    }
+
+    /// The plan that would run, whose types are the answer's: the optimizer changes some (an AVG
+    /// over a DECIMAL is a DOUBLE). `logical` where it does not optimize, as with a parameter
+    /// still unbound; the statement then says so when it runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn optimized_or(
+        &self,
+        logical: datafusion_expr::LogicalPlan,
+    ) -> Result<datafusion_expr::LogicalPlan> {
+        let optimized = std::thread::scope(|scope| {
+            let handle = std::thread::Builder::new()
+                .name("burrmill-plan".into())
+                .stack_size(PLAN_STACK_BYTES)
+                .spawn_scoped(scope, || {
+                    let _runtime = self.runtime().enter();
+                    cancel::planning(&self.cancel, || self.session.optimize(&logical).ok())
+                })
+                .map_err(|e| BurrmillError::Substrate(format!("planner thread: {e}")))?;
+            Ok::<_, BurrmillError>(handle.join().unwrap_or_default())
+        })?;
+        Ok(optimized.unwrap_or(logical))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn optimized_or(
+        &self,
+        logical: datafusion_expr::LogicalPlan,
+    ) -> Result<datafusion_expr::LogicalPlan> {
+        Ok(self.session.optimize(&logical).unwrap_or(logical))
     }
 
     #[cfg(not(target_arch = "wasm32"))]

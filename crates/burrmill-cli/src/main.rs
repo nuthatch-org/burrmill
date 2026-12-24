@@ -7,6 +7,7 @@
 //!                [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
 //! burrmill verify RECEIPT [NAME=]PATH... [--threads N] [--memory BYTES]
 //! burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--threads N] [--memory BYTES]
+//! burrmill serve [--flight ADDR] [--pg ADDR] [--trusted] [NAME=]PATH...
 //! ```
 //!
 //! With no command, `burrmill` is a shell over the tables the paths name (`shell.rs`).
@@ -25,6 +26,8 @@ use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, Engine, EngineBuilder, Receipt};
 
 mod http;
+#[cfg(feature = "serve")]
+mod serve;
 mod shell;
 
 const USAGE: &str = "usage:
@@ -34,6 +37,11 @@ const USAGE: &str = "usage:
   burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--header | --no-header]
                  [--threads N] [--memory BYTES]
                  a shell over the tables; .help in it lists its commands
+  burrmill serve [--flight ADDR] [--pg ADDR] [--trusted] [--timeout SECONDS]
+                 [--max-result-bytes BYTES] [--max-connections N] [--strict]
+                 [--header | --no-header] [--threads N] [--memory BYTES] [NAME=]PATH...
+                 the tables over Arrow Flight SQL and the Postgres wire protocol; a build needs
+                 --features flight,pg
 
 A PATH is a Parquet file or directory, a nest, or a .csv, .json, .ndjson or .jsonl file, or the
 https:// URL of one .parquet file, read by byte ranges (the server must answer Range with 206).
@@ -447,6 +455,75 @@ fn run(a: &Args) -> Result<(), String> {
     }
 }
 
+#[cfg(not(feature = "serve"))]
+fn run_serve(_: &[String]) -> ExitCode {
+    eprintln!("burrmill: serve needs a build with --features flight,pg");
+    ExitCode::from(2)
+}
+
+/// `serve`'s options: the server's own, and the rest as the shell takes them.
+#[cfg(feature = "serve")]
+fn parse_serve(argv: &[String]) -> Result<(Args, serve::Options), String> {
+    let mut o = serve::Options::default();
+    let mut rest = Vec::new();
+    let mut named = false;
+    let mut it = argv.iter();
+    while let Some(x) = it.next() {
+        let mut value = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{x} takes a value"))
+        };
+        match x.as_str() {
+            "serve" if !named => named = true,
+            "--flight" => o.flight = Some(value()?),
+            "--pg" => o.pg = Some(value()?),
+            "--trusted" => o.trusted = true,
+            "--timeout" => {
+                let seconds = value()?.parse().map_err(|_| "--timeout SECONDS")?;
+                o.timeout = std::time::Duration::from_secs(seconds);
+            }
+            "--max-result-bytes" => {
+                o.max_result_bytes = value()?.parse().map_err(|_| "--max-result-bytes BYTES")?
+            }
+            "--max-connections" => {
+                o.max_connections = value()?
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=10_000).contains(n))
+                    .ok_or("--max-connections N, from 1 to 10000")?
+            }
+            "--deterministic" => return Err("serve has no deterministic mode".into()),
+            "--threads" | "--memory" => rest.extend([x.clone(), value()?]),
+            _ => rest.push(x.clone()),
+        }
+    }
+    let mut a = parse_shell(&rest)?;
+    if a.paths.is_empty() {
+        return Err("name the files to serve".into());
+    }
+    a.command = "serve".into();
+    Ok((a, o))
+}
+
+#[cfg(feature = "serve")]
+fn run_serve(argv: &[String]) -> ExitCode {
+    let (a, o) = match parse_serve(argv) {
+        Ok(x) => x,
+        Err(m) => {
+            eprintln!("burrmill: {m}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match engine(&a).and_then(|e| serve::serve(e, o)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(m) => {
+            eprintln!("burrmill: {m}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// The first argument that is not an option or an option's value: the command, if one is named.
 fn command(argv: &[String]) -> Option<&str> {
     let mut it = argv.iter();
@@ -541,7 +618,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let help = argv.iter().any(|x| x == "-h" || x == "--help");
-    if !help && !matches!(command(&argv), Some("q" | "verify")) {
+    if !help && !matches!(command(&argv), Some("q" | "verify" | "serve")) {
         return match parse_shell(&argv) {
             Ok(a) => run_shell(&a),
             Err(m) => {
@@ -549,6 +626,9 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    if !help && command(&argv) == Some("serve") {
+        return run_serve(&argv);
     }
     let a = match parse(&argv) {
         Ok(a) => a,
