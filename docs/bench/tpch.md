@@ -188,6 +188,16 @@ splits it, so the 16 parts are not what makes the scans parallel.
 | 21 | 744 | refused | | 2,060 | | refused under 2 GiB with no spill directory |
 | 22 | 177 | 634 | 3.58x | 191 | 3.32x | same |
 
+## Totals (#394)
+
+The sums of the two tables above, so of each query's best of three runs from 2026-11-25, not of one
+run of the whole suite. The per-query changes recorded below are not in them.
+
+| | queries | DuckDB 2.0.1 | Burrmill | datafusion-cli 55.2.0 |
+|---|---|---:|---:|---:|
+| SF1 | all 22 | 0.9 s | 2.4 s | 1.7 s |
+| SF10 | 21, without Q21 | 5.7 s | 16.1 s | 12.6 s |
+
 ## Q17: only the parts the query keeps (#433)
 
 Q17 had the widest ratio at SF10 in the table above (5.26x), and in a run of all 22 on 62ec1e8

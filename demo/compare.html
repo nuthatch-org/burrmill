@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#1c1917">
+<title>Burrmill against DuckDB and datafusion-cli</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Burrmill</h1>
+  <p>SQL in DuckDB's dialect over Parquet, CSV and JSON files, on your machine or in a browser tab.
+  Integer arithmetic that errors on overflow instead of wrapping, strict decimals on request, one
+  answer on request whatever the thread count and file layout, receipts that name every input file, and a
+  sandbox for SQL from strangers with a
+  <a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/sandbox.md">written threat model</a>.
+  <strong>It is slower than DuckDB today.</strong></p>
+  <p><a href="index.html">Try it on a file in this tab</a> ·
+  <a href="https://github.com/nuthatch-org/burrmill#try-it">install the binary</a></p>
+</header>
+<main>
+<h2>Against DuckDB and datafusion-cli</h2>
+<p>Each cell links to its measurement. The rows are particular statements and runs, dated there,
+not a survey of either tool.</p>
+<div id="compare">
+<!-- compare:begin -->
+<table>
+<tr><th></th><th>Burrmill</th><th>DuckDB 2.0.1</th><th>datafusion-cli 55.2.0</th></tr>
+<tr><th colspan="4">Where Burrmill differs</th></tr>
+<tr><td><code>10000000000 * 10000000000</code></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#integer-overflow-in-a-product">refuses</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#integer-overflow-in-a-product">refuses</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#integer-overflow-in-a-product">wraps to <code>7766279631452241920</code></a></td></tr>
+<tr><td><code>SUM</code> past the largest <code>BIGINT</code></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#integer-overflow-in-a-sum"><code>9223372036854775808</code></a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#integer-overflow-in-a-sum"><code>9223372036854775808</code></a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#integer-overflow-in-a-sum">wraps to <code>-9223372036854775808</code></a></td></tr>
+<tr><td><code>DECIMAL</code> 1 / 3</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#decimal-division"><code>--strict</code> refuses</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#decimal-division"><code>0.3333333333333333</code></a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#decimal-division"><code>0.333333</code></a></td></tr>
+<tr><td>Distinct answers from a <code>DOUBLE</code> sum in 30 runs, threads and file layout varied</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#one-answer-at-any-thread-count-and-layout">1</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#one-answer-at-any-thread-count-and-layout">25</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#one-answer-at-any-thread-count-and-layout">4</a></td></tr>
+<tr><td>A receipt someone else can re-check</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#receipts"><code>--receipt</code>, <code>verify</code></a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#receipts">none in <code>--help</code></a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#receipts">none in <code>--help</code></a></td></tr>
+<tr><td>SQL that names a file it was not given</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#sql-that-names-a-file">refuses</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#sql-that-names-a-file">reads it; refuses with <code>enable_external_access=false</code></a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#sql-that-names-a-file">reads it</a></td></tr>
+<tr><td>SQL that writes a file</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#sql-that-writes-a-file">refuses</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#sql-that-writes-a-file">writes it</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#sql-that-writes-a-file">writes it</a></td></tr>
+<tr><td>Engine for a browser tab, <code>.wasm</code> gzipped</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#size-in-a-browser-tab">6.9 MB</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#size-in-a-browser-tab">8.1 MB (DuckDB-Wasm)</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#size-in-a-browser-tab">none measured</a></td></tr>
+<tr><th colspan="4">Where Burrmill loses</th></tr>
+<tr><td>TPC-H SF10, 21 of 22 queries, 8 threads, total</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#totals-394">16.1 s</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#totals-394">5.7 s</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#totals-394">12.6 s</a></td></tr>
+<tr><td>TPC-H SF1, 22 queries, 8 threads, total</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#totals-394">2.4 s</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#totals-394">0.9 s</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#totals-394">1.7 s</a></td></tr>
+<tr><td>TPC-H SF10 Q21</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#sf10">refused at 2 GiB without a spill directory</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#sf10">744 ms, no budget set</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/tpch.md#sf10">2,060 ms, no budget set</a></td></tr>
+<tr><td><code>COUNT</code>, <code>SUM</code>, <code>MAX</code> over a 1 GB CSV, best of 3</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#reading-a-1-gb-csv">1,206 ms</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#reading-a-1-gb-csv">608 ms</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#reading-a-1-gb-csv">462 ms</a></td></tr>
+<tr><td><code>CREATE TABLE</code></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#creating-a-table">refuses</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#creating-a-table">creates it</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#creating-a-table">creates it</a></td></tr>
+<tr><td><code>HUGEINT</code> 2^127 - 1</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#the-widest-hugeint">refuses (38 digits)</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#the-widest-hugeint">answers</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/three-engines.md#the-widest-hugeint">no <code>HUGEINT</code> type</a></td></tr>
+<tr><td>Binary, Linux x86_64</td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/release-size.md">89.6 MB</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/release-size.md">74.3 MB</a></td><td><a href="https://github.com/nuthatch-org/burrmill/blob/main/docs/bench/cli-size.md">95.4 MB (2026-11-17, when Burrmill's was 80.8)</a></td></tr>
+</table>
+<!-- compare:end -->
+</div>
+<p>For work that needs none of the first group, DuckDB or datafusion-cli is the better tool.
+<a href="https://github.com/nuthatch-org/burrmill#what-it-does-not-do-and-where-it-loses">What
+Burrmill does not do, and where else it loses.</a></p>
+</main>
+</body>
+</html>

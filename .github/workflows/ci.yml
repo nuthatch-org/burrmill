@@ -48,6 +48,9 @@ jobs:
       # No faster-than-DuckDB claim in the README, a crate description or the release notes.
       - name: no faster-than-DuckDB claims
         run: yatr claims-check
+      # The demo page carries the README's comparison table, every cell linked to docs/bench.
+      - name: comparison table
+        run: yatr compare-check
       # install.sh and the Homebrew formula script, against a fake release.
       - name: installer and formula
         run: yatr dist-test
