@@ -1,0 +1,147 @@
+{
+  "commit": "7d00fa9188343aae01ddadcf2414c3442b6c6706",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0",
+    "load_average_at_start": "10.47 10.31 9.98 33/1938 4111038"
+  },
+  "engine": {
+    "name": "burrmill",
+    "version": "burrmill 0.5.11, datafusion 55.3.0"
+  },
+  "rival": {
+    "name": "DuckDB",
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90"
+  },
+  "query_id": "c03_resolutions",
+  "sql": "SELECT \"RegionID\", CAST(sum(\"AdvEngineID\") AS BIGINT) AS engines, count(*) AS c,\n       count(DISTINCT \"UserID\") AS u\nFROM hits GROUP BY \"RegionID\" ORDER BY c DESC, \"RegionID\" LIMIT 10",
+  "inputs": {
+    "corpus": "real",
+    "sha256": "fcaa43768cd31da1bffcb6efb3116e7bacef62549f780f9d93095ed8970eb10f"
+  },
+  "answer_sha256": "e55872c9490c13e238c7096440082e594fe14adff41e3881099d5f90a7adce24",
+  "method": {
+    "build": "release",
+    "runs": 10,
+    "threads": 8,
+    "cold": "a fresh process: wall time from spawn to exit, files in the page cache",
+    "warm": "repeats in one process after a first; DuckDB's .timer resolves 1 ms",
+    "counts": "one thread, less the same process stopped before the query; callgrind instructions, DHAT allocations",
+    "duckdb_heap": "DHAT sees malloc only, not what DuckDB takes from its statically linked jemalloc"
+  },
+  "burrmill": {
+    "cold": {
+      "runs_ms": [
+        44.821,
+        42.445,
+        42.429,
+        42.613,
+        45.134,
+        42.609,
+        40.307,
+        44.891,
+        39.81,
+        42.74
+      ],
+      "median_ms": 42.611,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 42.611,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        20.919,
+        22.208,
+        22.028,
+        22.311,
+        22.134,
+        21.645,
+        17.606,
+        18.477,
+        20.384,
+        19.993
+      ],
+      "median_ms": 21.282,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 21.282,
+        "dropped": []
+      }
+    },
+    "peak_rss_kib": 88364,
+    "instructions": 335855907,
+    "instruction_runs": [
+      335855907,
+      335648024,
+      335943107
+    ],
+    "heap": {
+      "allocations": 23131,
+      "allocated_bytes": 62109425,
+      "process_peak_bytes": 11499306,
+      "gate_allocations": 23103,
+      "gate_peak_bytes": 11300353
+    }
+  },
+  "duckdb": {
+    "cold": {
+      "runs_ms": [
+        74.451,
+        65.641,
+        56.013,
+        62.364,
+        68.629,
+        59.639,
+        53.958,
+        60.881,
+        78.278,
+        76.012
+      ],
+      "median_ms": 64.002,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 64.002,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        25.0,
+        19.0,
+        20.0,
+        20.0,
+        19.0,
+        27.0,
+        25.0,
+        24.0,
+        19.0,
+        19.0
+      ],
+      "median_ms": 20.0,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 20.0,
+        "dropped": []
+      }
+    },
+    "peak_rss_kib": 104534,
+    "instructions": 279635128,
+    "instruction_runs": [
+      279629884,
+      279646005,
+      279635128
+    ],
+    "heap": {
+      "allocations": 36392,
+      "allocated_bytes": 4725072,
+      "process_peak_bytes": 7683849
+    }
+  }
+}

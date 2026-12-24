@@ -1,0 +1,158 @@
+{
+  "commit": "7d00fa9188343aae01ddadcf2414c3442b6c6706",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0",
+    "load_average_at_start": "3.52 4.97 8.36 2/1691 4052071"
+  },
+  "engine": {
+    "name": "burrmill",
+    "version": "burrmill 0.5.11, datafusion 55.3.0"
+  },
+  "rival": {
+    "name": "DuckDB",
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90"
+  },
+  "query_id": "s03_wide_join",
+  "sql": "SELECT a11.region, count(*) AS n, CAST(sum(a0.tier + a1.tier + a2.tier + a3.tier + a4.tier + a5.tier + a6.tier + a7.tier + a8.tier + a9.tier + a10.tier + a11.tier) AS BIGINT) AS tiers,\n       CAST(sum(e.amount) AS BIGINT) AS total\nFROM events e\nJOIN accounts a0 ON a0.account = e.account\nJOIN accounts a1 ON a1.account = a0.parent\nJOIN accounts a2 ON a2.account = a1.parent\nJOIN accounts a3 ON a3.account = a2.parent\nJOIN accounts a4 ON a4.account = a3.parent\nJOIN accounts a5 ON a5.account = a4.parent\nJOIN accounts a6 ON a6.account = a5.parent\nJOIN accounts a7 ON a7.account = a6.parent\nJOIN accounts a8 ON a8.account = a7.parent\nJOIN accounts a9 ON a9.account = a8.parent\nJOIN accounts a10 ON a10.account = a9.parent\nJOIN accounts a11 ON a11.account = a10.parent\nGROUP BY a11.region ORDER BY a11.region",
+  "inputs": {
+    "corpus": "generated",
+    "sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c"
+  },
+  "answer_sha256": "2b7eea3c6ad4bf154f1511b3a029e3774ecc3884775ccd69cb3579bd809db78f",
+  "method": {
+    "build": "release",
+    "runs": 10,
+    "threads": 8,
+    "cold": "a fresh process: wall time from spawn to exit, files in the page cache",
+    "warm": "repeats in one process after a first; DuckDB's .timer resolves 1 ms",
+    "counts": "one thread, less the same process stopped before the query; callgrind instructions, DHAT allocations",
+    "duckdb_heap": "DHAT sees malloc only, not what DuckDB takes from its statically linked jemalloc"
+  },
+  "burrmill": {
+    "cold": {
+      "runs_ms": [
+        88.7,
+        105.385,
+        74.634,
+        58.296,
+        61.683,
+        64.794,
+        87.093,
+        60.571,
+        97.613,
+        66.076
+      ],
+      "median_ms": 70.355,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 70.355,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        52.27,
+        44.759,
+        32.0,
+        30.057,
+        28.968,
+        32.816,
+        30.421,
+        30.877,
+        29.595,
+        33.446
+      ],
+      "median_ms": 31.439,
+      "without_outliers": {
+        "label": "Without 2 Outliers",
+        "median_ms": 30.649,
+        "dropped": [
+          {
+            "run": 1,
+            "ms": 52.27,
+            "why": "above Q3 + 1.5 IQR = 38.000 ms"
+          },
+          {
+            "run": 2,
+            "ms": 44.759,
+            "why": "above Q3 + 1.5 IQR = 38.000 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 103112,
+    "instructions": 410763340,
+    "instruction_runs": [
+      410685690,
+      410763340,
+      410852692
+    ],
+    "heap": {
+      "allocations": 156729,
+      "allocated_bytes": 148991026,
+      "process_peak_bytes": 4411140,
+      "gate_allocations": 156701,
+      "gate_peak_bytes": 4221770
+    }
+  },
+  "duckdb": {
+    "cold": {
+      "runs_ms": [
+        328.15,
+        221.637,
+        291.155,
+        264.058,
+        272.705,
+        239.69,
+        234.749,
+        219.148,
+        217.778,
+        212.734
+      ],
+      "median_ms": 237.219,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 237.219,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        75.0,
+        118.0,
+        93.0,
+        101.0,
+        66.0,
+        89.0,
+        111.0,
+        90.0,
+        105.0,
+        85.0
+      ],
+      "median_ms": 91.5,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 91.5,
+        "dropped": []
+      }
+    },
+    "peak_rss_kib": 177844,
+    "instructions": 167941274,
+    "instruction_runs": [
+      167400533,
+      167941274,
+      167945234
+    ],
+    "heap": {
+      "allocations": 83780,
+      "allocated_bytes": 9527016,
+      "process_peak_bytes": 8804410
+    }
+  }
+}

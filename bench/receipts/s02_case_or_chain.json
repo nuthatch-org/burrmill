@@ -1,0 +1,181 @@
+{
+  "commit": "7d00fa9188343aae01ddadcf2414c3442b6c6706",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0",
+    "load_average_at_start": "3.52 4.97 8.36 2/1691 4052071"
+  },
+  "engine": {
+    "name": "burrmill",
+    "version": "burrmill 0.5.11, datafusion 55.3.0"
+  },
+  "rival": {
+    "name": "DuckDB",
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90"
+  },
+  "query_id": "s02_case_or_chain",
+  "sql": "SELECT CASE\n  WHEN amount % 211 = 0 AND account > 0 THEN 1\n  WHEN amount % 211 = 1 AND account > 7 THEN 4\n  WHEN amount % 211 = 2 AND account > 14 THEN 7\n  WHEN amount % 211 = 3 AND account > 21 THEN 10\n  WHEN amount % 211 = 4 AND account > 28 THEN 13\n  WHEN amount % 211 = 5 AND account > 35 THEN 16\n  WHEN amount % 211 = 6 AND account > 42 THEN 19\n  WHEN amount % 211 = 7 AND account > 49 THEN 22\n  WHEN amount % 211 = 8 AND account > 56 THEN 25\n  WHEN amount % 211 = 9 AND account > 63 THEN 28\n  WHEN amount % 211 = 10 AND account > 70 THEN 31\n  WHEN amount % 211 = 11 AND account > 77 THEN 34\n  WHEN amount % 211 = 12 AND account > 84 THEN 37\n  WHEN amount % 211 = 13 AND account > 91 THEN 40\n  WHEN amount % 211 = 14 AND account > 98 THEN 43\n  WHEN amount % 211 = 15 AND account > 105 THEN 46\n  WHEN amount % 211 = 16 AND account > 112 THEN 49\n  WHEN amount % 211 = 17 AND account > 119 THEN 52\n  WHEN amount % 211 = 18 AND account > 126 THEN 55\n  WHEN amount % 211 = 19 AND account > 133 THEN 58\n  WHEN amount % 211 = 20 AND account > 140 THEN 61\n  WHEN amount % 211 = 21 AND account > 147 THEN 64\n  WHEN amount % 211 = 22 AND account > 154 THEN 67\n  WHEN amount % 211 = 23 AND account > 161 THEN 70\n  WHEN amount % 211 = 24 AND account > 168 THEN 73\n  WHEN amount % 211 = 25 AND account > 175 THEN 76\n  WHEN amount % 211 = 26 AND account > 182 THEN 79\n  WHEN amount % 211 = 27 AND account > 189 THEN 82\n  WHEN amount % 211 = 28 AND account > 196 THEN 85\n  WHEN amount % 211 = 29 AND account > 203 THEN 88\n  WHEN amount % 211 = 30 AND account > 210 THEN 91\n  WHEN amount % 211 = 31 AND account > 217 THEN 94\n  WHEN amount % 211 = 32 AND account > 224 THEN 97\n  WHEN amount % 211 = 33 AND account > 231 THEN 100\n  WHEN amount % 211 = 34 AND account > 238 THEN 103\n  WHEN amount % 211 = 35 AND account > 245 THEN 106\n  WHEN amount % 211 = 36 AND account > 252 THEN 109\n  WHEN amount % 211 = 37 AND account > 259 THEN 112\n  WHEN amount % 211 = 38 AND account > 266 THEN 115\n  WHEN amount % 211 = 39 AND account > 273 THEN 118\n  WHEN amount % 211 = 40 AND account > 280 THEN 121\n  WHEN amount % 211 = 41 AND account > 287 THEN 124\n  WHEN amount % 211 = 42 AND account > 294 THEN 127\n  WHEN amount % 211 = 43 AND account > 301 THEN 130\n  WHEN amount % 211 = 44 AND account > 308 THEN 133\n  WHEN amount % 211 = 45 AND account > 315 THEN 136\n  WHEN amount % 211 = 46 AND account > 322 THEN 139\n  WHEN amount % 211 = 47 AND account > 329 THEN 142\n  WHEN amount % 211 = 48 AND account > 336 THEN 145\n  WHEN amount % 211 = 49 AND account > 343 THEN 148\n  WHEN amount % 211 = 50 AND account > 350 THEN 151\n  WHEN amount % 211 = 51 AND account > 357 THEN 154\n  WHEN amount % 211 = 52 AND account > 364 THEN 157\n  WHEN amount % 211 = 53 AND account > 371 THEN 160\n  WHEN amount % 211 = 54 AND account > 378 THEN 163\n  WHEN amount % 211 = 55 AND account > 385 THEN 166\n  WHEN amount % 211 = 56 AND account > 392 THEN 169\n  WHEN amount % 211 = 57 AND account > 399 THEN 172\n  WHEN amount % 211 = 58 AND account > 406 THEN 175\n  WHEN amount % 211 = 59 AND account > 413 THEN 178\n  WHEN amount % 211 = 60 AND account > 420 THEN 181\n  WHEN amount % 211 = 61 AND account > 427 THEN 184\n  WHEN amount % 211 = 62 AND account > 434 THEN 187\n  WHEN amount % 211 = 63 AND account > 441 THEN 190\n  WHEN amount % 211 = 64 AND account > 448 THEN 193\n  WHEN amount % 211 = 65 AND account > 455 THEN 196\n  WHEN amount % 211 = 66 AND account > 462 THEN 199\n  WHEN amount % 211 = 67 AND account > 469 THEN 202\n  WHEN amount % 211 = 68 AND account > 476 THEN 205\n  WHEN amount % 211 = 69 AND account > 483 THEN 208\n  WHEN amount % 211 = 70 AND account > 490 THEN 211\n  WHEN amount % 211 = 71 AND account > 497 THEN 214\n  WHEN amount % 211 = 72 AND account > 504 THEN 217\n  WHEN amount % 211 = 73 AND account > 511 THEN 220\n  WHEN amount % 211 = 74 AND account > 518 THEN 223\n  WHEN amount % 211 = 75 AND account > 525 THEN 226\n  WHEN amount % 211 = 76 AND account > 532 THEN 229\n  WHEN amount % 211 = 77 AND account > 539 THEN 232\n  WHEN amount % 211 = 78 AND account > 546 THEN 235\n  WHEN amount % 211 = 79 AND account > 553 THEN 238\n  ELSE 0 END AS bucket, count(*) AS n\nFROM events WHERE\n  (account = 0 AND amount > 0) OR\n  (account = 89 AND amount > 2000) OR\n  (account = 178 AND amount > 4000) OR\n  (account = 267 AND amount > 6000) OR\n  (account = 356 AND amount > 8000) OR\n  (account = 445 AND amount > 10000) OR\n  (account = 534 AND amount > 12000) OR\n  (account = 623 AND amount > 14000) OR\n  (account = 712 AND amount > 16000) OR\n  (account = 801 AND amount > 18000) OR\n  (account = 890 AND amount > 20000) OR\n  (account = 979 AND amount > 22000) OR\n  (account = 1068 AND amount > 24000) OR\n  (account = 1157 AND amount > 26000) OR\n  (account = 1246 AND amount > 28000) OR\n  (account = 1335 AND amount > 30000) OR\n  (account = 1424 AND amount > 32000) OR\n  (account = 1513 AND amount > 34000) OR\n  (account = 1602 AND amount > 36000) OR\n  (account = 1691 AND amount > 38000) OR\n  (account = 1780 AND amount > 40000) OR\n  (account = 1869 AND amount > 42000) OR\n  (account = 1958 AND amount > 44000) OR\n  (account = 2047 AND amount > 46000) OR\n  (account = 2136 AND amount > 48000) OR\n  (account = 2225 AND amount > 50000) OR\n  (account = 2314 AND amount > 52000) OR\n  (account = 2403 AND amount > 54000) OR\n  (account = 2492 AND amount > 56000) OR\n  (account = 2581 AND amount > 58000) OR\n  (account = 2670 AND amount > 60000) OR\n  (account = 2759 AND amount > 62000) OR\n  (account = 2848 AND amount > 64000) OR\n  (account = 2937 AND amount > 66000) OR\n  (account = 3026 AND amount > 68000) OR\n  (account = 3115 AND amount > 70000) OR\n  (account = 3204 AND amount > 72000) OR\n  (account = 3293 AND amount > 74000) OR\n  (account = 3382 AND amount > 76000) OR\n  (account = 3471 AND amount > 78000) OR\n  day % 3 = 0\nGROUP BY 1 ORDER BY 1",
+  "inputs": {
+    "corpus": "generated",
+    "sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c"
+  },
+  "answer_sha256": "3eb995da7a10f38a4e53d178b221e8cae54557c3a8d66c6fc769bb4a3fb3c38a",
+  "method": {
+    "build": "release",
+    "runs": 10,
+    "threads": 8,
+    "cold": "a fresh process: wall time from spawn to exit, files in the page cache",
+    "warm": "repeats in one process after a first; DuckDB's .timer resolves 1 ms",
+    "counts": "one thread, less the same process stopped before the query; callgrind instructions, DHAT allocations",
+    "duckdb_heap": "DHAT sees malloc only, not what DuckDB takes from its statically linked jemalloc"
+  },
+  "burrmill": {
+    "cold": {
+      "runs_ms": [
+        60.344,
+        56.81,
+        74.103,
+        58.67,
+        56.855,
+        63.76,
+        58.883,
+        78.968,
+        64.726,
+        62.282
+      ],
+      "median_ms": 61.313,
+      "without_outliers": {
+        "label": "Without 2 Outliers",
+        "median_ms": 59.614,
+        "dropped": [
+          {
+            "run": 3,
+            "ms": 74.103,
+            "why": "above Q3 + 1.5 IQR = 73.125 ms"
+          },
+          {
+            "run": 8,
+            "ms": 78.968,
+            "why": "above Q3 + 1.5 IQR = 73.125 ms"
+          }
+        ]
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        37.283,
+        35.0,
+        34.983,
+        34.59,
+        32.523,
+        29.636,
+        38.894,
+        33.104,
+        33.693,
+        44.465
+      ],
+      "median_ms": 34.786,
+      "without_outliers": {
+        "label": "Without 1 Outliers",
+        "median_ms": 34.59,
+        "dropped": [
+          {
+            "run": 10,
+            "ms": 44.465,
+            "why": "above Q3 + 1.5 IQR = 41.904 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 76542,
+    "instructions": 401766846,
+    "instruction_runs": [
+      401717994,
+      401811583,
+      401766846
+    ],
+    "heap": {
+      "allocations": 252095,
+      "allocated_bytes": 99413920,
+      "process_peak_bytes": 1482737,
+      "gate_allocations": 252067,
+      "gate_peak_bytes": 1288347
+    }
+  },
+  "duckdb": {
+    "cold": {
+      "runs_ms": [
+        68.843,
+        57.199,
+        62.94,
+        56.793,
+        61.609,
+        61.592,
+        58.57,
+        62.292,
+        62.094,
+        62.086
+      ],
+      "median_ms": 61.847,
+      "without_outliers": {
+        "label": "Without 1 Outliers",
+        "median_ms": 61.609,
+        "dropped": [
+          {
+            "run": 1,
+            "ms": 68.843,
+            "why": "above Q3 + 1.5 IQR = 66.618 ms"
+          }
+        ]
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        19.0,
+        14.0,
+        13.0,
+        13.0,
+        13.0,
+        13.0,
+        13.0,
+        13.0,
+        13.0,
+        13.0
+      ],
+      "median_ms": 13.0,
+      "without_outliers": {
+        "label": "Without 2 Outliers",
+        "median_ms": 13.0,
+        "dropped": [
+          {
+            "run": 1,
+            "ms": 19.0,
+            "why": "above Q3 + 1.5 IQR = 13.000 ms"
+          },
+          {
+            "run": 2,
+            "ms": 14.0,
+            "why": "above Q3 + 1.5 IQR = 13.000 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 138014,
+    "instructions": 425540406,
+    "instruction_runs": [
+      427035440,
+      425540406,
+      424495415
+    ],
+    "heap": {
+      "allocations": 221706,
+      "allocated_bytes": 20695835,
+      "process_peak_bytes": 8384377
+    }
+  }
+}
