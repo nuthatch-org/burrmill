@@ -1,0 +1,58 @@
+{
+  "environment": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0"
+  },
+  "data_sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c",
+  "queries": {
+    "q01_filter": {
+      "instructions": 33275548,
+      "allocations": 20347
+    },
+    "q02_group_text": {
+      "instructions": 48225071,
+      "allocations": 10278
+    },
+    "q03_group_topk": {
+      "instructions": 49176307,
+      "allocations": 11264
+    },
+    "q04_join_group": {
+      "instructions": 88172583,
+      "allocations": 24323
+    },
+    "q05_window": {
+      "instructions": 1215449374,
+      "allocations": 1590566
+    },
+    "q06_distinct": {
+      "instructions": 66146117,
+      "allocations": 11689
+    },
+    "q07_decimal": {
+      "instructions": 23496217,
+      "allocations": 13315
+    },
+    "q08_like": {
+      "instructions": 40538328,
+      "allocations": 11581
+    },
+    "s01_nested_subqueries": {
+      "instructions": 802518357,
+      "allocations": 243357
+    },
+    "s02_case_or_chain": {
+      "instructions": 401716165,
+      "allocations": 252067
+    },
+    "s03_wide_join": {
+      "instructions": 410779811,
+      "allocations": 156701
+    }
+  }
+}

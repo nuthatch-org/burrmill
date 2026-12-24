@@ -1,0 +1,1 @@
+- CI fails when a fixed query's instructions rise more than 3%, its heap allocations rise at all or its answer changes, and `bench/receipts/` records Burrmill beside DuckDB 2.0.1 on those queries (#661)
