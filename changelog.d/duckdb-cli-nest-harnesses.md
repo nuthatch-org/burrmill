@@ -1,0 +1,1 @@
+- `burrmill-bench engine-views`, `engine-sql` and `df-fold` (`MODE=duck`) take `DUCKDB=<path to the duckdb CLI>` and then run the pinned 2.0.1 release rather than the bundled library, and the README's memory-gate and footprint figures are re-measured against it; its nest and production figures, which need nests this measurement did not have, stay labelled 1.5.4 (#414).

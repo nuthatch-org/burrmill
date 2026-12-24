@@ -5,6 +5,8 @@
 set -eu
 export PATH=$HOME/.cargo/bin:$PATH
 export CARGO_TERM_COLOR=never
+# Fewer on a box or cgroup that cannot hold 32 C++ compiles at once.
+J=${JOBS:-32}
 export CFLAGS=-g0 CXXFLAGS=-g0
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 V=${1:?variant}
@@ -48,7 +50,7 @@ rec deps_normal "$(cargo tree -e normal --prefix none 2>/dev/null | sort -u | wc
 TD="$ROOT/$V/target-dev"
 export CARGO_TARGET_DIR=$TD
 rm -rf "$TD"
-t test_clean_j32 cargo test --no-run -j32
+t test_clean_j"$J" cargo test --no-run -j"$J"
 rec target_bytes "$(du -sb "$TD" | cut -f1)"
 QB=$(onebin "$TD" t01)
 NB=$(onebin "$TD" t05)
@@ -56,13 +58,13 @@ rec testbin_query_bytes "$(bytes "$QB")"
 rec testbin_noquery_bytes "$(bytes "$NB")"
 rec testbin_count "$(find "$TD/debug/deps" -maxdepth 1 -type f -name 't0*-*' ! -name '*.d' -perm -u+x | wc -l | tr -d ' ')"
 touch src/lib.rs
-t incr_lib_test cargo test --no-run -j32
+t incr_lib_test cargo test --no-run -j"$J"
 unset CARGO_TARGET_DIR
 
 TD="$ROOT/$V/target-release"
 export CARGO_TARGET_DIR=$TD
 rm -rf "$TD"
-t release_build_j32 cargo build --release -j32
+t release_build_j"$J" cargo build --release -j"$J"
 B="$TD/release/consumer-bin"
 rec release_bin_bytes "$(bytes "$B")"
 rec release_ldd "$(ldd "$B" | awk '{print $1}' | paste -sd' ')"
