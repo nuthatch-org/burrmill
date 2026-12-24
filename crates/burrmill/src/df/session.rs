@@ -903,6 +903,9 @@ impl MiniSession {
                 Arc::new(super::joinfilters::ComputedKeyFilters),
                 // Once every filter a scan will hold has reached it.
                 Arc::new(super::staticfilters::StaticRowFilters),
+                // Over a scan whose row filter is settled, and before the filters and scans
+                // under a top-k are rewritten in ways it does not know.
+                Arc::new(super::latetopk::LateTopK(Arc::clone(&deterministic))),
                 // Before the filters are made progressive, which then order its conjuncts too.
                 Arc::new(super::dictionary::DictionaryFilters),
                 Arc::new(super::smallinputs::SmallInputs),
