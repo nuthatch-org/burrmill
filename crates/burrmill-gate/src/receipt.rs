@@ -215,8 +215,15 @@ fn measure(
     }
     let warm = warm_ms(&probe::run(clone(&at_threads.warm))?.stdout)?;
     ensure!(warm.len() == RUNS, "{} warm times, not {RUNS}", warm.len());
-    let instructions = probe::instructions(&at_one.once, home)?
-        .saturating_sub(probe::instructions(&at_one.setup, home)?);
+    // Three counts: DuckDB starts a pool of threads at any setting, and one spinning on a loaded
+    // machine has multiplied a count many times over. All are kept, so that shows.
+    let mut counts = Vec::new();
+    for _ in 0..3 {
+        let once = probe::instructions(&at_one.once, home)?;
+        counts.push(once.saturating_sub(probe::instructions(&at_one.setup, home)?));
+    }
+    let mut sorted = counts.clone();
+    sorted.sort_unstable();
     let (once, setup) = (
         probe::heap(&at_one.once, home)?,
         probe::heap(&at_one.setup, home)?,
@@ -226,7 +233,8 @@ fn measure(
         "cold": timing(&cold),
         "warm": timing(&warm),
         "peak_rss_kib": median(&rss_runs) as u64,
-        "instructions": instructions,
+        "instructions": sorted[1],
+        "instruction_runs": counts,
         "heap": {
             "allocations": once.blocks.saturating_sub(setup.blocks),
             "allocated_bytes": once.bytes.saturating_sub(setup.bytes),
@@ -311,7 +319,9 @@ pub fn receipts(args: &[String], paths: &Paths) -> anyhow::Result<()> {
         "commit before measuring: a receipt names the commit it was measured at"
     );
     let commit = git(&["rev-parse", "HEAD"])?;
-    let machine = machine(home)?;
+    let mut machine = machine(home)?;
+    // Times are wall times: what else the machine was doing belongs beside them.
+    machine["load_average_at_start"] = std::fs::read_to_string("/proc/loadavg")?.trim().into();
     let threads = match option(args, "--threads") {
         Some(n) => n.parse()?,
         None => std::thread::available_parallelism()?.get().min(8),
