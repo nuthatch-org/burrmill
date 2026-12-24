@@ -1125,3 +1125,33 @@ fn a_natural_join_on_names_alike_but_for_case_is_refused() {
         vec![serde_json::json!({"hello": 1, "x": 2, "z": 4})]
     );
 }
+
+/// #429: found once DuckDB's suite ran past `load` (`literal_round_trip.test:25`,
+/// `regex_extract_dictionary.test:48`, `alp_list_skip.test:21`).
+#[test]
+fn what_duckdb_refuses_or_types_otherwise_in_a_loaded_database() {
+    let engine = Engine::open_empty().unwrap();
+    for (sql, want) in [
+        ("SELECT X'F'", "even number of hex digits"),
+        (
+            "SELECT TRY(regexp_extract('a', '(')) AS a",
+            "regexp_extract",
+        ),
+        (
+            "SELECT TRY(regexp_replace('a', '(', 'b')) AS a",
+            "regexp_replace",
+        ),
+    ] {
+        let err = engine.sql(sql).unwrap_err().to_string();
+        assert!(err.contains(want), "{sql}: {err}");
+    }
+    assert_eq!(
+        one_row(
+            &engine,
+            "SELECT typeof(l) AS t, typeof(m) AS u FROM (\
+               SELECT [5700.0] AS l, [[1.5]] AS m \
+               UNION ALL SELECT [1::DOUBLE], [[]::DOUBLE[], [2::DOUBLE]]) AS s LIMIT 1"
+        ),
+        vec![serde_json::json!({"t": "DOUBLE[]", "u": "DOUBLE[][]"})]
+    );
+}
