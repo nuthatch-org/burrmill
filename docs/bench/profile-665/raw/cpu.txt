@@ -1,0 +1,105 @@
+
+== CPU, tpch: 8982 samples of 10 ms = 89.8 CPU s
+ 1 15.27%    1372 snap::decompress::Decoder::decompress
+        inlined 29.2%  core::ptr::copy_nonoverlapping (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/ptr/mod.rs:547)
+        inlined 14.4%  snap::decompress::TagEntry::offset (snap-1.1.2/src/decompress.rs:458)
+        inlined 10.3%  snap::decompress::Decompress::read_copy (snap-1.1.2/src/decompress.rs:?)
+        queries H8 10%, H9 10%, H17 8%, H7 6%, H5 6%, H21 6%
+ 2 11.80%    1060 libc __memset_avx2_unaligned_erms
+        inlined 100.0%  libc __memset_avx2_unaligned_erms (libc.so.6)
+        queries H9 14%, H21 9%, H17 8%, H5 8%, H7 7%, H14 6%
+ 3  9.04%     812 parquet::encodings::rle::RleDecoder::get_batch_with_dict
+        inlined 34.7%  core::clone::Clone::clone_from (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/clone.rs:249)
+        inlined 32.4%  <core::slice::iter::Iter<T> as core::iter::traits::iterator::Iterator>::fold (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/slice/iter/macros.rs:279)
+        inlined 11.5%  core::cmp::Ord::max (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/cmp.rs:1037)
+        queries H9 13%, H21 11%, H15 8%, H20 7%, H5 6%, H12 6%
+ 4  8.18%     735 <datafusion_physical_plan::joins::join_hash_map::JoinHashMapU32 as datafusion_physical_plan::joins::join_hash_map::JoinHashMapType>::update_from_iter
+        inlined 40.3%  core::core_arch::x86::sse2::_mm_movemask_epi8 (crates/core_arch/src/x86/sse2.rs:1563)
+        inlined 21.9%  hashbrown::util::likely (hashbrown-0.17.2/src/util.rs:13)
+        inlined 21.5%  core::ptr::write (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/ptr/mod.rs:1917)
+        queries H21 80%, H9 16%, H14 1%, H7 1%, H18 0%, H3 0%
+ 5  8.02%     720 libc __memmove_avx_unaligned_erms
+        inlined 100.0%  libc __memmove_avx_unaligned_erms (libc.so.6)
+        queries H21 26%, H10 17%, H9 10%, H19 9%, H7 6%, H3 5%
+ 6  6.12%     550 libc __syscall_cancel_arch
+        inlined 100.0%  libc __syscall_cancel_arch (libc.so.6)
+        queries H9 8%, H8 8%, H17 8%, H3 7%, H1 7%, H10 7%
+ 7  5.63%     506 <datafusion_physical_plan::joins::join_hash_map::JoinHashMapU32 as datafusion_physical_plan::joins::join_hash_map::JoinHashMapType>::get_matched_indices_with_limit_offset
+ 8  2.64%     237 <core::iter::adapters::map::Map<I,F> as core::iter::traits::iterator::Iterator>::fold
+ 9  2.25%     202 <alloc::vec::Vec<T> as alloc::vec::spec_from_iter::SpecFromIter<T,I>>::from_iter
+10  1.67%     150 arrow_array::array::primitive_array::PrimitiveArray<T>::unary
+11  1.63%     146 datafusion_common::hash_utils::hash_single_array
+12  1.28%     115 arrow_ord::cmp::apply_op
+13  1.26%     113 parquet::util::bit_pack::unpack32::unpack
+14  1.22%     110 <datafusion_physical_plan::aggregates::group_values::single_group_by::primitive::GroupValuesPrimitive<T> as datafusion_physical_plan::aggregates::group_values::GroupValues>::intern
+15  1.10%      99 datafusion_physical_plan::joins::utils::equal_rows_single_col
+
+== CPU, clickbench: 70997 samples of 10 ms = 710.0 CPU s
+ 1 14.94%   10604 regex_automata::nfa::thompson::backtrack::BoundedBacktracker::search_imp
+        inlined 11.8%  regex_automata::nfa::thompson::backtrack::Visited::insert (regex-automata-0.4.19/src/nfa/thompson/backtrack.rs:1825)
+        inlined 11.6%  regex_automata::nfa::thompson::backtrack::BoundedBacktracker::step (regex-automata-0.4.19/src/nfa/thompson/backtrack.rs:1473)
+        inlined  8.6%  alloc::raw_vec::RawVecInner<A>::non_null (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/alloc/src/raw_vec/mod.rs:612)
+        queries C29 100%
+ 2 13.60%    9656 snap::decompress::Decoder::decompress
+        inlined 24.1%  core::ptr::copy_nonoverlapping (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/ptr/mod.rs:547)
+        inlined  8.7%  snap::decompress::TagEntry::num_tag_bytes (snap-1.1.2/src/decompress.rs:428)
+        inlined  8.1%  snap::decompress::TagEntry::offset (snap-1.1.2/src/decompress.rs:458)
+        queries C24 33%, C23 15%, C28 9%, C29 8%, C22 6%, C21 5%
+ 3  8.73%    6195 core::str::converts::from_utf8
+        inlined 15.1%  core::str::validations::utf8_char_width (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/str/validations.rs:279)
+        inlined 13.2%  <usize>::wrapping_sub (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/num/uint_macros.rs:2494)
+        inlined  8.5%  core::str::validations::run_utf8_validation (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/str/validations.rs:185)
+        queries C23 35%, C24 11%, C29 7%, C22 5%, C25 4%, C28 4%
+ 4  5.98%    4246 libc __memmove_avx_unaligned_erms
+        inlined 100.0%  libc __memmove_avx_unaligned_erms (libc.so.6)
+        queries C29 20%, C34 14%, C35 13%, C28 9%, C33 5%, C14 4%
+ 5  5.03%    3573 libc __memset_avx2_unaligned_erms
+        inlined 100.0%  libc __memset_avx2_unaligned_erms (libc.so.6)
+        queries C24 29%, C29 11%, C23 9%, C33 7%, C30 6%, C28 6%
+ 6  4.38%    3111 libc __syscall_cancel_arch
+        inlined 100.0%  libc __syscall_cancel_arch (libc.so.6)
+        queries C24 54%, C23 8%, C34 6%, C29 5%, C28 3%, C22 3%
+ 7  3.86%    2738 <datafusion_physical_plan::aggregates::group_values::multi_group_by::GroupValuesColumn<_> as datafusion_physical_plan::aggregates::group_values::GroupValues>::intern
+ 8  3.24%    2299 regex_automata::hybrid::search::find_fwd
+ 9  2.81%    1997 hashbrown::raw::RawTable<T,A>::reserve_rehash
+10  2.23%    1586 datafusion_physical_expr_common::binary_view_map::ArrowBytesViewMap<V>::insert_if_new
+11  1.92%    1364 arrow_arith::arity::try_binary_no_nulls
+12  1.78%    1264 libc __memcmp_avx2_movbe
+13  1.28%     906 <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+14  1.25%     891 arrow_array::builder::generic_bytes_dictionary_builder::GenericByteDictionaryBuilder<K,T>::append
+15  1.11%     789 ahash::random_state::RandomState::hash_one
+
+== CPU, both: 79979 samples of 10 ms = 799.8 CPU s
+ 1 13.79%   11028 snap::decompress::Decoder::decompress
+        inlined 24.7%  core::ptr::copy_nonoverlapping (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/ptr/mod.rs:547)
+        inlined  8.9%  snap::decompress::TagEntry::offset (snap-1.1.2/src/decompress.rs:458)
+        inlined  8.2%  snap::decompress::TagEntry::num_tag_bytes (snap-1.1.2/src/decompress.rs:428)
+        queries C24 29%, C23 13%, C28 8%, C29 7%, C22 5%, C21 5%
+ 2 13.26%   10604 regex_automata::nfa::thompson::backtrack::BoundedBacktracker::search_imp
+        inlined 11.8%  regex_automata::nfa::thompson::backtrack::Visited::insert (regex-automata-0.4.19/src/nfa/thompson/backtrack.rs:1825)
+        inlined 11.6%  regex_automata::nfa::thompson::backtrack::BoundedBacktracker::step (regex-automata-0.4.19/src/nfa/thompson/backtrack.rs:1473)
+        inlined  8.6%  alloc::raw_vec::RawVecInner<A>::non_null (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/alloc/src/raw_vec/mod.rs:612)
+        queries C29 100%
+ 3  7.75%    6197 core::str::converts::from_utf8
+        inlined 15.1%  core::str::validations::utf8_char_width (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/str/validations.rs:279)
+        inlined 13.2%  <usize>::wrapping_sub (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/num/uint_macros.rs:2494)
+        inlined  8.5%  core::str::validations::run_utf8_validation (/rustc/59807616e1fa2540724bfbac14d7976d7e4a3860/library/core/src/str/validations.rs:185)
+        queries C23 35%, C24 11%, C29 7%, C22 5%, C25 4%, C28 4%
+ 4  6.21%    4966 libc __memmove_avx_unaligned_erms
+        inlined 100.0%  libc __memmove_avx_unaligned_erms (libc.so.6)
+        queries C29 17%, C34 12%, C35 11%, C28 7%, C33 4%, H21 4%
+ 5  5.79%    4633 libc __memset_avx2_unaligned_erms
+        inlined 100.0%  libc __memset_avx2_unaligned_erms (libc.so.6)
+        queries C24 22%, C29 8%, C23 7%, C33 5%, C30 5%, C28 4%
+ 6  4.58%    3661 libc __syscall_cancel_arch
+        inlined 100.0%  libc __syscall_cancel_arch (libc.so.6)
+        queries C24 46%, C23 7%, C34 5%, C29 4%, C28 3%, C22 3%
+ 7  3.48%    2786 <datafusion_physical_plan::aggregates::group_values::multi_group_by::GroupValuesColumn<_> as datafusion_physical_plan::aggregates::group_values::GroupValues>::intern
+ 8  2.90%    2318 regex_automata::hybrid::search::find_fwd
+ 9  2.52%    2019 hashbrown::raw::RawTable<T,A>::reserve_rehash
+10  1.98%    1587 datafusion_physical_expr_common::binary_view_map::ArrowBytesViewMap<V>::insert_if_new
+11  1.71%    1364 arrow_arith::arity::try_binary_no_nulls
+12  1.70%    1361 parquet::encodings::rle::RleDecoder::get_batch_with_dict
+13  1.59%    1275 libc __memcmp_avx2_movbe
+14  1.21%     967 <core::iter::adapters::map::Map<I,F> as core::iter::traits::iterator::Iterator>::fold
+15  1.13%     906 <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
