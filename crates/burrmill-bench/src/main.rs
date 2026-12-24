@@ -558,10 +558,11 @@ fn df_fold_cli(bin: &str, dir: &str, sql: &str, repeats: usize) -> anyhow::Resul
         burrmill::Limits::default().max_threads
     );
     let duck_sql = sql.replace("DECIMAL(38,0)", "HUGEINT");
-    // Timed and measured before anything else: a child inherits this process's peak as the floor of
-    // its own, so the parity run below must not come first.
-    let fold = duckcli::median(bin, &setup, &duck_sql, repeats);
-    let (median, rss) = fold.map_err(anyhow::Error::msg)?;
+    // One fold a process unless `REPEATS` says, as for the other modes, so the peak is one fold's.
+    // Measured before anything else: a child inherits this process's peak as the floor of its own,
+    // so the parity run below must not come first.
+    let fold = duckcli::best(bin, &setup, &[duck_sql.as_str()], repeats);
+    let (best, rss) = fold.map_err(anyhow::Error::msg)?;
     let rows = duckcli::rows(bin, &setup, &duck_sql).map_err(anyhow::Error::msg)?;
     let parity = if env_flag("PARITY") {
         // The engine owns a runtime, and this function is already inside one.
@@ -584,9 +585,9 @@ fn df_fold_cli(bin: &str, dir: &str, sql: &str, repeats: usize) -> anyhow::Resul
         "-"
     };
     println!(
-        "DFFOLD\tmode=duck\tversion={version}\tgroups={}\tmedian_ms={}\tpeak_rss_mb={rss}\tparity={parity}",
+        "DFFOLD\tmode=duck\tversion={version}\tgroups={}\tbest_ms={}\tpeak_rss_mb={rss}\tparity={parity}",
         rows.len(),
-        median.as_millis()
+        best.as_millis()
     );
     Ok(())
 }
