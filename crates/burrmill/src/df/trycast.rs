@@ -120,9 +120,9 @@ fn is_cast_of_a_value(e: &Expr) -> bool {
     !matches!(inner, Expr::Literal(..))
 }
 
-/// Whether DataFusion may take a cast from `from` to `to` off a comparison: it keeps every value,
-/// or the pair is one DataFusion leaves alone (floats, booleans, nested types, a timestamp or
-/// date cut to a coarser one, text parsed as a number).
+/// Whether DataFusion may take a cast from `from` to `to` off a comparison: the constant moved to
+/// `from` then means what it did, or the pair is one DataFusion leaves alone (floats, booleans,
+/// nested types, a timestamp or date cut to a coarser one, text parsed as a number).
 fn keeps_every_value(from: &DataType, to: &DataType) -> bool {
     use DataType::{Binary, Date32, Date64, Dictionary, FixedSizeBinary, Timestamp};
     match (from, to) {
@@ -130,9 +130,14 @@ fn keeps_every_value(from: &DataType, to: &DataType) -> bool {
         (Dictionary(_, v), _) => keeps_every_value(v, to),
         (_, Dictionary(_, v)) => keeps_every_value(from, v),
         (Binary, FixedSizeBinary(_)) => false,
-        // To a coarser unit DataFusion does not unwrap. A finer unit keeps every instant short of
-        // the far future (nanoseconds end in 2262), and coercion writes it for any two units.
-        (Timestamp(..), Timestamp(..)) => true,
+        // To a coarser unit DataFusion does not unwrap. To a finer one it moves the constant to the
+        // column's unit by truncating it, so `CAST(ts AS TIMESTAMP(0)) = <00:00:00.5>`, which
+        // coercion casts back to microseconds, would answer for 00:00:00. A naive timestamp read
+        // as local time in a zone (`AT TIME ZONE`) moves the instant.
+        (Timestamp(unit, zone), Timestamp(to_unit, to_zone)) => {
+            unit > to_unit
+                || (unit == to_unit && (zone.is_some() || to_zone.as_deref().is_none_or(is_utc)))
+        }
         // DataFusion does not unwrap these.
         (Date32 | Date64, Timestamp(..)) | (Timestamp(..), Date32 | Date64) | (Date64, Date32) => {
             true
@@ -142,6 +147,11 @@ fn keeps_every_value(from: &DataType, to: &DataType) -> bool {
             _ => true,
         },
     }
+}
+
+/// Whether local time in `zone` is the UTC time a naive timestamp is stored as.
+fn is_utc(zone: &str) -> bool {
+    matches!(zone, "UTC" | "Etc/UTC" | "Z" | "+00:00")
 }
 
 /// The values of a type DataFusion compares as numbers.
@@ -216,6 +226,18 @@ mod tests {
             (Decimal128(10, 2), Decimal128(10, 4)),
             (Decimal128(10, 0), Int32),
             (Decimal128(3, 1), Int32),
+            (
+                Timestamp(TimeUnit::Second, None),
+                Timestamp(TimeUnit::Microsecond, None),
+            ),
+            (
+                Timestamp(TimeUnit::Microsecond, None),
+                Timestamp(TimeUnit::Nanosecond, None),
+            ),
+            (
+                Timestamp(TimeUnit::Microsecond, None),
+                Timestamp(TimeUnit::Microsecond, Some("America/New_York".into())),
+            ),
         ] {
             assert!(!keeps_every_value(&from, &to), "{from} to {to}");
         }
@@ -236,8 +258,16 @@ mod tests {
             (Float64, Int32),
             (Date32, Timestamp(TimeUnit::Nanosecond, None)),
             (
-                Timestamp(TimeUnit::Microsecond, None),
                 Timestamp(TimeUnit::Nanosecond, None),
+                Timestamp(TimeUnit::Microsecond, None),
+            ),
+            (
+                Timestamp(TimeUnit::Microsecond, None),
+                Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+            ),
+            (
+                Timestamp(TimeUnit::Microsecond, Some("America/New_York".into())),
+                Timestamp(TimeUnit::Microsecond, None),
             ),
         ] {
             assert!(keeps_every_value(&from, &to), "{from} to {to}");

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use arrow::array::{ArrayRef, Decimal128Array, Int64Array};
+use arrow::array::{ArrayRef, Decimal128Array, Int64Array, TimestampMicrosecondArray};
 use arrow::record_batch::RecordBatch;
 use burrmill::Engine;
 use serde_json::{Value, json};
@@ -102,6 +102,11 @@ fn overflowing(dir: &std::path::Path) -> Engine {
         ),
     ])
     .unwrap();
+    parquet_table(dir, batch)
+}
+
+/// `batch` as the table `t`, in a Parquet file.
+fn parquet_table(dir: &std::path::Path, batch: RecordBatch) -> Engine {
     let file = dir.join(format!("t-{:064x}.parquet", 0));
     let out = std::fs::File::create(&file).unwrap();
     let mut w = parquet::arrow::ArrowWriter::try_new(out, batch.schema(), None).unwrap();
@@ -175,5 +180,43 @@ fn a_compared_cast_compares_the_value_it_gives() {
         "SELECT count(*) FILTER (WHERE CAST(d AS DECIMAL(10,2)) = 3.13) FROM t",
     ] {
         assert_eq!(column(&e, sql), [json!(1)], "{sql}");
+    }
+}
+
+/// The expected values are DuckDB 2.0.1's. A constant finer than the cast's unit, and a zone the
+/// timestamp is read in, must not be lost when the comparison is rewritten.
+#[test]
+fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
+    let dir = tempfile::tempdir().unwrap();
+    // 2024-01-01 00:00:00, and 1.5 ms after it.
+    let batch = RecordBatch::try_from_iter([(
+        "ts",
+        Arc::new(TimestampMicrosecondArray::from(vec![
+            1_704_067_200_000_000,
+            1_704_067_200_001_500,
+        ])) as ArrayRef,
+    )])
+    .unwrap();
+    let e = parquet_table(dir.path(), batch);
+    let count = |p: &str| column(&e, &format!("SELECT count(*) FROM t WHERE {p}"))[0].clone();
+    let at = |frac: &str| format!("TIMESTAMP '2024-01-01 00:00:00{frac}'");
+    for (p, expect) in [
+        (format!("CAST(ts AS TIMESTAMP(0)) = {}", at(".000001")), 0),
+        (format!("TRY_CAST(ts AS TIMESTAMP(0)) = {}", at(".000001")), 0),
+        (format!("CAST(ts AS TIMESTAMP(0)) IN ({})", at(".000001")), 0),
+        (format!("CAST(ts AS TIMESTAMP(0)) >= {}", at(".000001")), 0),
+        (format!("CAST(ts AS TIMESTAMP(3)) = {}", at(".0015")), 0),
+        (format!("CAST(ts AS TIMESTAMP(0)) = {}", at("")), 2),
+        // One nanosecond past the first row, with no cast written: coercion adds it.
+        (
+            "ts = arrow_cast(1704067200000000001, 'Timestamp(Nanosecond, None)')".to_owned(),
+            0,
+        ),
+        (
+            "ts AT TIME ZONE 'America/New_York' = TIMESTAMPTZ '2024-01-01 05:00:00+00'".to_owned(),
+            1,
+        ),
+    ] {
+        assert_eq!(count(&p), json!(expect), "{p}");
     }
 }
