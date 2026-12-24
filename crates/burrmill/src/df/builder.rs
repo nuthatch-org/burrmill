@@ -206,7 +206,8 @@ impl EngineBuilder {
     }
 
     /// Every statement's working memory and the footer cache held under `budget`, at its threads,
-    /// with DuckDB's 2,048-row vector. Over the bound a statement is refused unless it may spill.
+    /// in batches of 8,192 rows, fewer where cells are wide: a projection and a scan hold a batch to a
+    /// share of the bound. Over the bound a statement is refused unless it may spill.
     pub fn budget(mut self, budget: Budget) -> Self {
         self.budget = Some(budget);
         self

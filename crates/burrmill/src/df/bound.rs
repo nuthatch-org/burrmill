@@ -133,6 +133,16 @@ impl Limits {
         Ok(Some(r))
     }
 
+    /// `array`, a copy or a join of `sources`, with what of it is not already charged held against
+    /// the pool: a copy of a built value is as large as the value, and would otherwise be free.
+    pub(super) fn keep_copy(&self, array: ArrayRef, sources: &[ArrayRef]) -> Result<ArrayRef> {
+        let mut shared = Vec::new();
+        for s in sources {
+            charged_buffers(&s.to_data(), &mut shared);
+        }
+        self.keep(array, &shared, None)
+    }
+
     /// `array`, with what it newly holds charged to the pool until its bytes are freed.
     fn keep(
         &self,
@@ -191,6 +201,26 @@ fn new_buffers(
     for c in d.child_data() {
         new_buffers(c, inputs, seen, built, fresh, biggest);
     }
+}
+
+/// The buffers of `d` a built value has already charged.
+fn charged_buffers(d: &ArrayData, out: &mut Vec<*const u8>) {
+    out.extend(
+        d.buffers()
+            .iter()
+            .filter(|b| charged(b))
+            .map(|b| b.as_ptr()),
+    );
+    for c in d.child_data() {
+        charged_buffers(c, out);
+    }
+}
+
+/// Whether any of `a`'s bytes are charged as a built value's.
+pub(super) fn holds_charged(a: &ArrayRef) -> bool {
+    let mut found = Vec::new();
+    charged_buffers(&a.to_data(), &mut found);
+    !found.is_empty()
 }
 
 fn input_buffers(d: &ArrayData, out: &mut Vec<*const u8>) {

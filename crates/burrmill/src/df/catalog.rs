@@ -906,6 +906,9 @@ pub struct SegmentTable {
     /// What the footers say of the whole table, read on the first scan. The segments of a listing
     /// are sealed and never rewritten, so it stays right for as long as the listing does.
     statistics: std::sync::OnceLock<datafusion_common::Statistics>,
+    /// The bytes a value of each column of the file schema holds, as the footers have them; zero
+    /// where they say nothing. Set with `statistics`.
+    widths: std::sync::OnceLock<Vec<usize>>,
     /// A column's distinct values as its first row groups' dictionaries hold them, read for a
     /// column a filter names; `None` where a chunk is not dictionary encoded.
     distinct: std::sync::Mutex<HashMap<String, Option<usize>>>,
@@ -947,6 +950,7 @@ impl SegmentTable {
             },
             lowercase: table.lowercase.iter().cloned().collect(),
             statistics: std::sync::OnceLock::new(),
+            widths: std::sync::OnceLock::new(),
             distinct: std::sync::Mutex::new(HashMap::new()),
         })
     }
@@ -984,11 +988,17 @@ impl SegmentTable {
                     .with_page_index_policy(Some(parquet::file::metadata::PageIndexPolicy::Skip))
                     .fetch_metadata()
                     .await?;
+                let widths = super::batchrows::footer_widths(&meta, schema);
                 DFParquetMetadata::statistics_from_parquet_metadata(&meta, schema)
+                    .map(|statistics| (statistics, widths))
             })
             .buffer_unordered(FOOTERS_IN_FLIGHT);
+        let mut widths = vec![0; schema.fields().len()];
         while let Some(read) = reads.next().await {
-            let one = read.ok()?;
+            let (one, of_file) = read.ok()?;
+            for (w, f) in widths.iter_mut().zip(of_file) {
+                *w = (*w).max(f);
+            }
             // A footer may type a column as the table does not (widened integers), and a range of
             // another type would mislead whatever read it.
             let typed = one.column_statistics.len() == schema.fields().len()
@@ -1032,6 +1042,8 @@ impl SegmentTable {
                 .iter()
                 .map(|_| ColumnStatistics::new_unknown()),
         );
+        // Before the statistics, which tell the next scan that both are here.
+        let _ = self.widths.set(widths);
         let _ = self.statistics.set(stats.clone());
         Some(stats)
     }
@@ -1275,6 +1287,7 @@ impl TableProvider for SegmentTable {
             .with_limit(limit)
             .with_batch_size(Some(super::batchrows::scan_rows(
                 &self.file_schema,
+                self.widths.get().map_or(&[], Vec::as_slice),
                 projection,
                 state.runtime_env().memory_pool.memory_limit(),
                 state.config().target_partitions(),
