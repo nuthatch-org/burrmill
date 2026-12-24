@@ -1,10 +1,83 @@
-# What Burrmill's own costs are worth on TPC-H at SF10 (#384)
+# Where Burrmill's time over datafusion-cli on TPC-H at SF10 goes (#384)
+
+## 2026-12-22: the gap has closed, Q22 after a `substr` fix
+
+Measured on the ThinkPad (32 threads), Burrmill's engine at 85dc29e, TPC-H SF10 as tpchgen-cli
+4.0.0 wrote it (16 parts), **8 threads**, best of 3 warm runs, 2 GiB budget, every answer the same
+as DuckDB 2.0.1's (22 of 22, Q21 included). datafusion-cli is **55.2.0**, the DataFusion Burrmill
+is built on. Both were built with Cargo's default release profile (neither has LTO; the run of
+2026-11-25 in `tpch.md` built datafusion-cli with it). `burrmill-bench` allocates with jemalloc and
+datafusion-cli with mimalloc, and these are not timings of the released `burrmill` binary.
+
+**The box was not quiet:** the 1-minute load was 11 at the start and 22 at the end. Two rounds,
+the second in reverse order; each cell is the minimum of the two. Raw output and loads:
+`tpch-tax-2026-12-22.txt`.
+
+```
+DIR=sf10 THREADS=8 RUNS=3 DUCKDB=/path/to/duckdb DFCLI=/path/to/datafusion-cli \
+  [DFCLI_SET=datafusion.execution.parquet.pushdown_filters=true] burrmill-bench tpch
+```
+
+The last two columns are datafusion-cli again with one of Burrmill's scan settings, through
+`DFCLI_SET`: `pushdown_filters=true`, and `collect_statistics=false`.
+
+| Q | DuckDB ms | Burrmill ms | datafusion-cli ms | Burrmill / datafusion-cli | df, pushdown | df, no statistics |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 347 | 600 | 772 | 0.78x | 873 | 1,014 |
+| 2 | 89 | 118 | 206 | 0.57x | 284 | 405 |
+| 3 | 337 | 515 | 532 | 0.97x | 985 | 575 |
+| 4 | 172 | 241 | 229 | 1.05x | 896 | 186 |
+| 5 | 341 | 460 | 768 | 0.60x | 993 | 760 |
+| 6 | 165 | 222 | 276 | 0.80x | 404 | 246 |
+| 7 | 373 | 592 | 1,095 | 0.54x | 819 | 1,325 |
+| 8 | 422 | 515 | 735 | 0.70x | 1,093 | 759 |
+| 9 | 742 | 996 | 1,242 | 0.80x | 1,871 | 1,132 |
+| 10 | 359 | 595 | 582 | 1.02x | 757 | 641 |
+| 11 | 77 | 69 | 156 | 0.44x | 258 | 301 |
+| 12 | 191 | 256 | 409 | 0.63x | 686 | 408 |
+| 13 | 500 | 472 | 511 | 0.92x | 633 | 474 |
+| 14 | 297 | 289 | 310 | 0.93x | 320 | 323 |
+| 15 | 251 | 269 | 601 | 0.45x | 824 | 545 |
+| 16 | 86 | 100 | 112 | 0.89x | 160 | 111 |
+| 17 | 377 | 438 | 1,203 | 0.36x | 1,461 | 1,763 |
+| 18 | 473 | 306 | 1,800 | 0.17x | 1,449 | 3,968 |
+| 19 | 317 | 492 | 593 | 0.83x | 576 | 559 |
+| 20 | 374 | 414 | 631 | 0.66x | 744 | 725 |
+| 21 | 1,032 | 936 | 1,859 | 0.50x | 3,569 | 2,533 |
+| 22 | 141 | 190 | 131 | 1.45x | 328 | 126 |
+
+- **Burrmill is at or under datafusion-cli on 19 of 22.** The other three are Q4 (1.05x) and Q10
+  (1.02x), too close to tell apart at this load, and **Q22 (1.45x)**. The 1.1x to 2x that #384
+  was opened for, on Q1, Q3 to Q6 and Q10 to Q12 among others, is not there on current main. The
+  engine changes between the two runs are in `tpch.md`; this run does not say which did what.
+- **Filter pushdown is not the tax.** Burrmill's tables set `pushdown_filters`; given the same,
+  datafusion-cli gets slower on most queries (Q4 almost four times). Burrmill decides above the
+  reader which filters stay in it.
+- **Q22 was `substr`.** `EXPLAIN ANALYZE` of both engines (`ANALYZE=1` now prints
+  datafusion-cli's too) showed the same joins and aggregates. The difference was the two filters on
+  `customer` that call `substr(c_phone, 1, 2)`: about 280 and 295 ms of compute in Burrmill against
+  54 and 58 in datafusion-cli (load 17). `burrmill_substr`, which counts as DuckDB does, copied each
+  row into a list of characters and then into a new string, after copying the column from views to
+  strings. It now slices the string it is given.
+- **The `substr` fix, in CPU.** Q22 alone, process user and system time of 41 runs less that of one,
+  over 40, five alternating pairs at a load of 55 to 70: **2.66 s of CPU a run before, 1.51 s after**
+  (medians; before 1.54 to 3.03, after 1.03 to 1.93, lower in four pairs of five). Wall times at that
+  load ran from 157 to 375 ms before and 164 to 407 ms after and show nothing.
+- **Q22 is level with datafusion-cli after the fix.** Five alternating pairs at a load of 8 to 11,
+  best of 7 each: Burrmill 142 to 343 ms before (median 165) and **104 to 132 ms after (median
+  116)**, datafusion-cli 94 to 215 ms (median 113). Burrmill over datafusion-cli in the same run
+  went from a median of 1.52x to **1.02x**.
+
+**Not remeasured:** the four candidates switched off one at a time, below. The 2,048-row batch is no
+longer one of them, since a budgeted session runs at DataFusion's 8,192.
+
+## 2026-11-22: the four candidates switched off one at a time
 
 Measured 2026-11-22 on the ThinkPad (32 cores), `origin/main` at 5ae8262 (after #399), TPC-H SF10 as
 tpchgen-cli 4.0.0 wrote it (16 parts), **8 threads**, best of 3 warm runs, 2 GiB budget, answers
 compared with DuckDB's by `burrmill-bench tpch` before any time is printed.
 
-## Method
+### Method
 
 The four candidates were switched off one at a time by a **temporary** env, `BURRMILL_PROBE_OFF`
 (comma list), read in the engine and not committed (16 lines: an early return in
@@ -35,7 +108,7 @@ two rounds**. `*` marks a difference from "on" of more than 10% and 20 ms, which
 signal; with this load, many of those stars are still the box, not the switch. datafusion-cli was
 run once, with round 1's "on".
 
-## Answers and refusals
+### Answers and refusals
 
 - **sums off changes answers**: Q1 and Q12 differ from DuckDB's (same row counts, different values), so those
   sums buy DuckDB's exact decimal results. Not droppable.
@@ -44,7 +117,7 @@ run once, with round 1's "on".
   wrapping would answer where DuckDB errors) and for the cases DuckDB's rewrites cover, which TPC-H
   does not exercise.
 
-## Per-query ms (SF10)
+### Per-query ms (SF10)
 
 | Q | DuckDB | datafusion-cli | on | arith off | sums off | duck off | batch off | all off |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -73,7 +146,7 @@ run once, with round 1's "on".
 
 (DuckDB column is its best of the two "on" runs.)
 
-## What it says
+### What it says
 
 - No switch is a clean, large, answer-preserving win that the load does not explain. The ones that
   look biggest (Q17 to Q20, all-off 35-45% under "on") are also where "on" ran at load 27-38,

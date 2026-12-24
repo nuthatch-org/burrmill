@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    Array, ArrayRef, AsArray, Int8Builder, Int64Builder, ListBuilder, StringBuilder,
+    Array, ArrayAccessor, ArrayRef, AsArray, Int8Builder, Int64Array, Int64Builder, ListBuilder,
+    StringArray, StringBuilder,
 };
 use arrow::compute::cast;
 use arrow::datatypes::{DataType, Field, TimeUnit};
@@ -1912,42 +1913,80 @@ impl ScalarUDFImpl for Sign {
 /// `substr` / `substring` as DuckDB counts it. A negative start counts back from the end, a start
 /// short of the first character shortens a written length, and a negative length runs backwards.
 /// Arrow's substr does none of those: `substr('10', -3, 2)` came back empty.
-fn duck_substr(s: &str, mut start: i64, len: Option<i64>) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let n = chars.len() as i64;
+/// A slice of `s`, not a copy: one for every row of a filter was 4x DataFusion's `substr` on
+/// TPC-H Q22 (#384).
+fn duck_substr(s: &str, mut start: i64, len: Option<i64>) -> &str {
+    let ascii = s.is_ascii();
+    let n = if ascii { s.len() } else { s.chars().count() } as i64;
     if start < 0 {
         start = n + start + 1;
     }
-    let Some(mut len) = len else {
-        if start < 1 {
-            start = 1;
+    // The characters `from..to`, counted from zero.
+    let (from, to) = match len {
+        None => (start.max(1) - 1, n),
+        Some(mut len) => {
+            if start < 1 {
+                len = len.saturating_sub(1i64.saturating_sub(start));
+                start = 1;
+            }
+            if len < 0 {
+                (start.saturating_add(len).max(1) - 1, (start - 1).min(n))
+            } else {
+                (start - 1, (start - 1).saturating_add(len).min(n))
+            }
         }
-        if start > n {
-            return String::new();
-        }
-        return chars[(start as usize) - 1..].iter().collect();
     };
-    if start < 1 {
-        len = len.saturating_sub(1i64.saturating_sub(start));
-        start = 1;
+    if from >= to {
+        return "";
     }
-    if len < 0 {
-        let end = start;
-        let begin = (start.saturating_add(len)).max(1);
-        if end <= begin || begin > n {
-            return String::new();
+    let (from, to) = (from as usize, to as usize);
+    if ascii {
+        return &s[from..to];
+    }
+    let mut at = s.char_indices().map(|(i, _)| i).chain([s.len()]);
+    let begin = at.nth(from).unwrap_or(s.len());
+    let end = at.nth(to - from - 1).unwrap_or(s.len());
+    &s[begin..end]
+}
+
+/// [`duck_substr`] of every row, NULL where any argument is.
+fn substr_column<'a>(
+    s: impl ArrayAccessor<Item = &'a str>,
+    start: &Int64Array,
+    len: Option<&Int64Array>,
+) -> Result<StringArray> {
+    // DuckDB keeps both within 32 bits, so its length arithmetic cannot overflow 64.
+    let range = |what: &str, v: i64| {
+        if v > 4_294_967_295 {
+            exec_err!(
+                "Out of Range Error: Substring {what} outside of supported range (> 4294967295)"
+            )
+        } else if v < -4_294_967_296 {
+            exec_err!(
+                "Out of Range Error: Substring {what} outside of supported range (< -4294967296)"
+            )
+        } else {
+            Ok(())
         }
-        let end = end.min(n + 1);
-        return chars[(begin as usize) - 1..(end as usize) - 1]
-            .iter()
-            .collect();
+    };
+    let mut b = StringBuilder::new();
+    for i in 0..s.len() {
+        if !start.is_null(i) {
+            range("offset", start.value(i))?;
+        }
+        if let Some(len) = len
+            && !len.is_null(i)
+        {
+            range("length", len.value(i))?;
+        }
+        if s.is_null(i) || start.is_null(i) || len.is_some_and(|l| l.is_null(i)) {
+            b.append_null();
+        } else {
+            let len = len.map(|l| l.value(i));
+            b.append_value(duck_substr(s.value(i), start.value(i), len));
+        }
     }
-    if len == 0 || start > n {
-        return String::new();
-    }
-    let from = (start as usize) - 1;
-    let take = (len as usize).min(chars.len() - from);
-    chars[from..from + take].iter().collect()
+    Ok(b.finish())
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -1986,51 +2025,18 @@ impl ScalarUDFImpl for Substr {
             .iter()
             .all(|a| matches!(a, ColumnarValue::Scalar(_)));
         let arrays = ColumnarValue::values_to_arrays(&args.args)?;
-        let s = cast(&arrays[0], &DataType::Utf8)?;
-        let s = s.as_string::<i32>();
         let start = arrays[1].as_primitive::<arrow::datatypes::Int64Type>();
         let len = arrays
             .get(2)
             .map(|a| a.as_primitive::<arrow::datatypes::Int64Type>());
-        // DuckDB keeps both within 32 bits, so its length arithmetic cannot overflow 64.
-        let range = |what: &str, v: i64| {
-            if v > 4_294_967_295 {
-                exec_err!(
-                    "Out of Range Error: Substring {what} outside of supported range (> 4294967295)"
-                )
-            } else if v < -4_294_967_296 {
-                exec_err!(
-                    "Out of Range Error: Substring {what} outside of supported range (< -4294967296)"
-                )
-            } else {
-                Ok(())
-            }
+        // A scan's strings are views; reading them as they are saves a copy of the column.
+        let out = if arrays[0].data_type() == &DataType::Utf8View {
+            substr_column(arrays[0].as_string_view(), start, len)?
+        } else {
+            let s = cast(&arrays[0], &DataType::Utf8)?;
+            substr_column(s.as_string::<i32>(), start, len)?
         };
-        let mut b = StringBuilder::new();
-        for i in 0..s.len() {
-            if !start.is_null(i) {
-                range("offset", start.value(i))?;
-            }
-            if let Some(len) = len
-                && !len.is_null(i)
-            {
-                range("length", len.value(i))?;
-            }
-            let Some(len) = len else {
-                if s.is_null(i) || start.is_null(i) {
-                    b.append_null();
-                } else {
-                    b.append_value(duck_substr(s.value(i), start.value(i), None));
-                }
-                continue;
-            };
-            if s.is_null(i) || start.is_null(i) || len.is_null(i) {
-                b.append_null();
-            } else {
-                b.append_value(duck_substr(s.value(i), start.value(i), Some(len.value(i))));
-            }
-        }
-        scalar_out(scalar, Arc::new(b.finish()))
+        scalar_out(scalar, Arc::new(out))
     }
 }
 
@@ -2303,5 +2309,72 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    /// `duck_substr` counts characters as copying them out one by one does.
+    #[test]
+    fn substr_slices_what_a_copy_of_the_characters_holds() {
+        fn copied(s: &str, mut start: i64, len: Option<i64>) -> String {
+            let chars: Vec<char> = s.chars().collect();
+            let n = chars.len() as i64;
+            if start < 0 {
+                start = n + start + 1;
+            }
+            let Some(mut len) = len else {
+                let from = (start.max(1) - 1).min(n) as usize;
+                return chars[from..].iter().collect();
+            };
+            if start < 1 {
+                len = len.saturating_sub(1i64.saturating_sub(start));
+                start = 1;
+            }
+            let (from, to) = if len < 0 {
+                (start.saturating_add(len).max(1), start.min(n + 1))
+            } else {
+                (start, start.saturating_add(len).min(n + 1))
+            };
+            if from >= to {
+                return String::new();
+            }
+            chars[from as usize - 1..to as usize - 1].iter().collect()
+        }
+
+        let ends = [-4_294_967_296, 4_294_967_295];
+        let counts: Vec<i64> = (-9..=9).chain(ends).collect();
+        for s in [
+            "",
+            "a",
+            "abcdef",
+            "h\u{e9}llo",
+            "\u{65e5}\u{672c}x\u{1f600}",
+            "e\u{301}",
+        ] {
+            for &start in &counts {
+                for len in counts.iter().map(|&l| Some(l)).chain([None]) {
+                    assert_eq!(
+                        duck_substr(s, start, len),
+                        copied(s, start, len),
+                        "substr({s:?}, {start}, {len:?})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn substr_reads_views_as_it_reads_strings() {
+        let text = [
+            Some("13-415-5550100 and past a view's twelve bytes"),
+            None,
+            Some("ab"),
+        ];
+        let start = Int64Array::from(vec![1, 1, 2]);
+        let len = Int64Array::from(vec![Some(2), Some(2), None]);
+        let want = StringArray::from(vec![Some("13"), None, None]);
+        let strings = StringArray::from(text.to_vec());
+        let views = arrow::array::StringViewArray::from(text.to_vec());
+        assert_eq!(substr_column(&strings, &start, Some(&len)).unwrap(), want);
+        assert_eq!(substr_column(&views, &start, Some(&len)).unwrap(), want);
+        assert_eq!(substr_column(&views, &start, None).unwrap().value(2), "b");
     }
 }
