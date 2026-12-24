@@ -63,8 +63,8 @@ The CLI has since gained `--spill`; [the six memory refusals](#the-six-memory-re
 Measured on 2026-12-24 with `burrmill q --spill DIR --threads 8 --memory 2147483648` (a build
 of the commit that added the flag) against DuckDB 2.0.1 at `threads=8`, `memory_limit='2GiB'` and
 a `temp_directory` on the same disk, over the same hits.parquet and SQL as above. All six
-answered, none failed in 36 Burrmill runs each timed or warm-up, and every run left the spill
-directory empty. Burrmill still takes longer on all six.
+answered, none of 66 Burrmill runs failed (timed, warm-up, `EXPLAIN ANALYZE` and an earlier
+round), and each left the spill directory empty. Burrmill still takes longer on all six.
 
 Times are seconds over five warm runs, the engines alternating run by run, after one warm-up.
 The same host was loaded (one-minute load 24 to 38), and single runs swung up to 5x, so read
