@@ -18,7 +18,7 @@ use datafusion_common::tree_node::{Transformed, TreeNode};
 use datafusion_common::{DFSchema, Result, plan_err};
 use datafusion_expr::expr::ScalarFunction;
 use datafusion_expr::{
-    Cast, ColumnarValue, Expr, ExprSchemable, LogicalPlan, Operator, ReturnFieldArgs,
+    Cast, ColumnarValue, Distinct, Expr, ExprSchemable, LogicalPlan, Operator, ReturnFieldArgs,
     ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, TryCast, Volatility,
 };
 use datafusion_optimizer::analyzer::AnalyzerRule;
@@ -35,8 +35,8 @@ impl Default for OpaqueCasts {
     }
 }
 
-/// The identity a kept cast is read through: the cast's own type, nullability, metadata and column
-/// name, so the plan above it is typed and named as before.
+/// The identity a kept cast is read through: the cast's own type, nullability and metadata, so the
+/// plan above it is typed as before.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct KeptCast(Signature);
 
@@ -46,13 +46,6 @@ impl ScalarUDFImpl for KeptCast {
     }
     fn signature(&self) -> &Signature {
         &self.0
-    }
-    // As a cast is named: `DISTINCT ON` matches its `ORDER BY` to its keys by name.
-    fn schema_name(&self, args: &[Expr]) -> Result<String> {
-        match args {
-            [arg] => Ok(arg.schema_name().to_string()),
-            _ => plan_err!("burrmill_kept_cast takes one argument"),
-        }
     }
     fn return_type(&self, args: &[DataType]) -> Result<DataType> {
         match args {
@@ -83,9 +76,16 @@ impl AnalyzerRule for OpaqueCasts {
                 p,
                 LogicalPlan::Projection(_) | LogicalPlan::Aggregate(_) | LogicalPlan::Window(_)
             );
+            // DataFusion matches the `ORDER BY` of a `DISTINCT ON` to a key that is a cast, not
+            // to one that is a kept cast. A key is not compared, and no filter reaches it.
+            let keys = matches!(p, LogicalPlan::Distinct(Distinct::On(_)));
             let t = p.map_expressions(|e| {
                 super::dag::keeping_name(e, names_matter, |e| {
-                    e.transform_up(|x| self.wrap(x, &schema))
+                    let mut t = e.transform_up(|x| self.wrap(x, &schema))?;
+                    if keys {
+                        self.bare(&mut t.data);
+                    }
+                    Ok(t)
                 })
             })?;
             if t.transformed {
@@ -100,9 +100,12 @@ impl AnalyzerRule for OpaqueCasts {
 
 impl OpaqueCasts {
     fn wrap(&self, e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
+        // One side of the outer query, the other of this one's columns.
         if let Expr::BinaryExpr(b) = &e
             && b.op == Operator::Eq
             && b.left.contains_outer() != b.right.contains_outer()
+            && (b.left.contains_outer() || b.left.any_column_refs())
+            && (b.right.contains_outer() || b.right.any_column_refs())
         {
             return Ok(self.bare_beside_outer(e));
         }
@@ -121,27 +124,31 @@ impl OpaqueCasts {
     }
 
     /// A subquery is decorrelated only where its side of an equality with the outer query is a
-    /// column or a cast of one. Neither side is a constant, so both casts stay bare.
+    /// column or a cast of one. Neither side is a constant here, so both casts stay bare.
     fn bare_beside_outer(&self, e: Expr) -> Transformed<Expr> {
         let Expr::BinaryExpr(mut b) = e else {
             return Transformed::no(e);
         };
-        let mut changed = false;
-        for side in [&mut b.left, &mut b.right] {
-            if let Expr::ScalarFunction(f) = side.as_mut()
-                && f.func == self.0
-                && let Some(cast) = f.args.pop()
-            {
-                **side = cast;
-                changed = true;
-            }
-        }
+        let left = self.bare(&mut b.left);
+        let right = self.bare(&mut b.right);
         let e = Expr::BinaryExpr(b);
-        if changed {
+        if left || right {
             Transformed::yes(e)
         } else {
             Transformed::no(e)
         }
+    }
+
+    /// The cast itself where `e` is a kept cast, and whether it was.
+    fn bare(&self, e: &mut Expr) -> bool {
+        if let Expr::ScalarFunction(f) = e
+            && f.func == self.0
+            && let Some(cast) = f.args.pop()
+        {
+            *e = cast;
+            return true;
+        }
+        false
     }
 }
 

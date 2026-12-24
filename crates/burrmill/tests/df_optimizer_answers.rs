@@ -227,8 +227,8 @@ fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
     }
 }
 
-/// Both planned before casts were kept: a cast's name is its argument's, and a subquery is
-/// decorrelated past a cast of a column only.
+/// Each planned before casts were kept: `DISTINCT ON` matches a key that is a cast, a subquery
+/// is decorrelated past a cast of a column only, and a join key is a column beside its input's.
 #[test]
 fn a_kept_cast_still_plans_where_a_cast_did() {
     let dir = tempfile::tempdir().unwrap();
@@ -240,4 +240,11 @@ fn a_kept_cast_still_plans_where_a_cast_did() {
                               WHERE CAST(b.d AS INTEGER) = CAST(a.d AS INTEGER)) \
                       FROM t AS a ORDER BY a.d";
     assert_eq!(column(&e, correlated), [json!(1), json!(1)]);
+    let joined = "SELECT count(*) FROM t AS a JOIN t AS b \
+                  ON TRY_CAST(a.d AS INTEGER) = TRY_CAST(b.d AS INTEGER)";
+    assert_eq!(column(&e, joined), [json!(2)]);
+    // An outer column beside a constant is still compared as cast.
+    let outer = "SELECT count(*) FROM t AS a WHERE EXISTS \
+                 (SELECT 1 FROM t AS b WHERE b.x = a.x AND CAST(a.d AS DECIMAL(10,2)) = 3.13)";
+    assert_eq!(column(&e, outer), [json!(1)]);
 }
