@@ -573,6 +573,9 @@ fn a_wide_top_k_reads_the_other_columns_for_its_rows_alone() {
         assert_eq!(answer(&e, &sql), rows(&ids), "{sql}");
     }
     // Too few columns are left unread for two passes to pay.
-    let narrow = answer(&e, "EXPLAIN SELECT id, c0 FROM wide WHERE s = 's1' ORDER BY t LIMIT 3");
+    let narrow = answer(
+        &e,
+        "EXPLAIN SELECT id, c0 FROM wide WHERE s = 's1' ORDER BY t LIMIT 3",
+    );
     assert!(!narrow.concat().contains("LateRowsExec"), "{narrow:?}");
 }

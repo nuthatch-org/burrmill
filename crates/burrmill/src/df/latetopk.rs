@@ -84,7 +84,10 @@ impl PhysicalOptimizerRule for LateTopK {
                 let Some(input) = late(sort.input(), k, order, Vec::new())? else {
                     return Ok(Transformed::no(p));
                 };
-                Ok(Transformed::yes(replace_children_if_necessary(p, vec![input])?))
+                Ok(Transformed::yes(replace_children_if_necessary(
+                    p,
+                    vec![input],
+                )?))
             })?
             .data)
     }
@@ -144,7 +147,10 @@ fn late(
         return Ok(LateRowsExec::try_new(node, k, order, filters)?.map(|e| Arc::new(e) as _));
     };
     match late(input, k, order, filters)? {
-        Some(new) => Ok(Some(replace_children_if_necessary(Arc::clone(node), vec![new])?)),
+        Some(new) => Ok(Some(replace_children_if_necessary(
+            Arc::clone(node),
+            vec![new],
+        )?)),
         None => Ok(None),
     }
 }
