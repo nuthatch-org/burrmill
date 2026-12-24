@@ -226,7 +226,7 @@ impl<'e> Shell<'e> {
                 Ok(None)
             }
             Err(e) => {
-                self.fail(&e.to_string())?;
+                self.fail(&crate::spill_hint(e.to_string()))?;
                 Ok(None)
             }
         }
@@ -439,17 +439,20 @@ fn bytes(n: usize) -> String {
 pub fn banner(budget: &Budget) -> String {
     let threads = budget.threads;
     format!(
-        "burrmill: a {} session: {}.\nbudget: {} of memory, {threads} thread{}{}.\n\
+        "burrmill: a {} session: {}.\nbudget: {} of memory, {threads} thread{}, {}.\n\
          .help for help, .quit or Ctrl-D to leave.",
         TRUST.label(),
         TRUST.means(),
         bytes(budget.memory_bytes),
         if threads == 1 { "" } else { "s" },
-        if budget.spill.is_none() {
-            ", no spill"
-        } else {
-            ""
-        },
+        budget.spill.as_ref().map_or_else(
+            || "no spill".to_string(),
+            |(dir, cap)| format!(
+                "spill to {} up to {}",
+                dir.display(),
+                bytes(usize::try_from(*cap).unwrap_or(usize::MAX))
+            ),
+        ),
     )
 }
 
