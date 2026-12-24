@@ -1,0 +1,1 @@
+- `burrmill q`, `verify` and the shell take `--spill DIR` and `--spill-cap BYTES` (32 GiB unless set), so a statement past `--memory` can be answered by operators that spill; without `--spill` it is still refused, and the refusal now names the flag (#385)
