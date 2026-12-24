@@ -309,6 +309,9 @@ impl LateRowsExec {
             .with_statistics(unknown)
             .with_output_ordering(Vec::new())
             .with_file_groups(one_each(&files))
+            // Otherwise sibling partitions take files from one queue, and a row's partition
+            // would not name its file.
+            .with_preserve_order(true)
             .with_projection_indices(Some(projection))?
             .build();
         let keys: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(keys);

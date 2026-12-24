@@ -570,7 +570,12 @@ fn a_wide_top_k_reads_the_other_columns_for_its_rows_alone() {
             plan.push_str(&line);
         }
         assert!(plan.contains("LateRowsExec"), "{sql}\n{plan}");
-        assert_eq!(answer(&e, &sql), rows(&ids), "{sql}");
+        // Again and again: which file a partition of the first pass reads must not depend on
+        // which partition the runtime polls first.
+        let expected = rows(&ids);
+        for _ in 0..20 {
+            assert_eq!(answer(&e, &sql), expected, "{sql}");
+        }
     }
     // Too few columns are left unread for two passes to pay.
     let narrow = answer(
