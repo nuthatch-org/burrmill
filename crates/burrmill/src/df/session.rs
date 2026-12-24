@@ -475,7 +475,8 @@ impl MiniSession {
             // A projection is not a pool consumer, so a batch exists whole before the caller
             // caps the answer (#1650). 8,192 is DataFusion's own batch; 2,048 was DuckDB's
             // vector and is no longer the aim. A scan cuts its own batch below this to fit the
-            // columns it reads (`batchrows`). The pool charges a batch for the bytes it holds, so
+            // columns it reads (`batchrows`), and a projection of built values is evaluated in
+            // slices that fit (`widecells`). The pool charges a batch for the bytes it holds, so
             // a statement still stops at the budget.
             config = config.with_batch_size(super::batchrows::session_rows());
         }
@@ -928,6 +929,11 @@ impl MiniSession {
                 // Last of the rewrites, so no rule after it meets an operator it does not know.
                 Arc::new(super::unionorder::UnionOrder),
             ])
+            // Under a budget a projection of built values hands them on in batches that fit it.
+            .chain(budget.is_some().then(|| {
+                Arc::new(super::widecells::WideCells)
+                    as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+            }))
             // A tab cannot spawn the task each partition would be coalesced on.
             .chain(cfg!(target_arch = "wasm32").then(|| {
                 Arc::new(super::sequential::Sequential)

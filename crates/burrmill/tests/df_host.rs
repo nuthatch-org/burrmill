@@ -1587,3 +1587,95 @@ fn a_value_past_its_own_limit_keeps_its_sentence() {
         "{said}"
     );
 }
+
+/// nuthatch #1650, burrmill #518: a projection is not a pool consumer, so 8,192 cells of 100 kB are
+/// one 781 MiB batch before the caller can cap the answer, and a 448 MiB pool refuses it. The byte
+/// guard evaluates the projection a slice at a time.
+#[test]
+fn wide_cells_stay_inside_the_budget() {
+    let engine = Engine::open_empty_budgeted(burrmill::Budget {
+        memory_bytes: 448 << 20,
+        threads: 2,
+        spill: None,
+    })
+    .unwrap();
+    let (mut rows, mut largest) = (0, 0);
+    engine
+        .sql_for_each("SELECT repeat('A', 100000) FROM range(8192)", |b| {
+            rows += b.num_rows();
+            largest = largest.max(b.get_array_memory_size());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rows, 8192);
+    assert!(largest <= 32 << 20, "a batch of {largest} bytes");
+}
+
+/// Narrow values after wide ones, and wide after narrow, in one column: every row answers, in order.
+#[test]
+fn rows_that_widen_part_way_still_answer_in_order() {
+    let engine = Engine::open_empty_budgeted(burrmill::Budget {
+        memory_bytes: 128 << 20,
+        threads: 1,
+        spill: None,
+    })
+    .unwrap();
+    let mut seen = Vec::new();
+    engine
+        .sql_for_each(
+            "SELECT range, repeat('A', CASE WHEN range < 20000 THEN 1 ELSE 50000 END) AS v \
+             FROM range(24000)",
+            |b| {
+                let ids = b
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<arrow::array::Int64Array>()
+                    .unwrap();
+                seen.extend(ids.values().iter().copied());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(seen, (0..24000).collect::<Vec<_>>());
+}
+
+/// The same guard for cells a segment already holds: the scan's batch is sized from the bytes the
+/// footer gives the column, not from the 28 a string's type suggests.
+#[test]
+fn a_scan_of_wide_stored_cells_reads_fewer_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wide = "x".repeat(64 << 10);
+    let data: Vec<(u64, &str, &str)> = (0..2048).map(|n| (n, wide.as_str(), "1")).collect();
+    let seg = segment(tmp.path(), 1, &data);
+    let mut engine = Engine::open_empty_budgeted(Budget {
+        memory_bytes: 64 << 20,
+        threads: 1,
+        spill: None,
+    })
+    .unwrap();
+    engine
+        .register_facts("t", &declared(), vec![seg], &[], (None, None))
+        .unwrap();
+    let (mut rows, mut most) = (0, 0);
+    engine
+        .sql_for_each("SELECT who FROM t", |b| {
+            rows += b.num_rows();
+            most = most.max(b.num_rows());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rows, 2048);
+    assert!(most <= 256, "a batch of {most} cells of 64 kB");
+
+    // And what is built from them: 256 cells of 256 kB would be the whole budget.
+    let (mut rows, mut largest) = (0, 0);
+    engine
+        .sql_for_each("SELECT repeat(who, 4) FROM t", |b| {
+            rows += b.num_rows();
+            largest = largest.max(b.get_array_memory_size());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rows, 2048);
+    assert!(largest <= 8 << 20, "a batch of {largest} bytes");
+}

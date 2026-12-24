@@ -133,6 +133,7 @@ mod transitivekeys;
 mod unionorder;
 mod usingjoins;
 mod wide;
+mod widecells;
 
 mod fusedpartial;
 #[path = "generated/physical_planner.rs"]
@@ -1250,6 +1251,7 @@ fn scans(p: &Arc<dyn datafusion_physical_plan::ExecutionPlan>) -> Result<u64> {
         ),
         "OwnedSignedFoldExec" => 1,
         "ProjectionExec"
+        | "WideProjectionExec"
         | "FilterExec"
         | "ProgressiveFilterExec"
         | "HashJoinExec"

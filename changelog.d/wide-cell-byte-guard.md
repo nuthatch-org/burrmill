@@ -1,0 +1,1 @@
+- Under a memory budget, a projection that builds wide values hands them on in batches sized in bytes, and a scan of cells the Parquet footer shows to average over 1 KiB reads fewer rows: 8,192 cells of 100 kB were one 781 MiB batch, refused by a 448 MiB pool (#518)
