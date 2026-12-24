@@ -8,11 +8,12 @@ body, with the reason.
 
 - `yatr` 1.5.0 (the version in `.github/workflows/ci.yml`), `cargo-deny`, the toolchain in
   `rust-toolchain.toml`, `jq`, and network access.
-- wasm32 compiles C (`zstd-sys`). If `clang` is not on `PATH`, point at one, for example:
+- wasm32 compiles C (`zstd-sys`), and `demo/build.sh` looks for `clang` on `PATH` (setting
+  `CC_wasm32_unknown_unknown` does not satisfy it). Where LLVM is installed under a version, for
+  example:
 
   ```sh
-  export CC_wasm32_unknown_unknown=clang-18
-  export AR_wasm32_unknown_unknown=/usr/lib/llvm-18/bin/llvm-ar
+  export PATH=/usr/lib/llvm-18/bin:$PATH
   ```
 
 - `engine-size`, `demo-build` and `sqllogictest` read `./target`. If `CARGO_TARGET_DIR` is set,
@@ -37,8 +38,8 @@ Expect exit 0 and a list of tasks. Use it with the table in step 3.
 yatr run --agent ci
 ```
 
-Expect exit 0, a line starting `ok` for each task and no `FAIL` or `skip` line. An unchanged task
-restored from cache is a pass. Allow half an hour or more on a cold or busy machine.
+Expect exit 0, a line starting `ok` for each task, a last line starting `OK:` and no `FAIL` or `skip`
+line. `ok <task> (cached)`, an unchanged task restored from cache, is a pass. Allow half an hour or more on a cold or busy machine.
 
 On `FAIL`, read `.yatr/logs/<task>.log`, fix the cause, rerun that task
 (`yatr run --agent <task>`), then run `ci` again: a failure cancels the tasks that had not finished.
@@ -94,7 +95,7 @@ serves on port 18747, which must be free.
 
 ```sh
 cargo build --locked -p burrmill-cli
-BURRMILL=target/debug/burrmill sh scripts/quickstart.sh
+BURRMILL="$PWD/target/debug/burrmill" sh scripts/quickstart.sh
 d=$(mktemp -d) && BURRMILL_INSTALL_DIR="$d" sh install.sh && BURRMILL="$d/burrmill" sh scripts/quickstart.sh
 ```
 
