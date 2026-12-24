@@ -1,0 +1,1 @@
+- Fixed a wrong answer when two reads of a Parquet table shared a decode and only some partitions were kept: the partitions read from the files took other partitions' files too, so rows were read twice (#435)
