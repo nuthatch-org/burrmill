@@ -1,0 +1,117 @@
+namespace bkernel;
+
+/// TPC-H Q6: the filtered sum of price times discount.
+pub fn q6(d: [u8], t: Table, mut out: std.bytes.Bytes) fails { Bad } {
+    let ship = t.typed("l_shipdate", 2)?
+    let disc = t.typed("l_discount", 1)?
+    let qty = t.typed("l_quantity", 1)?
+    let price = t.typed("l_extendedprice", 1)?
+    let total = Sum {}
+    for i in 0..t.rows {
+        if !valid(d, ship, i) || !valid(d, disc, i) || !valid(d, qty, i) { continue }
+        let s = get_date(d, ship, i)
+        let dc = get_i64(d, disc, i)
+        if s >= 8766 && s < 9131 && dc >= 5 && dc <= 7 && get_i64(d, qty, i) < 2400 && valid(d, price, i) {
+            add(mut total, mul(get_i64(d, price, i), dc)?)
+        }
+    }
+    out.push_str("revenue\n")
+    push_sum(mut out, total)
+    out.push_str("\n")
+}
+
+@derive(Copy)
+pub struct Group { key: u64 = 0, rows: u64 = 0, qty: Sum, price: Sum, disc_price: Sum, charge: Sum, disc: Sum }
+
+fn push_key(mut out: std.bytes.Bytes, k: u64) {
+    if k == 256 { push_null(mut out) } else { hex_byte(mut out, k.to_u8()) }
+}
+
+/// DuckDB 2.0.1 answers Q1's three averages two ways, and the kernel follows it. Where the query
+/// also has `sum(x)`, the average is that sum as a double over the count; `avg(discount)` has no
+/// sum beside it and is the sum over the count times the scale.
+fn push_avg(mut out: std.bytes.Bytes, s: Sum, has_sum: bool) fails { Bad } {
+    if s.n == 0 {
+        push_null(mut out)
+    } else {
+        let x = to_f64(s)?
+        let n = s.n.to_f64()
+        push_f64(mut out, if has_sum { x / 100.0 / n } else { x / (n * 100.0) })
+    }
+}
+
+/// TPC-H Q1: grouped sums and averages. Groups live in a slot per (flag, status); 256 is NULL.
+pub fn q1(d: [u8], t: Table, mut out: std.bytes.Bytes) fails { Bad } {
+    let ship = t.typed("l_shipdate", 2)?
+    let flag = t.typed("l_returnflag", 5)?
+    let status = t.typed("l_linestatus", 5)?
+    let qty = t.typed("l_quantity", 1)?
+    let price = t.typed("l_extendedprice", 1)?
+    let disc = t.typed("l_discount", 1)?
+    let tax = t.typed("l_tax", 1)?
+    let slot: Vec<u32> = Vec.with_capacity(66049)
+    for _ in 0..66049u64 { slot.push(0u32) }
+    let groups: Vec<Group> = Vec.with_capacity(8)
+    for i in 0..t.rows {
+        if !valid(d, ship, i) || get_date(d, ship, i) > 10471 { continue }
+        let f: u64 = if valid(d, flag, i) { d[flag.data_at + i].to_u64() } else { 256 }
+        let s: u64 = if valid(d, status, i) { d[status.data_at + i].to_u64() } else { 256 }
+        let key = f * 257 + s
+        if slot[key] == 0 {
+            groups.push(Group { key: key, qty: Sum {}, price: Sum {}, disc_price: Sum {}, charge: Sum {}, disc: Sum {} })
+            slot[key] = groups.len().to_u32()
+        }
+        let g = slot[key].to_u64() - 1
+        groups[g].rows = groups[g].rows + 1
+        let q = valid(d, qty, i)
+        let p = valid(d, price, i)
+        let dv = valid(d, disc, i)
+        let tv = valid(d, tax, i)
+        if q { add(mut groups[g].qty, get_i64(d, qty, i)) }
+        if p { add(mut groups[g].price, get_i64(d, price, i)) }
+        if dv { add(mut groups[g].disc, get_i64(d, disc, i)) }
+        if p && dv {
+            let dp = mul(get_i64(d, price, i), less(100, get_i64(d, disc, i))?)?
+            add(mut groups[g].disc_price, dp)
+            if tv {
+                add(mut groups[g].charge, mul(dp, more(100, get_i64(d, tax, i))?)?)
+            }
+        }
+    }
+    out.push_str("returnflag,linestatus,sum_qty,sum_base_price,sum_disc_price,sum_charge,avg_qty,avg_price,avg_disc,count_order\n")
+    for key in 0..66049u64 {
+        if slot[key] == 0 { continue }
+        let g = groups[slot[key].to_u64() - 1]
+        push_key(mut out, key / 257)
+        out.push_str(",")
+        push_key(mut out, key % 257)
+        out.push_str(",")
+        push_sum(mut out, g.qty)
+        out.push_str(",")
+        push_sum(mut out, g.price)
+        out.push_str(",")
+        push_sum(mut out, g.disc_price)
+        out.push_str(",")
+        push_sum(mut out, g.charge)
+        out.push_str(",")
+        push_avg(mut out, g.qty, true)?
+        out.push_str(",")
+        push_avg(mut out, g.price, true)?
+        out.push_str(",")
+        push_avg(mut out, g.disc, false)?
+        out.push_str(",")
+        out.push_u64(g.rows)
+        out.push_str("\n")
+    }
+}
+
+/// `a - b` and `a + b` for `a == 100`, refused where they would wrap.
+fn less(a: i64, b: i64) -> i64 fails { Bad } {
+    if b < -1_000_000_000_000_000_000 { fail bad("overflow in DECIMAL subtraction") }
+    a - b
+}
+
+fn more(a: i64, b: i64) -> i64 fails { Bad } {
+    if b > 1_000_000_000_000_000_000 { fail bad("overflow in DECIMAL addition") }
+    a + b
+}

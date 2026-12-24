@@ -1,0 +1,37 @@
+Correctness first.
+DuckDB differential: 627/627 passed; property/fuzz: 10000/10000 passed; damaged input: 1116/1116 refused cleanly
+
+TPC-H SF10 lineitem, 10 runs each, 13th Gen Intel(R) Core(TM) i9-13980HX, 32 CPUs, load 9.7 before, 8.6 after
+RSS below 19 MiB is the harness's own floor.
+
+Q6  answer sha256 d644cf8b3157b841 (1 rows)
+engine                 thr     cold ms med (min-max)     warm ms med (min-max)  RSS MiB  exact vs DuckDB
+blood kernel             1          3778 (2071-5544)          1651 (1327-2633)     1603  yes
+rust twin                1          3930 (2002-4876)          1628 (1474-2715)     1603  yes
+duckdb parquet t1        1           1304 (840-2612)           1161 (941-2018)      214  yes
+duckdb native t1         1          1574 (1372-2616)            732 (574-1105)      592  yes
+burrmill parquet t1      1          3525 (2580-4894)          2068 (1770-2987)       81  yes
+duckdb parquet t8        8             719 (687-795)             262 (230-453)      308  yes
+duckdb native t8         8             439 (326-611)             187 (142-468)      563  yes
+burrmill parquet t8      8             792 (678-971)             368 (277-661)      123  yes
+kernel only, data already in memory, 1 thread (median ms, min-max):
+  blood kernel         403.1 (341.8-817.2)  allocations in kernel 2, 104 bytes; load+verify 1235
+  rust twin            361.9 (296.0-533.5)  allocations in kernel 2, 54 bytes; load+verify 1241
+  duckdb table         408.5 (280.0-502.0)  allocations not measured
+  burrmill             not measured
+
+Q1  answer sha256 1b642725ff07d444 (4 rows)
+engine                 thr     cold ms med (min-max)     warm ms med (min-max)  RSS MiB  exact vs DuckDB
+blood kernel             1          5347 (3239-7536)          2786 (2641-3393)     4097  yes
+rust twin                1          4417 (2242-4955)          1798 (1753-2226)     2176  yes
+duckdb parquet t1        1          2174 (2072-3185)          2263 (2140-2671)      668  yes
+duckdb native t1         1          1836 (1531-2242)          1110 (1026-1368)      595  NO, 1 values differ
+burrmill parquet t1      1          5339 (4814-7001)          4171 (3891-4501)       82  yes
+duckdb parquet t8        8             741 (693-773)             477 (452-503)      779  yes
+duckdb native t8         8             440 (348-568)             224 (209-260)      566  NO, 1 values differ
+burrmill parquet t8      8            924 (792-1189)             629 (579-743)      124  yes
+kernel only, data already in memory, 1 thread (median ms, min-max):
+  blood kernel         737.1 (690.3-914.9)  allocations in kernel 22, 268212 bytes; load+verify 2041
+  rust twin            537.5 (515.5-876.7)  allocations in kernel 62, 268746 bytes; load+verify 1178
+  duckdb table         1727.5 (1681.0-1886.0)  allocations not measured
+  burrmill             not measured

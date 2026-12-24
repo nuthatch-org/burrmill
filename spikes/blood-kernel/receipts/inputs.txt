@@ -1,0 +1,40 @@
+# TPC-H lineitem inputs: sha256, rows, file (relative to $HOME/burrmill-orchestra/data/tpch)
+0f8fc41cf3256790556a1b92050603ac699db04f45a216367bbed275ff69ab92  375674  sf1/lineitem/lineitem.10.parquet
+86ecc524ac5e06c74ca611ac96d0bf08ef26e329d1cc25d609e4763ae58b917c  374718  sf1/lineitem/lineitem.11.parquet
+460551ad8560e3a0c51abc876bf7f69aedaa2079a3bee3b9637827bd0f878f7c  375034  sf1/lineitem/lineitem.12.parquet
+116697e2e350a4394bfc9f01acfdbd5c307bbf8c3a17538513cd17c7dcd07607  375401  sf1/lineitem/lineitem.13.parquet
+2327ce258d589a109b90af09937dac072d1720a8859820df7628e910a182a42d  374520  sf1/lineitem/lineitem.14.parquet
+4f7bf76adbe38439428b42c95aaccedc87600e4d932329044cdbb5ad662c07e1  374581  sf1/lineitem/lineitem.15.parquet
+9d6c1580308e4e02385dcd4ecf33346ac78c9ff14d3379885d0ac3ae93c79a38  376249  sf1/lineitem/lineitem.16.parquet
+cba323d79a0cfe8daa51dbd74d502e860cc705a15d2f99097ee0ea68ffb437a1  374738  sf1/lineitem/lineitem.1.parquet
+01de40fe27723ff643f2c720f7a2cd74caa5b6fd95e6bef43ea6a8c943e70cdc  375838  sf1/lineitem/lineitem.2.parquet
+d1073b01c242d6e55a20fae914f8c4e479db816924c03ee3429f4aac1421bbb5  374292  sf1/lineitem/lineitem.3.parquet
+0d386114d1c21825d801f7d2b0984dfd46e844d06b70c275c2d3478c2bb02571  374675  sf1/lineitem/lineitem.4.parquet
+6d8397f9b871ccdf7a2bf332e946070c60d56fa207826b82a12ab4174c70d0c9  375865  sf1/lineitem/lineitem.5.parquet
+5f275cd1e97ce415879e6d735230ba377d36120333da3b4b7dca30c17e835de5  374559  sf1/lineitem/lineitem.6.parquet
+ff821ed36d9e35174a0be9b7546e4a545ae26be5561fa0879fe454e7a20b8a40  374472  sf1/lineitem/lineitem.7.parquet
+a61d5cfadb315e2a93dac4c063cbcdb1a8204db3848f140ab6d55e7622048490  375158  sf1/lineitem/lineitem.8.parquet
+c9b389a2fded3f69dbaf45cd537dd916bc326cb4bb307d1807a700f82520f9cc  375441  sf1/lineitem/lineitem.9.parquet
+sf1 total rows: 6001215
+ae736a183ba67eca1cead112d92a214b48dbdd962cd99586ecdab2d1d77a9452  3749268  sf10/lineitem/lineitem.10.parquet
+a5e40b3a6912fe693bed74469d97ece8a8e61cebbb5c089854a29043dbcc871b  3747293  sf10/lineitem/lineitem.11.parquet
+def23378f31627dcdcc2f6807fa713debfb21c43cd91dda62b899a0e02362c0f  3746639  sf10/lineitem/lineitem.12.parquet
+0c40f3f222129c3e2d4de5add85421b4cf0f081a5afc44e35b57f0449f0eb2e0  3745968  sf10/lineitem/lineitem.13.parquet
+b0e16c2b501262269d27faa0321e673b2432748d236443c64038f65f9fc9f5a8  3750172  sf10/lineitem/lineitem.14.parquet
+5c7bf2b4254c429ca488f31df8279388b41b53870eca3a6737989a9bfb134122  3745436  sf10/lineitem/lineitem.15.parquet
+4ce80c3a879f28a44a2e8c035a89a1944d28efc8b7701dab56568b60991ebd7e  3752864  sf10/lineitem/lineitem.16.parquet
+4fb37aad2a775de82723415acab2a1debc88c8bba85d4886eb83cc1636ef2aed  3750783  sf10/lineitem/lineitem.1.parquet
+ab43efcbed362f1789d4f2927987b4945285659e699a379528a4308c4b3227ae  3748141  sf10/lineitem/lineitem.2.parquet
+a1a4cf983f4b64dabe3f84a2eb71ec21e66aa5786aa4c3bc79b4b7fa188702ac  3749778  sf10/lineitem/lineitem.3.parquet
+a304cb1ed8301de47ef07d5925bd9335612a0a85b499538e17f2fb2474b5f7b2  3747836  sf10/lineitem/lineitem.4.parquet
+3830ab905b7d8463371eaf426fe5b8d48c70db07e150f97502cdb4bc7497d056  3749533  sf10/lineitem/lineitem.5.parquet
+5658c29ff1a0110e4fcfacb45bdbe126c3fb5a9d2de614c95ef65b100c842f21  3749419  sf10/lineitem/lineitem.6.parquet
+50697ac4f7742b081000e47372df1ea7b8872059956f17a45d6e336755ced139  3751399  sf10/lineitem/lineitem.7.parquet
+b50f31d704ce686eafef5504bc37bab14f16b68034b8a818d1e7ab68f474a473  3752815  sf10/lineitem/lineitem.8.parquet
+bd6d61292afb5ad5f2e4a337b3cc1302c80f0de893c67d56d99353f95f70c515  3748708  sf10/lineitem/lineitem.9.parquet
+sf10 total rows: 59986052
+# converted files (relative to $BK_DATA)
+2424bab5caff765090f27dad2fade8757ab2e6f85533075a7005929f8c0f7dd4  sf10/q1.bkc
+067ed261f27e95d24e843bb2d2580a3ed1ac5505ef85c8772ae0fd8afb8bf1b0  sf10/q6.bkc
+983f42b7c289c98772438b2bdc2d0b7e87781705c9cbf4334e9eb0f8a45e397b  sf1/q1.bkc
+b468fc22e1b83d7b2f6bbf0c369a7065e36320a1908127044ce5369290027478  sf1/q6.bkc

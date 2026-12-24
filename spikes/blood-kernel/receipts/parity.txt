@@ -1,0 +1,9 @@
+category 0 TPC-H shaped happy path and predicate boundaries: DuckDB 51/51
+category 1 NULLs: DuckDB 36/36
+category 2 empty, single-row and batch boundaries: DuckDB 99/99
+category 3 high-cardinality and skewed keys: DuckDB 18/18
+category 4 numeric boundaries, NaN, overflow: DuckDB 389/389, both refused 14
+category 5 string edge cases: DuckDB 34/34
+category 6 damaged input: clean refusal 1116/1116
+DuckDB differential: 627/627 passed; property/fuzz: 10000/10000 passed; damaged input: 1116/1116 refused cleanly
+burrmill vs DuckDB on the fixed cases: 523/627
