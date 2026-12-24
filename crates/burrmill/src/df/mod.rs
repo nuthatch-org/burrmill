@@ -35,6 +35,7 @@ mod depth;
 mod dialect;
 mod emptysets;
 mod latest;
+mod latetopk;
 mod literals;
 mod narrow;
 mod nullsub;

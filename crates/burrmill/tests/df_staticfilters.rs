@@ -453,3 +453,134 @@ fn a_havings_groups_filter_is_evaluated_before_a_larger_joins() {
     let on_d = predicate.find("d@").expect("the larger join's filter on d");
     assert!(on_n < on_d, "the groups' filter is not first in {scan}");
 }
+
+/// `wide`: two files of row groups of 1,000. `id` is unique across both, `t` scatters with ties
+/// and a null in every 11th row, `s` is text, and ten more columns make reading `id`, `t` and
+/// `s` alone worth a second pass.
+fn wide(dir: &std::path::Path) -> (Engine, Vec<(i64, Option<i64>, String)>) {
+    let mut e = Engine::open_empty_budgeted(burrmill::Budget {
+        memory_bytes: 256 << 20,
+        threads: 4,
+        spill: None,
+    })
+    .unwrap();
+    let mut fields = vec![
+        Field::new("id", DataType::Int64, false),
+        Field::new("t", DataType::Int64, true),
+        Field::new("s", DataType::Utf8, false),
+    ];
+    fields.extend((0..10).map(|i| Field::new(format!("c{i}"), DataType::Utf8, false)));
+    let schema = Arc::new(Schema::new(fields));
+    let (mut all, mut files) = (Vec::new(), Vec::new());
+    for file in 0..2i64 {
+        let ids: Vec<i64> = (file * 5_000..(file + 1) * 5_000).collect();
+        let t: Vec<Option<i64>> = ids
+            .iter()
+            .map(|i| (i % 11 != 0).then_some(i * 7919 % 1_009))
+            .collect();
+        let s: Vec<String> = ids.iter().map(|i| format!("s{}", i * 31 % 97)).collect();
+        let mut columns: Vec<arrow::array::ArrayRef> = vec![
+            Arc::new(Int64Array::from(ids.clone())),
+            Arc::new(Int64Array::from(t.clone())),
+            Arc::new(StringArray::from_iter_values(&s)),
+        ];
+        columns.extend((0..10).map(|c| {
+            Arc::new(StringArray::from_iter_values(
+                ids.iter().map(|i| format!("c{c}-{i}")),
+            )) as _
+        }));
+        let batch = RecordBatch::try_new(schema.clone(), columns).unwrap();
+        let path = dir.join(format!("wide-{file:064x}.parquet"));
+        let props = parquet::file::properties::WriterProperties::builder()
+            .set_max_row_group_row_count(Some(1_000))
+            .build();
+        let mut w = parquet::arrow::ArrowWriter::try_new(
+            std::fs::File::create(&path).unwrap(),
+            schema.clone(),
+            Some(props),
+        )
+        .unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+        let len = std::fs::metadata(&path).unwrap().len();
+        files.push((path, len));
+        all.extend(ids.into_iter().zip(t).zip(s).map(|((i, t), s)| (i, t, s)));
+    }
+    e.register_facts("wide", &[], files, &[], (None, None))
+        .unwrap();
+    (e, all)
+}
+
+#[test]
+fn a_wide_top_k_reads_the_other_columns_for_its_rows_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, all) = wide(dir.path());
+    // Every column of the rows `ids` name, as a statement that reads them one by one gives them.
+    let rows = |ids: &[i64]| -> Vec<String> {
+        ids.iter()
+            .flat_map(|i| answer(&e, &format!("SELECT * FROM wide WHERE id = {i}")))
+            .collect()
+    };
+    type Keep = fn(&(i64, Option<i64>, String)) -> bool;
+    type By = fn(&(i64, Option<i64>, String)) -> (bool, i64, i64);
+    let cases: [(&str, Keep, By, usize, usize); 5] = [
+        (
+            "WHERE s LIKE '%7%' ORDER BY t, id LIMIT 10",
+            |r| r.2.contains('7'),
+            |r| (r.1.is_none(), r.1.unwrap_or(0), r.0),
+            0,
+            10,
+        ),
+        (
+            "WHERE s <> 's1' ORDER BY t DESC NULLS FIRST, id DESC LIMIT 7",
+            |r| r.2 != "s1",
+            |r| (r.1.is_some(), -r.1.unwrap_or(0), -r.0),
+            0,
+            7,
+        ),
+        (
+            "WHERE t > 500 AND s LIKE 's1%' ORDER BY t % 100, id LIMIT 5 OFFSET 3",
+            |r| r.1.is_some_and(|t| t > 500) && r.2.starts_with("s1"),
+            |r| (false, r.1.unwrap_or(0) % 100, r.0),
+            3,
+            5,
+        ),
+        (
+            "WHERE id >= 4990 AND id < 5010 ORDER BY id DESC LIMIT 1000",
+            |r| (4_990..5_010).contains(&r.0),
+            |r| (false, -r.0, 0),
+            0,
+            1_000,
+        ),
+        (
+            "WHERE s = 'none' ORDER BY t LIMIT 10",
+            |_| false,
+            |_| (false, 0, 0),
+            0,
+            10,
+        ),
+    ];
+    for (clause, keep, by, offset, limit) in cases {
+        let sql = format!("SELECT * FROM wide {clause}");
+        let mut kept: Vec<_> = all.iter().filter(|r| keep(r)).collect();
+        kept.sort_by_key(|r| by(r));
+        let ids: Vec<i64> = kept.iter().skip(offset).take(limit).map(|r| r.0).collect();
+        let mut plan = String::new();
+        for line in answer(&e, &format!("EXPLAIN {sql}")) {
+            plan.push_str(&line);
+        }
+        assert!(plan.contains("LateRowsExec"), "{sql}\n{plan}");
+        // Again and again: which file a partition of the first pass reads must not depend on
+        // which partition the runtime polls first.
+        let expected = rows(&ids);
+        for _ in 0..20 {
+            assert_eq!(answer(&e, &sql), expected, "{sql}");
+        }
+    }
+    // Too few columns are left unread for two passes to pay.
+    let narrow = answer(
+        &e,
+        "EXPLAIN SELECT id, c0 FROM wide WHERE s = 's1' ORDER BY t LIMIT 3",
+    );
+    assert!(!narrow.concat().contains("LateRowsExec"), "{narrow:?}");
+}
