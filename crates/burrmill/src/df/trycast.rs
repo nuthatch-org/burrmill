@@ -18,8 +18,8 @@ use datafusion_common::tree_node::{Transformed, TreeNode};
 use datafusion_common::{DFSchema, Result, plan_err};
 use datafusion_expr::expr::ScalarFunction;
 use datafusion_expr::{
-    Cast, ColumnarValue, Expr, ExprSchemable, LogicalPlan, ReturnFieldArgs, ScalarFunctionArgs,
-    ScalarUDF, ScalarUDFImpl, Signature, TryCast, Volatility,
+    Cast, ColumnarValue, Expr, ExprSchemable, LogicalPlan, Operator, ReturnFieldArgs,
+    ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, TryCast, Volatility,
 };
 use datafusion_optimizer::analyzer::AnalyzerRule;
 
@@ -35,8 +35,8 @@ impl Default for OpaqueCasts {
     }
 }
 
-/// The identity a kept cast is read through: the cast's own type, nullability and metadata, so the
-/// plan above it is typed as before.
+/// The identity a kept cast is read through: the cast's own type, nullability, metadata and column
+/// name, so the plan above it is typed and named as before.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct KeptCast(Signature);
 
@@ -46,6 +46,13 @@ impl ScalarUDFImpl for KeptCast {
     }
     fn signature(&self) -> &Signature {
         &self.0
+    }
+    // As a cast is named: `DISTINCT ON` matches its `ORDER BY` to its keys by name.
+    fn schema_name(&self, args: &[Expr]) -> Result<String> {
+        match args {
+            [arg] => Ok(arg.schema_name().to_string()),
+            _ => plan_err!("burrmill_kept_cast takes one argument"),
+        }
     }
     fn return_type(&self, args: &[DataType]) -> Result<DataType> {
         match args {
@@ -93,6 +100,12 @@ impl AnalyzerRule for OpaqueCasts {
 
 impl OpaqueCasts {
     fn wrap(&self, e: Expr, schema: &DFSchema) -> Result<Transformed<Expr>> {
+        if let Expr::BinaryExpr(b) = &e
+            && b.op == Operator::Eq
+            && b.left.contains_outer() != b.right.contains_outer()
+        {
+            return Ok(self.bare_beside_outer(e));
+        }
         if !is_cast_of_a_value(&e) {
             return Ok(Transformed::no(e));
         }
@@ -105,6 +118,30 @@ impl OpaqueCasts {
         Ok(Transformed::yes(Expr::ScalarFunction(
             ScalarFunction::new_udf(Arc::clone(&self.0), vec![e]),
         )))
+    }
+
+    /// A subquery is decorrelated only where its side of an equality with the outer query is a
+    /// column or a cast of one. Neither side is a constant, so both casts stay bare.
+    fn bare_beside_outer(&self, e: Expr) -> Transformed<Expr> {
+        let Expr::BinaryExpr(mut b) = e else {
+            return Transformed::no(e);
+        };
+        let mut changed = false;
+        for side in [&mut b.left, &mut b.right] {
+            if let Expr::ScalarFunction(f) = side.as_mut()
+                && f.func == self.0
+                && let Some(cast) = f.args.pop()
+            {
+                **side = cast;
+                changed = true;
+            }
+        }
+        let e = Expr::BinaryExpr(b);
+        if changed {
+            Transformed::yes(e)
+        } else {
+            Transformed::no(e)
+        }
     }
 }
 

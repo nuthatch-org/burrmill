@@ -202,8 +202,14 @@ fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
     let at = |frac: &str| format!("TIMESTAMP '2024-01-01 00:00:00{frac}'");
     for (p, expect) in [
         (format!("CAST(ts AS TIMESTAMP(0)) = {}", at(".000001")), 0),
-        (format!("TRY_CAST(ts AS TIMESTAMP(0)) = {}", at(".000001")), 0),
-        (format!("CAST(ts AS TIMESTAMP(0)) IN ({})", at(".000001")), 0),
+        (
+            format!("TRY_CAST(ts AS TIMESTAMP(0)) = {}", at(".000001")),
+            0,
+        ),
+        (
+            format!("CAST(ts AS TIMESTAMP(0)) IN ({})", at(".000001")),
+            0,
+        ),
         (format!("CAST(ts AS TIMESTAMP(0)) >= {}", at(".000001")), 0),
         (format!("CAST(ts AS TIMESTAMP(3)) = {}", at(".0015")), 0),
         (format!("CAST(ts AS TIMESTAMP(0)) = {}", at("")), 2),
@@ -219,4 +225,19 @@ fn a_compared_timestamp_cast_keeps_its_unit_and_zone() {
     ] {
         assert_eq!(count(&p), json!(expect), "{p}");
     }
+}
+
+/// Both planned before casts were kept: a cast's name is its argument's, and a subquery is
+/// decorrelated past a cast of a column only.
+#[test]
+fn a_kept_cast_still_plans_where_a_cast_did() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = overflowing(dir.path());
+    let distinct = "SELECT DISTINCT ON (CAST(d AS INTEGER)) CAST(d AS INTEGER) FROM t \
+                    ORDER BY CAST(d AS INTEGER), x";
+    assert_eq!(column(&e, distinct), [json!(1), json!(3)]);
+    let correlated = "SELECT (SELECT count(*) FROM t AS b \
+                              WHERE CAST(b.d AS INTEGER) = CAST(a.d AS INTEGER)) \
+                      FROM t AS a ORDER BY a.d";
+    assert_eq!(column(&e, correlated), [json!(1), json!(1)]);
 }
