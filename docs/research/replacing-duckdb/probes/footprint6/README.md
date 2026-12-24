@@ -6,12 +6,14 @@ integration test binaries (four call the engine, two do not), release `lto = "th
 
 Variants:
 
-- `duck` — `duckdb 1.10504.0` with `bundled`, `parquet`, `json` (nuthatch's features minus `vscalar`)
+- `duck` — `duckdb 1.20001.0` (DuckDB 2.0.1; 1.10504.0 until 2026-12-24) with `bundled`, `parquet`, `json` (nuthatch's features minus `vscalar`)
 - `umbrella` — `datafusion = 55.0.0` default features, `SessionContext`
 - `components` — component crates plus a port of `DefaultPhysicalPlanner` (no umbrella crate)
 
 The planner is generated at measure time from the cargo registry by `rewrite_planner.py`.
 It is not committed.
+
+`JOBS=<n> ./run.sh <variant>` builds with `n` jobs instead of 32.
 
 Run on the thinkpad:
 

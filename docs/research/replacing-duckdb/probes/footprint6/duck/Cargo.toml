@@ -18,4 +18,4 @@ lto = "thin"
 strip = true
 
 [dependencies]
-duckdb = { version = "=1.10504.0", features = ["bundled", "parquet", "json"] }
+duckdb = { version = "=1.20001.0", features = ["bundled", "parquet", "json"] }
