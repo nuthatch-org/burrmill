@@ -26,6 +26,8 @@ use datafusion_physical_plan::{DisplayAs, DisplayFormatType, ExecutionPlan, Plan
 use datafusion_session::PhysicalOptimizerRule;
 use futures::StreamExt;
 
+use super::bound::{Limits, holds_charged};
+
 /// The rows evaluated before anything is known of how wide the output is.
 const PROBE_ROWS: usize = 8;
 /// A slice is at most this many times the one before it, so a few narrow rows do not vouch for a
@@ -44,7 +46,7 @@ fn batch_bytes(pool: MemoryLimit, threads: usize) -> usize {
 
 /// Puts [`WideProjectionExec`] where a projection builds variable-width values.
 #[derive(Debug)]
-pub struct WideCells;
+pub struct WideCells(pub Arc<Limits>);
 
 impl PhysicalOptimizerRule for WideCells {
     fn name(&self) -> &str {
@@ -58,16 +60,16 @@ impl PhysicalOptimizerRule for WideCells {
         plan: Arc<dyn ExecutionPlan>,
         _config: &ConfigOptions,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        guard(plan)
+        guard(plan, &self.0)
     }
 }
 
 #[recursive::recursive]
-fn guard(plan: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
+fn guard(plan: Arc<dyn ExecutionPlan>, limits: &Arc<Limits>) -> Result<Arc<dyn ExecutionPlan>> {
     let children: Vec<_> = plan.children().into_iter().cloned().collect();
     let guarded = children
         .iter()
-        .map(|c| guard(Arc::clone(c)))
+        .map(|c| guard(Arc::clone(c), limits))
         .collect::<Result<Vec<_>>>()?;
     let changed = children
         .iter()
@@ -91,6 +93,7 @@ fn guard(plan: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
     }
     Ok(Arc::new(WideProjectionExec {
         inner: projection.clone(),
+        limits: Arc::clone(limits),
         metrics: ExecutionPlanMetricsSet::new(),
     }))
 }
@@ -107,6 +110,7 @@ fn variable(t: &DataType) -> bool {
 #[derive(Debug)]
 pub struct WideProjectionExec {
     inner: ProjectionExec,
+    limits: Arc<Limits>,
     metrics: ExecutionPlanMetricsSet,
 }
 
@@ -146,6 +150,7 @@ impl ExecutionPlan for WideProjectionExec {
         let input = children.pop().expect("one child");
         Ok(Arc::new(Self {
             inner: ProjectionExec::try_new(self.inner.expr().to_vec(), input)?,
+            limits: Arc::clone(&self.limits),
             metrics: ExecutionPlanMetricsSet::new(),
         }))
     }
@@ -175,6 +180,7 @@ impl ExecutionPlan for WideProjectionExec {
             exprs,
             schema,
             target,
+            limits: Arc::clone(&self.limits),
             metrics,
         };
         let stream = futures::stream::try_unfold(state, |mut s| async move {
@@ -197,6 +203,7 @@ struct Slices {
     exprs: Arc<[ProjectionExpr]>,
     schema: SchemaRef,
     target: usize,
+    limits: Arc<Limits>,
     metrics: BaselineMetrics,
 }
 
@@ -260,12 +267,53 @@ impl Slices {
         if self.at >= batch.num_rows() {
             self.batch = None;
         }
-        let out = match parts.len() {
-            1 => parts.remove(0),
+        let whole = parts.len() == 1 && parts[0].num_rows() == batch.num_rows();
+        let out = match parts.as_slice() {
+            [one] => one.clone(),
             _ => concat_batches(&self.schema, &parts)?,
+        };
+        // A part of a batch holds copies, which nothing has charged.
+        let out = if whole {
+            out
+        } else {
+            self.charged(&batch, &parts, out)?
         };
         self.metrics.output_rows().add(out.num_rows());
         Ok(Some(out))
+    }
+
+    /// `out`, copied or joined from `batch`'s rows, with its computed columns, and those passed
+    /// through from a built value, charged to the pool.
+    fn charged(
+        &self,
+        batch: &RecordBatch,
+        parts: &[RecordBatch],
+        out: RecordBatch,
+    ) -> Result<RecordBatch> {
+        let columns = self
+            .exprs
+            .iter()
+            .zip(out.columns())
+            .enumerate()
+            .map(|(i, (e, column))| {
+                // What the copy shares with a part or the input is charged there.
+                let mut sources: Vec<_> = parts.iter().map(|p| Arc::clone(p.column(i))).collect();
+                if let Some(c) = e.expr.downcast_ref::<Column>() {
+                    let source = batch.column(c.index());
+                    if !holds_charged(source) {
+                        return Ok(Arc::clone(column));
+                    }
+                    sources.push(Arc::clone(source));
+                }
+                self.limits.keep_copy(Arc::clone(column), &sources)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let options = RecordBatchOptions::new().with_row_count(Some(out.num_rows()));
+        Ok(RecordBatch::try_new_with_options(
+            Arc::clone(&self.schema),
+            columns,
+            &options,
+        )?)
     }
 }
 

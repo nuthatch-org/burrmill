@@ -931,7 +931,7 @@ impl MiniSession {
             ])
             // Under a budget a projection of built values hands them on in batches that fit it.
             .chain(budget.is_some().then(|| {
-                Arc::new(super::widecells::WideCells)
+                Arc::new(super::widecells::WideCells(Arc::clone(&limits)))
                     as Arc<dyn PhysicalOptimizerRule + Send + Sync>
             }))
             // A tab cannot spawn the task each partition would be coalesced on.
