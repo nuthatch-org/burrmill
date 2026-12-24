@@ -106,6 +106,15 @@ pub(crate) fn parse_statements_until(
     }
     for s in &parsed {
         if let DfStatement::Statement(s) = s
+            && crate::walk::walk(s.as_ref(), &mut UnnestInLambda::default()).is_break()
+        {
+            return Err(BurrmillError::Parse(
+                "Binder Error: UNNEST in lambda expressions is not supported".into(),
+            ));
+        }
+    }
+    for s in &parsed {
+        if let DfStatement::Statement(s) = s
             && crate::walk::walk(s.as_ref(), &mut EmptyColumnAlias).is_break()
         {
             return Err(BurrmillError::Parse(
@@ -691,6 +700,40 @@ impl Chained {
                 | BinaryOperator::Gt
                 | BinaryOperator::GtEq
         )
+    }
+}
+
+/// An `unnest` (or `unlist`) call inside a lambda, which DuckDB does not bind. DataFusion plans it
+/// and answers with a row per element.
+#[derive(Default)]
+struct UnnestInLambda {
+    depth: usize,
+}
+
+impl sq::Visitor for UnnestInLambda {
+    type Break = ();
+
+    fn pre_visit_expr(&mut self, e: &SqlExpr) -> ControlFlow<()> {
+        match e {
+            SqlExpr::Lambda(_) => self.depth += 1,
+            SqlExpr::Function(f)
+                if self.depth > 0
+                    && ["unnest", "unlist"]
+                        .iter()
+                        .any(|n| f.name.to_string().eq_ignore_ascii_case(n)) =>
+            {
+                return ControlFlow::Break(());
+            }
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_expr(&mut self, e: &SqlExpr) -> ControlFlow<()> {
+        if matches!(e, SqlExpr::Lambda(_)) {
+            self.depth -= 1;
+        }
+        ControlFlow::Continue(())
     }
 }
 
@@ -5164,6 +5207,9 @@ impl AnalyzerRule for DuckSemantics {
                             })?;
                             let t =
                                 t.transform_data(|e| super::nestedorder::nested_order(e, &schema))?;
+                            let t = t.transform_data(|e| {
+                                super::nestedorder::nested_extreme(e, &schema)
+                            })?;
                             let t =
                                 t.transform_data(|e| hugeint_rounding(e, &schema, &self.round))?;
                             t.transform_data(hugeint_null_test)
@@ -5205,6 +5251,9 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
                 | Operator::IsNotDistinctFrom
         ),
         Expr::Between(_) => true,
+        // `nested_extreme`.
+        Expr::AggregateFunction(a) => matches!(a.func.name(), "min" | "max"),
+        Expr::WindowFunction(w) => matches!(w.fun.name(), "min" | "max"),
         // `timestamp_as_duckdb`, `dates_as_duckdb`, `try_as_duckdb` and `hugeint_rounding`.
         // ... and `guard_zero`.
         Expr::ScalarFunction(f) => matches!(
@@ -5512,7 +5561,20 @@ fn guard_zero(e: Expr, guarded: bool, schema: &DFSchema) -> DFResult<Transformed
         }
         _ => false,
     };
-    let t = e.map_children(|c| guard_zero(c, guarded || lazy, schema))?;
+    // COALESCE's arguments up to the first that is not a NULL constant are always evaluated.
+    let mut eager = match &e {
+        Expr::ScalarFunction(f) if matches!(f.func.name(), "coalesce" | "ifnull" | "nvl") => f
+            .args
+            .iter()
+            .position(|a| !null_constant(a))
+            .map_or(f.args.len(), |i| i + 1),
+        _ => 0,
+    };
+    let t = e.map_children(|c| {
+        let lazy = lazy && eager == 0;
+        eager = eager.saturating_sub(1);
+        guard_zero(c, guarded || lazy, schema)
+    })?;
     if !guarded {
         return Ok(t);
     }
@@ -5549,6 +5611,19 @@ fn guard_zero(e: Expr, guarded: bool, schema: &DFSchema) -> DFResult<Transformed
         }
         e => Ok(Transformed::no(e)),
     })
+}
+
+/// A NULL literal, as written or cast to a type. A HUGEINT cast still has its parse marker here.
+fn null_constant(e: &Expr) -> bool {
+    match e {
+        Expr::ScalarFunction(f) if f.func.name() == "burrmill_hugeint" => {
+            f.args.iter().all(null_constant)
+        }
+        Expr::Literal(v, _) => v.is_null(),
+        Expr::Cast(c) => null_constant(&c.expr),
+        Expr::TryCast(c) => null_constant(&c.expr),
+        _ => false,
+    }
 }
 
 /// `%` between two DECIMALs is typed as DuckDB types it: both sides widen to the common DECIMAL,

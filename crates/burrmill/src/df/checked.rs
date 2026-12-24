@@ -600,7 +600,7 @@ where
                         continue;
                     }
                     let sum = match sums[i].to_i128() {
-                        Some(x) => super::doubles::decimal_to_double(x, 38, 0),
+                        Some(x) => super::doubles::decimal_to_double(x, 0),
                         None => sums[i].to_string().parse::<f64>().unwrap_or(f64::NAN),
                     };
                     b.append_value(sum / (counts[i] as f64 * unit));
