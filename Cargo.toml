@@ -17,7 +17,9 @@ resolver = "2"
 members = [
     "crates/burrmill",
     "crates/burrmill-arith",
+    "bindings/gleam/native",
     "crates/burrmill-bench",
+    "crates/burrmill-c",
     "crates/burrmill-cli",
     "crates/burrmill-ingest",
     "crates/burrmill-size",

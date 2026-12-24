@@ -54,6 +54,9 @@ lists. The page is `demo/` in this repo.
 [nuthatch quickstart](https://github.com/nuthatch-org/nuthatch#readme) is the way to run it over sealed
 segments. As a library it is `burrmill::Engine`.
 
+**From other languages:** a C ABI with Arrow C Data results, and bindings for OCaml, Gleam and Zig
+([docs/bindings.md](docs/bindings.md)). They are built from a checkout; nothing is published.
+
 **Over Parquet, CSV and JSON files:** `burrmill` is worth
 having for three things datafusion-cli and DuckDB do not do: `--strict` decimals, `--deterministic`
 answers, and `--receipt` for an answer anyone holding the same files can re-check with
@@ -358,6 +361,8 @@ Said plainly, because a README that implies otherwise is the thing this project 
     crates/burrmill-size     the wasm size probes' binaries (docs/bench/*-wasm.txt).
     crates/burrmill-cli      the burrmill binary: strict, deterministic, receipted queries over
                              Parquet, CSV and JSON files (docs/bench/cli-size.md).
+    crates/burrmill-c        the C ABI: open, sql, receipt, verify, close; include/burrmill.h.
+    bindings/, examples/     OCaml, Gleam and Zig over it, and a program in each (docs/bindings.md).
     crates/burrmill-bench    publish = false. Both oracles (DuckDB, the umbrella DataFusion) live
                              here, so neither can reach the shipped graph. Note it lends the crate
                              DataFusion features by unification; test a consumer on burrmill alone.

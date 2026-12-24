@@ -278,6 +278,52 @@ jobs:
       - name: engine gzip under 8 MiB
         run: yatr engine-size
 
+  # #393: the C ABI, and an OCaml, a Gleam and a Zig program over it (examples/run.sh).
+  bindings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: bindings
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cache yatr
+        id: cache-yatr
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/yatr
+          key: yatr-${{ runner.os }}-${{ env.YATR_VERSION }}
+      - name: Install yatr
+        if: steps.cache-yatr.outputs.cache-hit != 'true'
+        run: cargo install yatr --version ${{ env.YATR_VERSION }} --locked --force
+        env:
+          RUSTFLAGS: ""
+      - name: OCaml
+        run: sudo apt-get update && sudo apt-get install -y ocaml-nox
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: "28"
+          gleam-version: "1.19.2"
+      - name: Zig
+        run: |
+          curl -fsSL -o zig.tar.xz https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
+          echo "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  zig.tar.xz" | sha256sum -c
+          mkdir "$HOME/zig" && tar -xf zig.tar.xz -C "$HOME/zig" --strip-components=1
+          echo "$HOME/zig" >> "$GITHUB_PATH"
+      - name: cbindgen
+        run: cargo install cbindgen --version 0.29.2 --locked
+        env:
+          RUSTFLAGS: ""
+      - name: clippy and tests
+        run: yatr c-abi
+      - name: header and examples
+        run: yatr bindings
+
   # #343: a static binary, since zstd-sys is the only C in the graph.
   cli-musl:
     runs-on: ubuntu-latest

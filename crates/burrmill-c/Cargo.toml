@@ -1,0 +1,21 @@
+[package]
+name = "burrmill-c"
+version = "0.0.1"
+description = "The burrmill C ABI: open, sql, receipt, verify and close, with Arrow C Data results."
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "burrmill_c"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+burrmill = { path = "../burrmill", features = ["datafusion"] }
+arrow = { workspace = true, features = ["ffi"] }
+
+[dev-dependencies]
+parquet.workspace = true
+tempfile = "3"
