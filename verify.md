@@ -57,6 +57,9 @@ On `FAIL`, read `.yatr/logs/<task>.log`, fix the cause, rerun that task
 | `crates/burrmill-cli/`, `install.sh`, the README quickstart | step 3d |
 | `yatr.toml` | `yatr check && yatr agents --write`, then commit `AGENTS.md` |
 
+The `fuzz` rows need a nightly toolchain and
+`cargo +nightly install cargo-fuzz --locked --version 0.13.2`.
+
 ### 3a. Answers
 
 ```sh
@@ -64,8 +67,8 @@ yatr run --agent generated-folds asof determinism
 CASES=1000 SEED=7 cargo run --locked -p burrmill-bench --release -- fuzz
 ```
 
-Expect an `ok` line per task, then `FUZZ: ... 0 differ` against DuckDB (this builds a bundled
-DuckDB, which is slow the first time). A generated failure names a seed: rerun it with
+Expect an `ok` line per task, then exit 0 and a last line ending `0 one refuses, 0 differ` (this
+builds a bundled DuckDB, which is slow the first time). A generated failure names a seed: rerun it with
 `BURRMILL_SEED=<n>`; a fuzz difference with `SEED=<n> CASES=1 PRINT=1`.
 
 ### 3b. Sandbox
@@ -96,9 +99,6 @@ d=$(mktemp -d) && BURRMILL_INSTALL_DIR="$d" sh install.sh && BURRMILL="$d/burrmi
 ```
 
 Expect `quickstart: ok (...)` twice: your build, then the latest release as `install.sh` delivers it.
-
-`fuzz` needs a nightly toolchain and
-`cargo +nightly install cargo-fuzz --locked --version 0.13.2`.
 
 ## 4. The PR body
 
