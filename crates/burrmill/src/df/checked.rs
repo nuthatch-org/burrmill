@@ -281,6 +281,9 @@ where
             if !lenient {
                 return Wide::parse_canonical(t).map(Some);
             }
+            if let Some(v) = super::fastcast::plain(t, 38) {
+                return Ok(Some(Wide::from_i128(v)));
+            }
             match super::fastcast::prefixed(t) {
                 Some(Some(v)) if hex => Wide::parse_canonical(&v.to_string()).map(Some),
                 Some(_) if hex => Ok(None),
