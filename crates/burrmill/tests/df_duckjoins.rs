@@ -304,6 +304,43 @@ fn order_by_or_limit_on_a_recursive_union_is_refused() {
     assert_eq!(got, vec![json!({"x": 1}), json!({"x": 2})]);
 }
 
+/// A column the final SELECT leaves out can still drive the recursion, directly, through other
+/// positions, or as part of UNION's row identity. Each answer is DuckDB v2.0.1's, with its
+/// optimizer on and off (test/sql/cte/recursive_cte_column_pruning.test).
+#[test]
+fn a_recursive_cte_keeps_the_columns_its_recursion_reads() {
+    let e = Engine::open_empty().unwrap();
+    let cte = "WITH RECURSIVE t(i, step) AS \
+               (SELECT 1, 2 UNION ALL SELECT i + step, step + 1 FROM t WHERE i < 20)";
+    let got = rows(&e, &format!("{cte} SELECT i FROM t ORDER BY i"));
+    let want = [1, 3, 6, 10, 15, 21];
+    assert_eq!(got, want.map(|i| json!({"i": i})));
+    let got = rows(&e, &format!("{cte} SELECT i, step FROM t ORDER BY i"));
+    assert_eq!(
+        got,
+        want.iter()
+            .zip(2..)
+            .map(|(i, step)| json!({"i": i, "step": step}))
+            .collect::<Vec<_>>()
+    );
+
+    let got = rows(
+        &e,
+        "WITH RECURSIVE t(a, b, c, level) AS \
+         (SELECT 1, 2, 3, 0 UNION ALL SELECT c, a, b, level + 1 FROM t WHERE level < 3) \
+         SELECT a FROM t ORDER BY level",
+    );
+    assert_eq!(got, [1, 3, 2, 1].map(|a| json!({"a": a})));
+
+    let got = rows(
+        &e,
+        "WITH RECURSIVE t(i, seen) AS \
+         (SELECT 1, 0 UNION SELECT i, seen + 1 FROM t WHERE seen < 3) \
+         SELECT count(*) AS n FROM t",
+    );
+    assert_eq!(got, vec![json!({"n": 4})]);
+}
+
 #[test]
 fn order_by_accepts_a_merged_join_column() {
     use arrow::array::Int32Array;
