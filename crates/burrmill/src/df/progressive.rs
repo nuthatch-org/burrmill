@@ -519,6 +519,14 @@ fn bools_of(value: ColumnarValue, rows: usize) -> Result<BooleanArray> {
     Ok(trues_only(bools))
 }
 
+/// The rows of `batch` where `expr` is true.
+fn holds(expr: &Arc<dyn PhysicalExpr>, batch: &RecordBatch) -> Result<BooleanArray> {
+    match super::compare::evaluate(expr, batch) {
+        Some(values) => Ok(trues_only(&values)),
+        None => bools_of(expr.evaluate(batch)?, batch.num_rows()),
+    }
+}
+
 fn true_indices(mask: &BooleanArray) -> Vec<u32> {
     let mut out = Vec::with_capacity(mask.true_count());
     out.extend(mask.values().set_indices_u32());
@@ -645,7 +653,7 @@ fn run_conjuncts(
         );
         let passed = match how {
             Step::Full => {
-                let got = bools_of(conjuncts[ci].expr.evaluate(&batch)?, rows)?;
+                let got = holds(&conjuncts[ci].expr, &batch)?;
                 match &mask {
                     Some(m) => bit_and(m, &got),
                     None => got,
@@ -654,7 +662,7 @@ fn run_conjuncts(
             Step::Select => {
                 let m = mask.as_ref().expect("a selection has rows already dropped");
                 let small = filter_columns(&batch, &conjuncts[ci].columns, m)?;
-                let got = bools_of(conjuncts[ci].subset.evaluate(&small)?, small.num_rows())?;
+                let got = holds(&conjuncts[ci].subset, &small)?;
                 expand(m, &got)
             }
             Step::Shrink => {
@@ -665,7 +673,7 @@ fn run_conjuncts(
                 }
                 shrunk = true;
                 batch = shrunk_batch;
-                bools_of(conjuncts[ci].expr.evaluate(&batch)?, batch.num_rows())?
+                holds(&conjuncts[ci].expr, &batch)?
             }
         };
         let kept = count_true(&passed) as u64;
