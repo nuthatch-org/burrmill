@@ -1,0 +1,1 @@
+- Test only: `sweep_runner` example and `scripts/wrong-answer-sweep/`, a seeded differential sweep against DuckDB 2.0.1. (#435)
