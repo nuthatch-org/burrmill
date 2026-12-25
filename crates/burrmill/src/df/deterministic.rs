@@ -5,7 +5,7 @@
 //! one size. SUM and AVG over DOUBLE are already exact whatever the partitioning (#77).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use arrow::array::{Array, ArrayRef, AsArray};
 use arrow::datatypes::{DataType, SchemaRef};
@@ -14,7 +14,9 @@ use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion_common::{Column, DFSchema, Result, plan_err};
 use datafusion_expr::expr::{ScalarFunction, Sort, WindowFunction};
-use datafusion_expr::logical_plan::{Distinct, Limit, Sort as SortPlan};
+use datafusion_expr::logical_plan::{
+    Distinct, Filter, Limit, Projection, Sort as SortPlan, SubqueryAlias,
+};
 use datafusion_expr::{Expr, ExprSchemable, LogicalPlan, Volatility, WindowFrameUnits};
 use datafusion_optimizer::AnalyzerRule;
 
@@ -421,10 +423,10 @@ fn distinct_on_ordered(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
     })
 }
 
-/// `p` in a total order. The order it already has stays: the sort that gives it, below any
-/// projection, filter or alias, has its ties broken by every column of what it sorts, which
-/// holds the keys the statement did not select. A LIMIT or a DISTINCT ON there was ordered on
-/// the way up. Where `p` has no order, it is sorted by every column.
+/// `p` in a total order. The order it already has picks and places the rows: determinism only
+/// breaks its ties, by every column of what is sorted, the keys the statement did not select
+/// among them. A LIMIT or a DISTINCT ON was ordered on the way up. Where `p` has no order, it
+/// is sorted by every column.
 fn totally_ordered(p: LogicalPlan) -> Result<(LogicalPlan, bool)> {
     match p {
         LogicalPlan::Sort(s) => {
@@ -441,11 +443,7 @@ fn totally_ordered(p: LogicalPlan) -> Result<(LogicalPlan, bool)> {
             ))
         }
         LogicalPlan::Limit(_) | LogicalPlan::Distinct(Distinct::On(_)) => Ok((p, false)),
-        p @ (LogicalPlan::Projection(_)
-        | LogicalPlan::Filter(_)
-        | LogicalPlan::SubqueryAlias(_))
-            if keeps_an_order(&p) =>
-        {
+        p if only_renames_an_order(&p) => {
             let t = p.map_children(|c| {
                 let (c, changed) = totally_ordered(c)?;
                 Ok(if changed {
@@ -460,35 +458,128 @@ fn totally_ordered(p: LogicalPlan) -> Result<(LogicalPlan, bool)> {
                 Ok((t.data, false))
             }
         }
+        // A filter, or a projection over a LIMIT: DataFusion may split these across threads and
+        // hand the rows back in any order, so the order's keys are carried up and sorted by.
         other => {
+            if let Some((plan, keys)) = with_keys(&other)? {
+                let columns = columns(plan.schema())
+                    .take(other.schema().fields().len())
+                    .collect::<Vec<_>>();
+                let sorted = sort(plan, keys);
+                return Ok((project(columns, sorted)?, true));
+            }
             let expr = ties_broken(Vec::new(), other.schema());
             if expr.is_empty() {
                 return Ok((other, false));
             }
-            Ok((
-                LogicalPlan::Sort(SortPlan {
-                    expr,
-                    input: Arc::new(other),
-                    fetch: None,
-                }),
-                true,
-            ))
+            Ok((sort(other, expr), true))
         }
     }
 }
 
-/// Whether `p` hands over the order of a sort, a LIMIT or a DISTINCT ON below it, through operators that keep
-/// their input's order.
-fn keeps_an_order(p: &LogicalPlan) -> bool {
+/// Whether `p` is a sort or a DISTINCT ON under nothing but projections and aliases, which the
+/// planner keeps in that order.
+fn only_renames_an_order(p: &LogicalPlan) -> bool {
     match p {
-        LogicalPlan::Sort(_) | LogicalPlan::Limit(_) | LogicalPlan::Distinct(Distinct::On(_)) => {
-            true
-        }
-        LogicalPlan::Projection(x) => keeps_an_order(&x.input),
-        LogicalPlan::Filter(x) => keeps_an_order(&x.input),
-        LogicalPlan::SubqueryAlias(x) => keeps_an_order(&x.input),
+        LogicalPlan::Sort(_) | LogicalPlan::Distinct(Distinct::On(_)) => true,
+        LogicalPlan::Projection(x) => only_renames_an_order(&x.input),
+        LogicalPlan::SubqueryAlias(x) => only_renames_an_order(&x.input),
         _ => false,
     }
+}
+
+/// The rows of `p` with the keys of its order as further columns after its own, and the sort by
+/// them. None where `p` has no order, or a DISTINCT ON gives it, whose keys may be gone.
+fn with_keys(p: &LogicalPlan) -> Result<Option<(LogicalPlan, Vec<Sort>)>> {
+    Ok(Some(match p {
+        LogicalPlan::Sort(s) if s.fetch.is_none() => {
+            let by = ties_broken(s.expr.clone(), s.input.schema());
+            let mut exprs: Vec<Expr> = columns(s.input.schema()).collect();
+            let mut keys = Vec::with_capacity(by.len());
+            for k in by {
+                // Never twice the same: an inner order's name may still be in scope.
+                static NAMES: AtomicU64 = AtomicU64::new(0);
+                let name = format!("__burrmill_order{}", NAMES.fetch_add(1, Ordering::Relaxed));
+                exprs.push(k.expr.alias(&name));
+                let key = Expr::Column(Column::new_unqualified(name));
+                keys.push(Sort::new(key, k.asc, k.nulls_first));
+            }
+            (
+                project(exprs, Arc::unwrap_or_clone(Arc::clone(&s.input)))?,
+                keys,
+            )
+        }
+        LogicalPlan::Limit(l) => {
+            let Some((input, keys)) = with_keys(&l.input)? else {
+                return Ok(None);
+            };
+            let limit = LogicalPlan::Limit(Limit {
+                skip: l.skip.clone(),
+                fetch: l.fetch.clone(),
+                input: Arc::new(sort(input, keys.clone())),
+            });
+            (limit, keys)
+        }
+        LogicalPlan::Filter(f) => {
+            let Some((input, keys)) = with_keys(&f.input)? else {
+                return Ok(None);
+            };
+            let filter = Filter::try_new(f.predicate.clone(), Arc::new(input))?;
+            (LogicalPlan::Filter(filter), keys)
+        }
+        LogicalPlan::Projection(x) => {
+            let Some((input, mut keys)) = with_keys(&x.input)? else {
+                return Ok(None);
+            };
+            let mut exprs = x.expr.clone();
+            for k in &mut keys {
+                let c = column_named(input.schema(), &k.expr)?;
+                exprs.push(c.clone());
+                k.expr = c;
+            }
+            (project(exprs, input)?, keys)
+        }
+        LogicalPlan::SubqueryAlias(a) => {
+            let Some((input, mut keys)) = with_keys(&a.input)? else {
+                return Ok(None);
+            };
+            let alias = SubqueryAlias::try_new(Arc::new(input), a.alias.clone())?;
+            for k in &mut keys {
+                k.expr = column_named(&alias.schema, &k.expr)?;
+            }
+            (LogicalPlan::SubqueryAlias(alias), keys)
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn columns(schema: &DFSchema) -> impl Iterator<Item = Expr> {
+    schema
+        .iter()
+        .map(|(q, f)| Expr::Column(Column::from((q, f.as_ref()))))
+}
+
+/// The column of `schema` with the name of the column `key`, under whatever qualifier.
+fn column_named(schema: &DFSchema, key: &Expr) -> Result<Expr> {
+    let name = key.schema_name().to_string();
+    let name = name.rsplit('.').next().unwrap_or_default();
+    let (q, f) = schema.qualified_field_with_unqualified_name(name)?;
+    Ok(Expr::Column(Column::from((q, f.as_ref()))))
+}
+
+fn project(exprs: Vec<Expr>, input: LogicalPlan) -> Result<LogicalPlan> {
+    Ok(LogicalPlan::Projection(Projection::try_new(
+        exprs,
+        Arc::new(input),
+    )?))
+}
+
+fn sort(input: LogicalPlan, expr: Vec<Sort>) -> LogicalPlan {
+    LogicalPlan::Sort(SortPlan {
+        expr,
+        input: Arc::new(input),
+        fetch: None,
+    })
 }
 
 /// `batches` as a deterministic answer is handed over: concatenated, cut every [`BATCH_ROWS`]
