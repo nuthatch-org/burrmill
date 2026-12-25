@@ -3,6 +3,7 @@
 //! table against itself on one key, with an inequality beside it, which DataFusion plans as a
 //! partitioned hash join building on the whole table, and which cannot spill.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -351,4 +352,102 @@ fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_joi
         "{p}"
     );
     count(&spilling, sql).unwrap();
+}
+
+/// `rows` of `(k, s)` as [`write`] writes them, every twentieth key NULL.
+fn write_scattered(path: &Path, rows: i64, salt: i64) -> Vec<(Option<i64>, i64)> {
+    let mix = |i: i64, of: i64| (i.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 17).rem_euclid(of);
+    let data: Vec<_> = (0..rows)
+        .map(|i| {
+            let k = (i % 20 != 0).then(|| mix(i + salt, 500_000));
+            (k, mix(i + 2 * salt + 11, 100))
+        })
+        .collect();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, true),
+        Field::new("s", DataType::Int64, false),
+    ]));
+    let (k, s): (Vec<_>, Vec<_>) = data.iter().copied().unzip();
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![Arc::new(Int64Array::from(k)), Arc::new(Int64Array::from(s))],
+    )
+    .unwrap();
+    let props = WriterProperties::builder()
+        .set_compression(Compression::UNCOMPRESSED)
+        .set_dictionary_enabled(false)
+        .build();
+    let mut w = ArrowWriter::try_new(std::fs::File::create(path).unwrap(), schema, Some(props))
+        .unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+    data
+}
+
+/// A condition beside the key is read with each column on its own side (#435). The smaller table
+/// builds, so the join's sides are swapped and its condition lists the right side's column first;
+/// DataFusion 55's sort-merge join then answered `a.s < b.s` as `b.s < a.s`.
+#[test]
+fn a_condition_beside_the_key_keeps_its_sides_in_a_sort_merge_join() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (l, r) = (tmp.path().join("l.parquet"), tmp.path().join("r.parquet"));
+    let a = write_scattered(&l, 1_500_000, 0);
+    let b = write_scattered(&r, 1_200_000, 7);
+    let spill = tmp.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let e = Engine::builder()
+        .parquet(&l, "l")
+        .parquet(&r, "r")
+        .budget(Budget {
+            memory_bytes: 32 << 20,
+            threads: 1,
+            spill: Some((spill, 4 << 30)),
+        })
+        .open()
+        .unwrap();
+
+    // Counted from the rows themselves: the pairs, and the rows of each side with no pair.
+    let mut right: HashMap<i64, Vec<(i64, usize)>> = HashMap::new();
+    for (i, &(k, s)) in b.iter().enumerate() {
+        if let Some(k) = k {
+            right.entry(k).or_default().push((s, i));
+        }
+    }
+    let (mut pairs, mut matched) = (0i64, 0i64);
+    let mut right_matched = vec![false; b.len()];
+    for &(k, s) in &a {
+        let mut found = false;
+        for &(t, i) in k.and_then(|k| right.get(&k)).into_iter().flatten() {
+            if s < t {
+                pairs += 1;
+                found = true;
+                right_matched[i] = true;
+            }
+        }
+        matched += i64::from(found);
+    }
+    let left_alone = a.len() as i64 - matched;
+    let right_alone = right_matched.iter().filter(|m| !**m).count() as i64;
+
+    let join = |kind: &str| {
+        format!("SELECT count(*) AS n FROM l a {kind} r b ON a.k = b.k AND a.s < b.s")
+    };
+    let exists = |not: &str| {
+        format!(
+            "SELECT count(*) AS n FROM l a WHERE {not} EXISTS \
+             (SELECT 1 FROM r b WHERE b.k = a.k AND a.s < b.s)"
+        )
+    };
+    for (sql, want) in [
+        (join("JOIN"), pairs),
+        (join("LEFT JOIN"), pairs + left_alone),
+        (join("RIGHT JOIN"), pairs + right_alone),
+        (join("FULL JOIN"), pairs + left_alone + right_alone),
+        (exists(""), matched),
+        (exists("NOT"), left_alone),
+    ] {
+        let p = plan(&e, &sql);
+        assert!(p.contains("SortMergeJoinExec"), "{sql}\n{p}");
+        assert_eq!(count(&e, &sql).unwrap(), want, "{sql}");
+    }
 }
