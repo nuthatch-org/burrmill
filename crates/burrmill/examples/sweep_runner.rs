@@ -92,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             render(&e.sql(sql).map_err(|e| e.to_string())?)
         }));
         match answer {
-            Ok(Ok(rows)) => write!(out, "{rows}\x01OK\n")?,
+            Ok(Ok(rows)) => writeln!(out, "{rows}\x01OK")?,
             Ok(Err(m)) => writeln!(out, "\x01ERR {}", m.replace('\n', " "))?,
             Err(_) => {
                 // A panic may leave the engine broken.
