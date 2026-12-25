@@ -71,6 +71,15 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 
+# Benchmarks and profiling (docs/bench/raw-iron). `release` is unchanged. Unwinding stays: the
+# engine turns a worker's panic into an error, so `panic = "abort"` would crash instead.
+[profile.tpch]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"
+strip = "none"
+
 # Cannot be renamed like the parquet source, so it reaches only this workspace; see vendor/README.md.
 [patch.crates-io]
 datafusion-expr = { path = "vendor/datafusion-expr" }
