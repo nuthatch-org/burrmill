@@ -48,6 +48,11 @@ only when `ParquetSource::with_column_decode_sample(n)` is set, `sample_decode_t
 timing the decoder and not the read of its bytes. The columns are in the metric names because
 `EXPLAIN ANALYZE` sums by name and drops labels. A DataFusion bump must carry this over or drop it.
 
+Also changed, for the page index (`load_page_index` in `src/opener/mod.rs`): it asks the reader's
+`get_metadata` for the index before reading it itself, so a caching reader keeps it in the footer
+cache. Upstream reads it through `get_bytes` when the cached footer has none, on every scan of the
+file, and 56.0.0 still does. A DataFusion bump must carry this over or drop it.
+
 What `EXPLAIN ANALYZE` loses: per-file rows of the parquet metrics. Counters and timings are
 summed by name when it prints, so their totals are the same. The gauges are not:
 `predicate_cache_inner_records` and `predicate_cache_records` are set per file, so a shared one
