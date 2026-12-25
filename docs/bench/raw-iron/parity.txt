@@ -1,0 +1,7 @@
+same as DuckDB: 52
+refused: 0
+
+avg(DECIMAL) off DuckDB by 1-2 ulp: 4 (nulls q1 1t, nulls q1 8t, long-keys q1 1t, long-keys q1 8t)
+damaged files: 307, runs with a clean error 165, with an answer (not checked) 449
+wrong, panicked or crashed: 0
+

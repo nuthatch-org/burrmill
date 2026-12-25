@@ -534,6 +534,11 @@ fn run_shell(a: &Args) -> ExitCode {
     }
 }
 
+/// The library sets no allocator; a host that links it chooses its own.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.iter().any(|x| x == "--version" || x == "-V") {

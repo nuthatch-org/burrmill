@@ -1,0 +1,744 @@
+{
+ "host": "macOS-26.5.1-arm64-arm-64bit",
+ "cpus": 18,
+ "runs": 7,
+ "load_before": [
+  6.57177734375,
+  6.0517578125,
+  6.46142578125
+ ],
+ "binaries": {
+  "duckdb": {
+   "path": "dd/duckdb",
+   "bytes": 66039328,
+   "sha256": "509638bcbc80874928959b3e5841d2fc32f9cc0302eec5438b87fdeb3f82f7f3"
+  },
+  "base": {
+   "path": "burrmill-base",
+   "bytes": 74319328,
+   "sha256": "5c0ac447c431f681c15185f937f51db5d95c9618e921db7bdee808fd1b58b3fd"
+  },
+  "native": {
+   "path": "burrmill-native-s",
+   "bytes": 72677152,
+   "sha256": "5b51fa9bcd6f6d48cb02825d3c66d75ffe89595ffd0ac8f9eb5eb542ec175ab5"
+  },
+  "mimalloc": {
+   "path": "burrmill-mi-s",
+   "bytes": 72316640,
+   "sha256": "22b056fdaa6d623386f3d6939b526daf490267b3598a231f41841df62642987f"
+  }
+ },
+ "data": {
+  "lineitem/lineitem.1.parquet": "4fb37aad2a775de82723415acab2a1debc88c8bba85d4886eb83cc1636ef2aed",
+  "lineitem/lineitem.10.parquet": "ae736a183ba67eca1cead112d92a214b48dbdd962cd99586ecdab2d1d77a9452",
+  "lineitem/lineitem.11.parquet": "a5e40b3a6912fe693bed74469d97ece8a8e61cebbb5c089854a29043dbcc871b",
+  "lineitem/lineitem.12.parquet": "def23378f31627dcdcc2f6807fa713debfb21c43cd91dda62b899a0e02362c0f",
+  "lineitem/lineitem.13.parquet": "0c40f3f222129c3e2d4de5add85421b4cf0f081a5afc44e35b57f0449f0eb2e0",
+  "lineitem/lineitem.14.parquet": "b0e16c2b501262269d27faa0321e673b2432748d236443c64038f65f9fc9f5a8",
+  "lineitem/lineitem.15.parquet": "5c7bf2b4254c429ca488f31df8279388b41b53870eca3a6737989a9bfb134122",
+  "lineitem/lineitem.16.parquet": "4ce80c3a879f28a44a2e8c035a89a1944d28efc8b7701dab56568b60991ebd7e",
+  "lineitem/lineitem.2.parquet": "ab43efcbed362f1789d4f2927987b4945285659e699a379528a4308c4b3227ae",
+  "lineitem/lineitem.3.parquet": "a1a4cf983f4b64dabe3f84a2eb71ec21e66aa5786aa4c3bc79b4b7fa188702ac",
+  "lineitem/lineitem.4.parquet": "a304cb1ed8301de47ef07d5925bd9335612a0a85b499538e17f2fb2474b5f7b2",
+  "lineitem/lineitem.5.parquet": "3830ab905b7d8463371eaf426fe5b8d48c70db07e150f97502cdb4bc7497d056",
+  "lineitem/lineitem.6.parquet": "5658c29ff1a0110e4fcfacb45bdbe126c3fb5a9d2de614c95ef65b100c842f21",
+  "lineitem/lineitem.7.parquet": "50697ac4f7742b081000e47372df1ea7b8872059956f17a45d6e336755ced139",
+  "lineitem/lineitem.8.parquet": "b50f31d704ce686eafef5504bc37bab14f16b68034b8a818d1e7ab68f474a473",
+  "lineitem/lineitem.9.parquet": "bd6d61292afb5ad5f2e4a337b3cc1302c80f0de893c67d56d99353f95f70c515"
+ },
+ "queries": {
+  "q1": "select l_returnflag, l_linestatus, sum(l_quantity), sum(l_extendedprice), sum(l_extendedprice * (1 - l_discount)), sum(l_extendedprice * (1 - l_discount) * (1 + l_tax)), avg(l_quantity), avg(l_extendedprice), avg(l_discount), count(*) from lineitem where l_shipdate <= date '1998-09-02' group by l_returnflag, l_linestatus order by l_returnflag, l_linestatus",
+  "q6": "select sum(l_extendedprice * l_discount) from lineitem where l_shipdate >= date '1994-01-01' and l_shipdate < date '1995-01-01' and l_discount between 0.05 and 0.07 and l_quantity < 24"
+ },
+ "rows": [
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "duckdb",
+   "median_ms": 1449.6,
+   "min_ms": 1432.9,
+   "max_ms": 1464.4,
+   "peak_rss_mib": 511,
+   "samples_ms": [
+    1449.57,
+    1460.12,
+    1447.65,
+    1432.9,
+    1464.39,
+    1458.3,
+    1436.28
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "base",
+   "median_ms": 2166.5,
+   "min_ms": 2135.3,
+   "max_ms": 2197.4,
+   "peak_rss_mib": 46,
+   "samples_ms": [
+    2197.39,
+    2191.94,
+    2143.73,
+    2152.15,
+    2190.04,
+    2135.28,
+    2166.46
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "native",
+   "median_ms": 2185.0,
+   "min_ms": 2168.0,
+   "max_ms": 2871.3,
+   "peak_rss_mib": 44,
+   "samples_ms": [
+    2871.26,
+    2185.0,
+    2173.89,
+    2167.97,
+    2168.24,
+    2214.0,
+    2236.66
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "mimalloc",
+   "median_ms": 2176.0,
+   "min_ms": 2139.5,
+   "max_ms": 2837.3,
+   "peak_rss_mib": 68,
+   "samples_ms": [
+    2837.25,
+    2142.46,
+    2161.23,
+    2184.89,
+    2139.51,
+    2311.17,
+    2175.98
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "duckdb",
+   "median_ms": 1469.3,
+   "min_ms": 1441.7,
+   "max_ms": 1576.5,
+   "peak_rss_mib": 519,
+   "samples_ms": [
+    1532.07,
+    1449.39,
+    1441.72,
+    1457.83,
+    1494.64,
+    1469.31,
+    1576.46
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "base",
+   "median_ms": 1844.7,
+   "min_ms": 1804.7,
+   "max_ms": 1947.6,
+   "peak_rss_mib": 48,
+   "samples_ms": [
+    1844.67,
+    1804.71,
+    1853.64,
+    1837.93,
+    1826.81,
+    1911.27,
+    1947.56
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "native",
+   "median_ms": 1835.2,
+   "min_ms": 1831.7,
+   "max_ms": 2005.9,
+   "peak_rss_mib": 48,
+   "samples_ms": [
+    1856.14,
+    1832.54,
+    1833.76,
+    1831.7,
+    1835.23,
+    1861.7,
+    2005.92
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "mimalloc",
+   "median_ms": 1843.5,
+   "min_ms": 1808.4,
+   "max_ms": 1975.9,
+   "peak_rss_mib": 68,
+   "samples_ms": [
+    1843.45,
+    1816.27,
+    1808.37,
+    1821.01,
+    1856.21,
+    1931.25,
+    1975.85
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "duckdb",
+   "median_ms": 290.7,
+   "min_ms": 283.5,
+   "max_ms": 294.9,
+   "peak_rss_mib": 674,
+   "samples_ms": [
+    285.89,
+    290.71,
+    290.93,
+    292.13,
+    294.95,
+    283.54,
+    286.46
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "base",
+   "median_ms": 390.7,
+   "min_ms": 385.8,
+   "max_ms": 405.6,
+   "peak_rss_mib": 94,
+   "samples_ms": [
+    390.52,
+    393.87,
+    386.97,
+    390.93,
+    405.62,
+    385.8,
+    390.71
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "native",
+   "median_ms": 392.8,
+   "min_ms": 381.6,
+   "max_ms": 402.4,
+   "peak_rss_mib": 88,
+   "samples_ms": [
+    395.94,
+    402.39,
+    393.97,
+    391.72,
+    388.05,
+    381.57,
+    392.8
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "mimalloc",
+   "median_ms": 362.3,
+   "min_ms": 351.4,
+   "max_ms": 370.6,
+   "peak_rss_mib": 168,
+   "samples_ms": [
+    362.29,
+    370.56,
+    365.18,
+    367.74,
+    351.37,
+    360.73,
+    357.24
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "duckdb",
+   "median_ms": 274.3,
+   "min_ms": 271.6,
+   "max_ms": 274.7,
+   "peak_rss_mib": 667,
+   "samples_ms": [
+    271.62,
+    274.51,
+    274.41,
+    274.72,
+    273.3,
+    272.99,
+    274.33
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "base",
+   "median_ms": 332.8,
+   "min_ms": 329.2,
+   "max_ms": 334.0,
+   "peak_rss_mib": 96,
+   "samples_ms": [
+    330.77,
+    333.54,
+    333.77,
+    329.16,
+    331.82,
+    332.81,
+    334.0
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "native",
+   "median_ms": 333.4,
+   "min_ms": 325.0,
+   "max_ms": 340.1,
+   "peak_rss_mib": 115,
+   "samples_ms": [
+    324.99,
+    333.43,
+    335.82,
+    331.17,
+    332.25,
+    338.72,
+    340.09
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "mimalloc",
+   "median_ms": 301.1,
+   "min_ms": 295.3,
+   "max_ms": 304.5,
+   "peak_rss_mib": 171,
+   "samples_ms": [
+    301.06,
+    302.66,
+    304.49,
+    301.0,
+    299.65,
+    302.36,
+    295.32
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "duckdb",
+   "median_ms": 547.0,
+   "min_ms": 515.1,
+   "max_ms": 557.8,
+   "peak_rss_mib": 57,
+   "samples_ms": [
+    532.34,
+    515.07,
+    547.36,
+    551.1,
+    542.88,
+    557.83,
+    547.03
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "base",
+   "median_ms": 959.7,
+   "min_ms": 940.0,
+   "max_ms": 978.5,
+   "peak_rss_mib": 42,
+   "samples_ms": [
+    966.01,
+    956.77,
+    978.48,
+    940.04,
+    962.63,
+    959.67,
+    958.56
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "native",
+   "median_ms": 963.3,
+   "min_ms": 948.9,
+   "max_ms": 984.4,
+   "peak_rss_mib": 45,
+   "samples_ms": [
+    961.83,
+    963.27,
+    984.38,
+    962.41,
+    948.93,
+    970.13,
+    968.1
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "cold",
+   "engine": "mimalloc",
+   "median_ms": 944.2,
+   "min_ms": 934.4,
+   "max_ms": 954.7,
+   "peak_rss_mib": 57,
+   "samples_ms": [
+    934.43,
+    947.67,
+    943.14,
+    948.31,
+    940.04,
+    944.16,
+    954.66
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "duckdb",
+   "median_ms": 557.4,
+   "min_ms": 537.6,
+   "max_ms": 575.3,
+   "peak_rss_mib": 69,
+   "samples_ms": [
+    545.19,
+    541.23,
+    537.6,
+    557.44,
+    562.36,
+    575.28,
+    561.43
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "base",
+   "median_ms": 645.6,
+   "min_ms": 630.5,
+   "max_ms": 663.3,
+   "peak_rss_mib": 43,
+   "samples_ms": [
+    630.52,
+    645.64,
+    635.59,
+    642.3,
+    661.65,
+    653.21,
+    663.31
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "native",
+   "median_ms": 654.2,
+   "min_ms": 635.5,
+   "max_ms": 664.4,
+   "peak_rss_mib": 41,
+   "samples_ms": [
+    639.13,
+    638.56,
+    635.54,
+    654.19,
+    660.41,
+    656.91,
+    664.4
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 1,
+   "cache": "warm",
+   "engine": "mimalloc",
+   "median_ms": 630.8,
+   "min_ms": 615.6,
+   "max_ms": 756.6,
+   "peak_rss_mib": 57,
+   "samples_ms": [
+    615.58,
+    624.33,
+    620.49,
+    642.11,
+    630.83,
+    636.75,
+    756.56
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "duckdb",
+   "median_ms": 124.8,
+   "min_ms": 121.4,
+   "max_ms": 157.5,
+   "peak_rss_mib": 178,
+   "samples_ms": [
+    157.54,
+    136.79,
+    122.15,
+    127.67,
+    124.8,
+    123.98,
+    121.37
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "base",
+   "median_ms": 197.1,
+   "min_ms": 189.1,
+   "max_ms": 375.7,
+   "peak_rss_mib": 81,
+   "samples_ms": [
+    375.75,
+    307.53,
+    197.09,
+    194.76,
+    193.12,
+    198.11,
+    189.11
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "native",
+   "median_ms": 195.7,
+   "min_ms": 190.1,
+   "max_ms": 357.4,
+   "peak_rss_mib": 79,
+   "samples_ms": [
+    357.35,
+    190.09,
+    193.77,
+    201.85,
+    196.84,
+    194.6,
+    195.72
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "mimalloc",
+   "median_ms": 172.0,
+   "min_ms": 166.2,
+   "max_ms": 178.6,
+   "peak_rss_mib": 156,
+   "samples_ms": [
+    171.58,
+    173.6,
+    173.04,
+    166.2,
+    170.27,
+    171.97,
+    178.61
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "duckdb",
+   "median_ms": 116.8,
+   "min_ms": 114.8,
+   "max_ms": 120.3,
+   "peak_rss_mib": 178,
+   "samples_ms": [
+    114.92,
+    116.03,
+    116.83,
+    120.34,
+    116.85,
+    117.56,
+    114.78
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "base",
+   "median_ms": 145.9,
+   "min_ms": 143.3,
+   "max_ms": 146.6,
+   "peak_rss_mib": 101,
+   "samples_ms": [
+    143.25,
+    146.61,
+    143.48,
+    146.52,
+    144.9,
+    145.91,
+    146.26
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "native",
+   "median_ms": 144.3,
+   "min_ms": 140.9,
+   "max_ms": 147.2,
+   "peak_rss_mib": 96,
+   "samples_ms": [
+    144.26,
+    147.21,
+    140.93,
+    145.07,
+    144.28,
+    143.86,
+    143.59
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "mimalloc",
+   "median_ms": 117.0,
+   "min_ms": 115.6,
+   "max_ms": 118.4,
+   "peak_rss_mib": 166,
+   "samples_ms": [
+    116.93,
+    117.29,
+    118.36,
+    116.4,
+    118.44,
+    116.97,
+    115.64
+   ]
+  }
+ ],
+ "wrong": [],
+ "load_after": [
+  6.48876953125,
+  6.10205078125,
+  6.3681640625
+ ],
+ "duckdb_answers": {
+  "q1": [
+   [
+    "A",
+    "F",
+    "377518399",
+    "566065727797.25",
+    "537759104278.0656",
+    "559276670892.116819",
+    "25.500975103007097",
+    "38237.15100895854",
+    "0.0500065745402432",
+    "14804077"
+   ],
+   [
+    "N",
+    "F",
+    "9851614",
+    "14767438399.17",
+    "14028805792.2114",
+    "14590490998.366737",
+    "25.522448302840946",
+    "38257.81066008114",
+    "0.04997336773765667",
+    "385998"
+   ],
+   [
+    "N",
+    "O",
+    "743124873",
+    "1114302286901.88",
+    "1058580922144.9638",
+    "1100937000170.591854",
+    "25.498075870689316",
+    "38233.90292348181",
+    "0.05000081182113131",
+    "29144351"
+   ],
+   [
+    "R",
+    "F",
+    "3.7773283E+8",
+    "566431054976",
+    "538110922664.7677",
+    "559634780885.086257",
+    "25.50838478968014",
+    "38251.219273559764",
+    "0.04999679231408742",
+    "14808183"
+   ]
+  ],
+  "q6": [
+   [
+    "1230113636.0101"
+   ]
+  ]
+ },
+ "blood_outputs": {}
+}
