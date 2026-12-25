@@ -47,6 +47,7 @@ pub fn all() -> Vec<Arc<ScalarUDF>> {
         udf(TryMark(Signature::user_defined(Volatility::Immutable))),
         udf(FromJson(Signature::user_defined(Volatility::Immutable))),
         udf(Len(Signature::user_defined(Volatility::Immutable))),
+        udf(Strlen(Signature::user_defined(Volatility::Immutable))),
         udf(Cardinality(Signature::any(1, Volatility::Immutable))),
         udf(Substr(Signature::user_defined(Volatility::Immutable))),
         udf(ConcatWs(Signature::user_defined(Volatility::Immutable))),
@@ -749,6 +750,35 @@ impl ScalarUDFImpl for Len {
     }
 }
 
+/// DuckDB's `strlen`: a string's length in bytes, as BIGINT. It takes text only.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Strlen(Signature);
+
+impl ScalarUDFImpl for Strlen {
+    fn name(&self) -> &str {
+        "strlen"
+    }
+    fn signature(&self) -> &Signature {
+        &self.0
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        match args {
+            [t] if is_text(t) => Ok(vec![coerce_text(t)]),
+            [DataType::Dictionary(_, v)] if is_text(v) => Ok(vec![DataType::Utf8]),
+            _ => plan_err!("Binder Error: strlen takes one string"),
+        }
+    }
+    fn return_type(&self, _args: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Int64)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let scalar = matches!(args.args[0], ColumnarValue::Scalar(_));
+        let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
+        let bytes = arrow::compute::kernels::length::length(&a)?;
+        scalar_out(scalar, cast(&bytes, &DataType::Int64)?)
+    }
+}
+
 /// DuckDB's `cardinality`: a list's or map's entry count at its top level, NULL for NULL.
 /// DataFusion's counts every element at every depth.
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -1316,7 +1346,8 @@ fn rewrite(caps: &regex::Captures, repl: &str, groups: usize) -> Option<String> 
 }
 
 /// `regexp_replace(s, pattern, replacement[, options])` as DuckDB does it: the first match only
-/// unless `g`, `i` for case, `l` for a literal pattern, and a rewrite naming a missing group an error.
+/// unless `g`, `i` for case, `l` for a literal pattern, and a rewrite naming a missing group an
+/// error. `s` lets `.` match a newline and `m`, `n` or `p` stop it; the last of a pair wins.
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct RegexpReplace(Signature);
 
@@ -1362,10 +1393,20 @@ impl ScalarUDFImpl for RegexpReplace {
                 continue;
             }
             let opts = o.map_or("", |o| o.value(i));
-            if let Some(bad) = opts.chars().find(|c| !"cilmnpgs".contains(*c)) {
-                return exec_err!(
-                    "Invalid Input Error: Option '{bad}' is not a valid regexp_replace option"
-                );
+            let (mut insensitive, mut dot_nl) = (false, false);
+            for c in opts.chars() {
+                match c {
+                    'c' => insensitive = false,
+                    'i' => insensitive = true,
+                    's' => dot_nl = true,
+                    'm' | 'n' | 'p' => dot_nl = false,
+                    'l' | 'g' | ' ' | '\t' | '\n' => {}
+                    bad => {
+                        return exec_err!(
+                            "Invalid Input Error: Option '{bad}' is not a valid regexp_replace option"
+                        );
+                    }
+                }
             }
             let (pat, global) = (p.value(i), opts.contains('g'));
             let literal = opts.contains('l');
@@ -1381,9 +1422,8 @@ impl ScalarUDFImpl for RegexpReplace {
                     pat
                 };
                 let re = regex::RegexBuilder::new(pat)
-                    .case_insensitive(opts.contains('i') && !opts.contains('c'))
-                    .dot_matches_new_line(opts.contains('s'))
-                    .multi_line(opts.contains('m'))
+                    .case_insensitive(insensitive)
+                    .dot_matches_new_line(dot_nl)
                     .build()
                     .map_err(|e| {
                         datafusion_common::DataFusionError::Execution(format!(

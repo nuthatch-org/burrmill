@@ -1,0 +1,2 @@
+- `strlen(s)` gives a string's length in bytes, as in DuckDB, so ClickBench Q28 and Q29 run (#385).
+- `regexp_replace`'s options read as DuckDB reads them: `m`, `n` and `p` stop `.` matching a newline (not a multi-line `$`), the last of `c` and `i` wins, and spaces are ignored.

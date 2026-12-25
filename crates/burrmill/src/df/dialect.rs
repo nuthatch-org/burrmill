@@ -5270,6 +5270,7 @@ fn try_within(e: &Expr) -> Expr {
         "lower",
         "upper",
         "length",
+        "strlen",
     ];
     fn call(e: &Expr) -> Expr {
         match e {
