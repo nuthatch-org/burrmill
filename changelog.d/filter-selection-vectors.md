@@ -1,0 +1,1 @@
+- A progressive filter builds its selection vectors and writes their results back without a branch per row. On an 8.2 million row, one-thread run on an arm64 Mac, a half-selective three-comparison `AND` went from 84-93 to 32-33 ms and an `OR` of two from 84-92 to 62-66 ms (#667).
