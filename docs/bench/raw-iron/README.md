@@ -26,7 +26,7 @@ Whole fresh process per run, decode included, n=10, median (min-max) ms. Engines
 | Q1 | 8 | cold | 381.0 (374.8-388.3) | 348.4 (343.0-355.1) | 281.8 (277.2-288.2) | 226.0 (222.1-230.2) |
 | Q1 | 8 | warm | 326.5 (322.9-330.3) | 294.2 (290.0-299.7) | 273.2 (270.9-282.7) | 135.5 (132.4-137.6) |
 
-| Peak RSS MiB (highest of the four cells' maxima) | base | new | DuckDB | Blood |
+| Peak RSS MiB (highest over cold and warm) | base | new | DuckDB | Blood |
 |---|---:|---:|---:|---:|
 | Q6, 1 thread / 8 threads | 46 / 86 | 58 / 176 | 63 / 178 | 12 / 90 |
 | Q1, 1 thread / 8 threads | 48 / 108 | 68 / 185 | 516 / 662 | 13 / 106 |

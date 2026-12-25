@@ -1,1 +1,1 @@
-- The `burrmill` CLI allocates with mimalloc on Apple silicon: TPC-H SF10 Q6 took 113 ms against 141 ms and Q1 294 ms against 327 ms (8 threads, warm, one M5 Pro), with peak RSS up from 86-108 MiB to 159-176 MiB. The library and other targets are unchanged. (#667)
+- The `burrmill` CLI allocates with mimalloc on Apple silicon: TPC-H SF10 Q6 took 113 ms against 141 ms and Q1 294 ms against 327 ms (8 threads, warm, one M5 Pro), with peak RSS up from 82-108 MiB to 159-185 MiB. The library and other targets are unchanged. (#667)
