@@ -234,6 +234,10 @@ fn text(t: &DataType) -> bool {
     matches!(t, T::Utf8 | T::LargeUtf8 | T::Utf8View)
 }
 
+fn utc(zone: &str) -> bool {
+    matches!(zone, "UTC" | "Etc/UTC" | "+00:00" | "Z")
+}
+
 /// Whether a scalar column of type `later` reads as `first` with every answer unchanged. A value
 /// that does not fit is an error when it is read, so integers of any width are exact.
 fn exact(first: &DataType, later: &DataType) -> bool {
@@ -268,14 +272,14 @@ fn exact(first: &DataType, later: &DataType) -> bool {
         // A zoned value is an instant and a naive one a wall clock: they agree in UTC only.
         T::Timestamp(unit, zone) => match later {
             T::Timestamp(u, other) => {
-                let utc = |z: &str| matches!(z, "UTC" | "Etc/UTC" | "+00:00" | "Z");
                 u == unit
                     && match (zone, other) {
                         (Some(z), None) | (None, Some(z)) => utc(z),
                         _ => true,
                     }
             }
-            T::Date32 => true,
+            // A date is a wall clock too.
+            T::Date32 => zone.as_deref().is_none_or(utc),
             _ => false,
         },
         _ => false,

@@ -464,6 +464,7 @@ fn files_whose_types_do_not_convert_exactly_are_refused() {
         (&date, &micros),
         (&micros, &zoned),
         (&zoned, &micros),
+        (&zoned, &date),
         (&long, &date),
         (&long, &micros),
         (&text, &micros),
