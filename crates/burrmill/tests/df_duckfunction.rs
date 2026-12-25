@@ -261,16 +261,18 @@ fn list_concat_skips_null_lists_but_pipes_propagate_them() {
     );
 }
 
+/// `[subject, pattern, replacement, options, result, strlen]`.
+type Case = (String, String, String, String, Option<String>, Option<i64>);
+
 /// `strlen` is a string's length in bytes and `regexp_replace` answers, row by row, as DuckDB
 /// 2.0.1 printed it: `[subject, pattern, replacement, options, result, strlen]` per line.
 #[test]
 fn regexp_replace_and_strlen_as_duckdb() {
     let e = Engine::open_empty().unwrap();
-    let cases: Vec<(String, String, String, String, Option<String>, Option<i64>)> =
-        include_str!("regexp_replace_duckdb.jsonl")
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
+    let cases: Vec<Case> = include_str!("regexp_replace_duckdb.jsonl")
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
     // One query per pattern, with every subject a row of the same batch.
     let mut by_pattern = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (s, p, r, o, v, n) in &cases {

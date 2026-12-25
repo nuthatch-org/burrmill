@@ -1320,29 +1320,141 @@ fn constant(function: &str, what: &str, args: &[ColumnarValue]) -> Result<()> {
     Ok(())
 }
 
-/// DuckDB's replacement text, RE2's: `\0`-`\9` for groups, `\\` for a backslash. `None` when it
-/// names a group the pattern lacks, which DuckDB refuses with an error.
-fn rewrite(caps: &regex::Captures, repl: &str, groups: usize) -> Option<String> {
-    let mut out = String::new();
-    let mut chars = repl.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('\\') => out.push('\\'),
-            Some(d @ '0'..='9') => {
-                let n = d as usize - '0' as usize;
+/// DuckDB's replacement text, RE2's: `\0`-`\9` for groups, `\\` for a backslash, written to `out`
+/// with `group` giving each group's text. `None` when it names a group the pattern lacks, which
+/// DuckDB refuses with an error.
+fn rewrite<'a>(
+    out: &mut impl std::fmt::Write,
+    repl: &str,
+    groups: usize,
+    group: impl Fn(usize) -> &'a str,
+) -> Option<()> {
+    let mut rest = repl;
+    while let Some(at) = rest.find('\\') {
+        out.write_str(&rest[..at]).ok()?;
+        match rest.as_bytes().get(at + 1)? {
+            b'\\' => out.write_char('\\').ok()?,
+            d @ b'0'..=b'9' => {
+                let n = usize::from(d - b'0');
                 if n > groups {
                     return None;
                 }
-                out.push_str(caps.get(n).map_or("", |m| m.as_str()));
+                out.write_str(group(n)).ok()?;
             }
             _ => return None,
         }
+        rest = &rest[at + 2..];
     }
-    Some(out)
+    out.write_str(rest).ok()
+}
+
+/// A compiled `regexp_replace` pattern.
+struct Pattern {
+    full: regex::Regex,
+    /// `full` without its trailing `.*$`, where `.` stops at a newline: see [`head_of`].
+    head: Option<regex::Regex>,
+    locations: regex::CaptureLocations,
+}
+
+/// `pattern` without a trailing `.*$`, when it is that prefix followed by exactly that tail.
+/// Resolving captures costs the regex engine every byte of the match, and most of a URL can be
+/// this tail. The prefix has the same groups, and where no newline follows its match, the whole
+/// pattern matches from the same start, with the same groups, through the end of the text.
+fn head_of(pattern: &str, insensitive: bool) -> Option<&str> {
+    let head = pattern.strip_suffix(".*$")?;
+    let parse = |p: &str| {
+        regex_syntax::ParserBuilder::new()
+            .case_insensitive(insensitive)
+            .build()
+            .parse(p)
+            .ok()
+    };
+    let joined = regex_syntax::hir::Hir::concat(vec![parse(head)?, parse(".*$")?]);
+    (parse(pattern)? == joined).then_some(head)
+}
+
+impl Pattern {
+    fn new(pattern: &str, insensitive: bool, dot_nl: bool) -> Result<Self> {
+        let build = |p: &str| {
+            regex::RegexBuilder::new(p)
+                .case_insensitive(insensitive)
+                .dot_matches_new_line(dot_nl)
+                .build()
+                .map_err(|e| {
+                    datafusion_common::DataFusionError::Execution(format!("regexp_replace: {e}"))
+                })
+        };
+        let full = build(pattern)?;
+        let head = match head_of(pattern, insensitive).filter(|_| !dot_nl) {
+            Some(head) => Some(build(head)?),
+            None => None,
+        };
+        let locations = head.as_ref().unwrap_or(&full).capture_locations();
+        Ok(Self {
+            full,
+            head,
+            locations,
+        })
+    }
+
+    /// Writes `src` to `out` with its first match, or every match if `global`, replaced.
+    fn replace(
+        &mut self,
+        out: &mut impl std::fmt::Write,
+        src: &str,
+        repl: &str,
+        global: bool,
+    ) -> Result<()> {
+        let groups = self.full.captures_len() - 1;
+        let invalid = || {
+            datafusion_common::DataFusionError::Execution(
+                "Invalid Input Error: Invalid replacement string for regexp_replace".into(),
+            )
+        };
+        let written = |_| datafusion_common::DataFusionError::Execution("string overflow".into());
+        // A match of the head runs on through the tail, so it is the only one.
+        if let Some(head) = &self.head
+            && let Some(m) = head.captures_read(&mut self.locations, src)
+        {
+            if !src[m.end()..].contains('\n') {
+                out.write_str(&src[..m.start()]).map_err(written)?;
+                let locations = &self.locations;
+                rewrite(out, repl, groups, |n| match n {
+                    // `\0` is the whole match, the tail included.
+                    0 => &src[m.start()..],
+                    _ => locations.get(n).map_or("", |(a, b)| &src[a..b]),
+                })
+                .ok_or_else(invalid)?;
+                return Ok(());
+            }
+        } else if self.head.is_some() {
+            return out.write_str(src).map_err(written);
+        }
+        let mut last = 0;
+        if global {
+            for caps in self.full.captures_iter(src) {
+                let m = caps.get(0).expect("whole match");
+                out.write_str(&src[last..m.start()]).map_err(written)?;
+                rewrite(out, repl, groups, |n| {
+                    caps.get(n).map_or("", |m| m.as_str())
+                })
+                .ok_or_else(invalid)?;
+                last = m.end();
+            }
+        } else {
+            // With a head, `locations` is sized for it: the same groups.
+            if let Some(m) = self.full.captures_read(&mut self.locations, src) {
+                out.write_str(&src[..m.start()]).map_err(written)?;
+                let locations = &self.locations;
+                rewrite(out, repl, groups, |n| {
+                    locations.get(n).map_or("", |(a, b)| &src[a..b])
+                })
+                .ok_or_else(invalid)?;
+                last = m.end();
+            }
+        }
+        out.write_str(&src[last..]).map_err(written)
+    }
 }
 
 /// `regexp_replace(s, pattern, replacement[, options])` as DuckDB does it: the first match only
@@ -1385,7 +1497,7 @@ impl ScalarUDFImpl for RegexpReplace {
             col(2).expect("r"),
             col(3),
         );
-        let mut cache: Option<(String, String, regex::Regex)> = None;
+        let mut cache: Option<(String, String, Pattern)> = None;
         let mut b = StringBuilder::new();
         for i in 0..s.len() {
             if s.is_null(i) || p.is_null(i) || r.is_null(i) || o.is_some_and(|o| o.is_null(i)) {
@@ -1421,38 +1533,13 @@ impl ScalarUDFImpl for RegexpReplace {
                 } else {
                     pat
                 };
-                let re = regex::RegexBuilder::new(pat)
-                    .case_insensitive(insensitive)
-                    .dot_matches_new_line(dot_nl)
-                    .build()
-                    .map_err(|e| {
-                        datafusion_common::DataFusionError::Execution(format!(
-                            "regexp_replace: {e}"
-                        ))
-                    })?;
-                cache = Some((pat.to_string(), opts.to_string(), re));
+                let compiled = Pattern::new(pat, insensitive, dot_nl)?;
+                cache = Some((p.value(i).to_string(), opts.to_string(), compiled));
             }
-            let re = &cache.as_ref().expect("compiled").2;
-            let groups = re.captures_len() - 1;
-            let (src, repl) = (s.value(i), r.value(i));
-            let mut out = String::with_capacity(src.len());
-            let mut last = 0;
-            for caps in re.captures_iter(src) {
-                let m = caps.get(0).expect("whole match");
-                let Some(with) = rewrite(&caps, repl, groups) else {
-                    return exec_err!(
-                        "Invalid Input Error: Invalid replacement string for regexp_replace"
-                    );
-                };
-                out.push_str(&src[last..m.start()]);
-                out.push_str(&with);
-                last = m.end();
-                if !global {
-                    break;
-                }
-            }
-            out.push_str(&src[last..]);
-            b.append_value(out);
+            let compiled = &mut cache.as_mut().expect("compiled").2;
+            // The row is written into the builder as it is built, and ended by the empty value.
+            compiled.replace(&mut b, s.value(i), r.value(i), global)?;
+            b.append_value("");
         }
         scalar_out(scalar, Arc::new(b.finish()))
     }
@@ -2283,15 +2370,23 @@ mod tests {
             timestamp_text(1_704_067_200 * 1_000_000, true).unwrap(),
             "2024-01-01 00:00:00+00"
         );
-        let re = regex::Regex::new("^s").unwrap();
-        let caps = re.captures("swap").unwrap();
-        assert_eq!(rewrite(&caps, "\\2-\\1", 0), None);
-        let re = regex::Regex::new("(b)").unwrap();
-        let caps = re.captures("abc").unwrap();
+        let replaced = |pattern: &str, src: &str, repl: &str| {
+            let mut out = String::new();
+            let mut p = Pattern::new(pattern, false, false).unwrap();
+            p.replace(&mut out, src, repl, false).ok().map(|()| out)
+        };
+        assert_eq!(replaced("^s", "swap", "\\2-\\1"), None);
         assert_eq!(
-            rewrite(&caps, "\\1\\1[\\0]\\\\", 1).as_deref(),
-            Some("bb[b]\\")
+            replaced("(b)", "abc", "\\1\\1[\\0]\\\\").as_deref(),
+            Some("abb[b]\\c")
         );
+        // Only a pattern that is its prefix followed by `.*$` is matched by the prefix.
+        assert_eq!(head_of("^a(b)/.*$", false), Some("^a(b)/"));
+        for whole in [
+            "a|b.*$", "a\\.*$", "(?m)a.*$", "(?s)a.*$", "(a.*$)", "a.*?$",
+        ] {
+            assert_eq!(head_of(whole, false), None, "{whole}");
+        }
         assert_eq!(
             timestamp_text(1_704_067_200 * 1_000_000 + 500_000, true).unwrap(),
             "2024-01-01 00:00:00.5+00"
@@ -2325,10 +2420,12 @@ mod tests {
 
     #[test]
     fn regex_rewrites_name_a_missing_group_as_an_error() {
-        let re = regex::Regex::new("(b)").unwrap();
-        let caps = re.captures("abc").unwrap();
-        assert_eq!(rewrite(&caps, "[\\1]", 1).as_deref(), Some("[b]"));
-        assert_eq!(rewrite(&caps, "\\3Y", 1), None);
+        let rewritten = |repl: &str| {
+            let mut out = String::new();
+            rewrite(&mut out, repl, 1, |_| "b").map(|()| out)
+        };
+        assert_eq!(rewritten("[\\1]").as_deref(), Some("[b]"));
+        assert_eq!(rewritten("\\3Y"), None);
     }
 
     #[test]
