@@ -449,6 +449,9 @@ fn files_whose_types_do_not_convert_exactly_are_refused() {
     let micros: ArrayRef = Arc::new(TimestampMicrosecondArray::from(vec![123]));
     let millis: ArrayRef = Arc::new(TimestampMillisecondArray::from(vec![0]));
     let text: ArrayRef = Arc::new(StringArray::from(vec!["2024-01-01 00:00:00"]));
+    let boolean: ArrayRef = Arc::new(arrow::array::BooleanArray::from(vec![true]));
+    let zoned: ArrayRef =
+        Arc::new(TimestampMicrosecondArray::from(vec![123]).with_timezone("America/New_York"));
     // (first, later): refused in this order.
     for (first, later) in [
         (&long, &double),
@@ -457,6 +460,10 @@ fn files_whose_types_do_not_convert_exactly_are_refused() {
         (&dec(2, 313), &dec(4, 31259)),
         (&micros, &millis),
         (&millis, &micros),
+        (&boolean, &long),
+        (&date, &micros),
+        (&micros, &zoned),
+        (&zoned, &micros),
         (&long, &date),
         (&long, &micros),
         (&text, &micros),
@@ -544,4 +551,190 @@ fn a_later_file_with_other_names_is_refused_and_an_extra_column_is_dropped() {
     let e = open(&tmp.path().join("t")).unwrap();
     assert_eq!(count(&e, "SELECT sum(x) FROM t"), 2);
     assert_eq!(e.describe("SELECT * FROM t").unwrap().len(), 1);
+}
+
+/// The engines over a nest holding `u` (one good segment, x = 7) and `t`, its segments `a` and `b`
+/// in that path order: from the directory, and from a store.
+fn nests(a: &[u8], b: &[u8], schema_json: Option<&str>) -> [Engine; 2] {
+    use object_store::{ObjectStore, ObjectStoreExt, PutPayload, path::Path as Key};
+    let tmp = tempfile::tempdir().unwrap();
+    let segments = tmp.path().join("segments");
+    x(&segments.join("u-0.parquet"), ints(&[Some(7)]));
+    std::fs::write(segments.join("t-0.parquet"), a).unwrap();
+    std::fs::write(segments.join("t-1.parquet"), b).unwrap();
+    if let Some(doc) = schema_json {
+        std::fs::write(tmp.path().join("schema.json"), doc).unwrap();
+    }
+    let store = object_store::memory::InMemory::new();
+    let mut keys = vec!["segments/u-0.parquet", "segments/t-0.parquet"];
+    keys.push("segments/t-1.parquet");
+    if schema_json.is_some() {
+        keys.push("schema.json");
+    }
+    for key in keys {
+        let payload = PutPayload::from(std::fs::read(tmp.path().join(key)).unwrap());
+        let key = Key::parse(format!("n/{key}")).unwrap();
+        futures::executor::block_on(store.put(&key, payload)).unwrap();
+    }
+    let local = Engine::open_nest(tmp.path()).unwrap();
+    let store: Arc<dyn ObjectStore> = Arc::new(store);
+    let stored = Engine::builder().store(store, "n").budget(budget());
+    let stored = futures::executor::block_on(stored.open_async()).unwrap();
+    // The local engine reads its segments at query time.
+    std::mem::forget(tmp);
+    [local, stored]
+}
+
+fn file(cols: Vec<(&str, ArrayRef)>) -> Vec<u8> {
+    let tmp = tempfile::tempdir().unwrap();
+    let cols = cols.into_iter();
+    let cols = cols.map(|(n, a)| {
+        let nullable = a.null_count() > 0;
+        (n, a, nullable)
+    });
+    columns(&tmp.path().join("f.parquet"), cols.collect());
+    std::fs::read(tmp.path().join("f.parquet")).unwrap()
+}
+
+fn strings(v: &[&str]) -> ArrayRef {
+    Arc::new(StringArray::from(v.to_vec()))
+}
+
+fn answers(e: &Engine, sql: &str) -> Result<i64, String> {
+    let got = e.sql(sql).map_err(|e| e.to_string())?;
+    let c = arrow::compute::cast(got[0].column(0), &DataType::Int64).unwrap();
+    Ok(c.as_any().downcast_ref::<Int64Array>().unwrap().value(0))
+}
+
+#[test]
+fn a_nest_table_whose_segments_differ_in_columns_reads_them_by_name() {
+    let one = file(vec![("x", ints(&[Some(1)]))]);
+    let two = file(vec![("x", ints(&[Some(2)])), ("y", ints(&[Some(5)]))]);
+    let member = |names: &[&str]| -> Vec<u8> {
+        let children: Vec<_> = names
+            .iter()
+            .map(|n| {
+                let f = Arc::new(Field::new(*n, DataType::Int64, false));
+                (f, ints(&[Some(5)]))
+            })
+            .collect();
+        file(vec![(
+            "s",
+            Arc::new(StructArray::from(children)) as ArrayRef,
+        )])
+    };
+    let (short, long) = (member(&["n"]), member(&["n", "m"]));
+    for (order, a, b, s, t) in [
+        ("as given", &one, &two, &short, &long),
+        ("reversed", &two, &one, &long, &short),
+    ] {
+        for e in nests(a, b, None) {
+            for (sql, want) in [
+                ("SELECT sum(x) FROM t", 3),
+                ("SELECT sum(y) FROM t", 5),
+                ("SELECT count(*) FROM t WHERE y IS NULL", 1),
+                ("SELECT count(*) FROM t WHERE y = 5", 1),
+                ("SELECT sum(x) FROM u", 7),
+            ] {
+                assert_eq!(answers(&e, sql), Ok(want), "{order} {sql}");
+            }
+            assert_eq!(e.describe("SELECT * FROM t").unwrap().len(), 2, "{order}");
+        }
+        for e in nests(s, t, None) {
+            let sql = "SELECT count(*) FROM t WHERE s.m IS NULL";
+            assert_eq!(answers(&e, sql), Ok(1), "{order}");
+            assert_eq!(answers(&e, "SELECT sum(s.m) FROM t"), Ok(5), "{order}");
+        }
+    }
+}
+
+#[test]
+fn a_nest_table_that_cannot_be_read_refuses_only_itself() {
+    let good = file(vec![("x", ints(&[Some(1)]))]);
+    let whole = bytes(0, 100);
+    let cut = whole[..whole.len() / 2].to_vec();
+    let date: ArrayRef = Arc::new(arrow::array::Date32Array::from(vec![1]));
+    let date = file(vec![("x", date)]);
+    let upper = file(vec![("X", ints(&[Some(1)]))]);
+    let wide = r#"{"tables":[{"table":"t","columns":[{"name":"x","storage":"word16"}]}]}"#;
+    for (why, bad, named) in [
+        ("truncated", &cut, "t-"),
+        ("another type", &date, "column x"),
+        ("another case", &upper, "different cases"),
+    ] {
+        for (order, a, b) in [("as given", &good, bad), ("reversed", bad, &good)] {
+            for schema_json in [None, Some(wide)] {
+                for e in nests(a, b, schema_json) {
+                    let at = format!("{why} {order}");
+                    assert_eq!(answers(&e, "SELECT sum(x) FROM u"), Ok(7), "{at}");
+                    for sql in ["SELECT count(*) FROM t", "SELECT 1 FROM u, t"] {
+                        let told = answers(&e, sql);
+                        let ok = told.as_ref().is_err_and(|m| m.contains(named));
+                        assert!(ok, "{at} {sql}: {told:?}");
+                    }
+                    let listed = "SELECT count(*) FROM information_schema.tables";
+                    assert_eq!(answers(&e, listed), Ok(2), "{at}");
+                }
+            }
+        }
+    }
+}
+
+/// Read by name, a column takes the type that holds every file's values as written, whichever
+/// file comes first.
+#[test]
+fn a_nest_column_of_two_types_takes_the_one_that_holds_both() {
+    let long = file(vec![("x", ints(&[Some(7)]))]);
+    let text = file(vec![("x", strings(&["007"]))]);
+    let b: ArrayRef = Arc::new(arrow::array::BooleanArray::from(vec![true]));
+    let boolean = file(vec![("x", b)]);
+    let double: ArrayRef = Arc::new(Float64Array::from(vec![2.5]));
+    let double = file(vec![("x", double)]);
+    let date: ArrayRef = Arc::new(arrow::array::Date32Array::from(vec![19_723]));
+    let date = file(vec![("x", date)]);
+    let noon = arrow::array::TimestampMicrosecondArray::from(vec![1_704_110_400_000_000]);
+    let noon = file(vec![("x", Arc::new(noon) as ArrayRef)]);
+    for (a, b, filter, want) in [
+        (&long, &text, "x = '007'", 1),
+        (&long, &text, "x = '7'", 1),
+        (&long, &boolean, "x = 7", 1),
+        (&long, &boolean, "x = 1", 1),
+        (&long, &double, "x = 2.5", 1),
+        (&long, &double, "x > 6.5", 1),
+        (&date, &noon, "x = TIMESTAMP '2024-01-01 12:00:00'", 1),
+        (&date, &noon, "x = TIMESTAMP '2024-01-01 00:00:00'", 1),
+    ] {
+        for (order, a, b) in [("as given", a, b), ("reversed", b, a)] {
+            for e in nests(a, b, None) {
+                let got = answers(&e, &format!("SELECT count(*) FROM t WHERE {filter}"));
+                assert_eq!(got, Ok(want), "{order} {filter}");
+            }
+        }
+    }
+}
+
+/// A filter on integer text compared as text would miss "007", and a zoned file under a naive
+/// column would be filtered in the wrong zone.
+#[test]
+fn a_nest_table_whose_filters_would_answer_wrongly_is_refused() {
+    use arrow::array::TimestampMicrosecondArray as Micros;
+    let long = file(vec![("x", ints(&[Some(7)]))]);
+    let text = file(vec![("x", strings(&["007"]))]);
+    for (order, a, b) in [("as given", &long, &text), ("reversed", &text, &long)] {
+        for e in nests(a, b, None) {
+            let got = answers(&e, "SELECT count(*) FROM t WHERE x = 7");
+            assert!(matches!(got, Ok(2) | Err(_)), "{order}: {got:?}");
+        }
+    }
+    let at = 1_704_110_400_000_123;
+    let naive: ArrayRef = Arc::new(Micros::from(vec![at]));
+    let zoned: ArrayRef = Arc::new(Micros::from(vec![at]).with_timezone("America/New_York"));
+    let (naive, zoned) = (file(vec![("x", naive)]), file(vec![("x", zoned)]));
+    for (order, a, b) in [("as given", &naive, &zoned), ("reversed", &zoned, &naive)] {
+        for e in nests(a, b, None) {
+            let sql = "SELECT count(*) FROM t WHERE x = TIMESTAMP '2024-01-01 12:00:00.000123'";
+            let got = answers(&e, sql);
+            assert!(matches!(got, Ok(2) | Err(_)), "{order}: {got:?}");
+        }
+    }
 }
