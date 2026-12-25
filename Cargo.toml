@@ -24,7 +24,7 @@ members = [
     "crates/burrmill-wasm",
 ]
 # Carried with one change each; see vendor/README.md.
-exclude = ["vendor/burrmill-parquet-source", "vendor/datafusion-expr"]
+exclude = ["vendor/burrmill-parquet-source", "vendor/datafusion-expr", "vendor/datafusion-physical-plan"]
 
 [workspace.package]
 edition = "2021"
@@ -74,3 +74,4 @@ strip = "symbols"
 # Cannot be renamed like the parquet source, so it reaches only this workspace; see vendor/README.md.
 [patch.crates-io]
 datafusion-expr = { path = "vendor/datafusion-expr" }
+datafusion-physical-plan = { path = "vendor/datafusion-physical-plan" }

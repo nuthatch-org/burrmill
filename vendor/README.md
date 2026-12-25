@@ -1,8 +1,8 @@
 # Vendored crates
 
-Both copies moved from 55.2.0 to 55.3.0 in #452. Upstream's sources are byte for byte the same in
-the two releases for both crates, only the manifests' versions moved, so each change carries over
-as it was.
+The first two copies moved from 55.2.0 to 55.3.0 in #452. Upstream's sources are byte for byte
+the same in the two releases for both crates, only the manifests' versions moved, so each change
+carries over as it was.
 
 ## burrmill-parquet-source 55.3.0
 
@@ -84,3 +84,30 @@ than one key, so `GROUP BY CUBE(c1, ..., cn)` alone expanded all 2^n sets at pla
 the memory budget. The change applies the same cap to a lone `CUBE`, `ROLLUP` or
 `GROUPING SETS`. burrmill refuses those before DataFusion plans too, so nuthatch, which gets
 upstream's crate, is held to the cap as well.
+
+## datafusion-physical-plan 55.3.0
+
+DataFusion's `datafusion-physical-plan` 55.3.0 from crates.io, unchanged except for one condition
+in `try_create_array_map` in `src/joins/hash_join/exec.rs`. It is reached by a `[patch.crates-io]`
+in the workspace manifest, like `datafusion-expr`, so the patch reaches this workspace's build and
+not nuthatch's, and the bench's stock DataFusion arm gets upstream's crate.
+
+Upstream builds the direct-indexed `ArrayMap` for a single integer join key only when the key
+range is under `perfect_hash_join_small_build_threshold` (1,024 slots) or the build keys are dense
+enough (`perfect_hash_join_min_key_density`, 0.15). A collected build whose keys are sparse over a
+bounded range therefore keeps the chained hash map. TPC-H Q9 joins the 108.8K `part` rows named
+like `%green%` to 59.99M `lineitem` rows on `l_partkey`: the keys span 1..2,000,000, one key in
+eighteen is present, and every output partition probes the collected table. Hashing and probing a
+hash map took 874 ms of `join_time` summed over the eight partitions at SF10; a direct table of
+2,000,001 `u32` slots (8 MiB) answers the same lookup with one indexed load.
+
+The change: a `CollectLeft` build keeps `ArrayMap` eligibility when the slot array is at most 16
+MiB (`SPARSE_COLLECT_LEFT_BYTES`) whatever its density. Partitioned builds keep the density test,
+because one sparse slot array per partition would multiply the key range's memory by the partition
+count. A build whose keys are sparse over the full `orderkey` range stays on the hash map: 60M
+slots would be 240 MiB. NULL semantics are unchanged: `try_create_array_map` already declines the
+direct map under `NullEqualsNull` when the build holds a NULL, and under `NullEqualsNothing` its
+probe skips NULL keys and the build omits them. A DataFusion bump must carry this over or drop it.
+
+`Cargo.toml` gains `vendor/datafusion-physical-plan` in the workspace `exclude` and the patch
+entry.

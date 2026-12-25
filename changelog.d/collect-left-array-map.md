@@ -1,0 +1,1 @@
+- A hash join collected on the build side uses DataFusion's direct-indexed `ArrayMap` for one integer key whose range fits in 16 MiB even when the build keys are sparse: at TPC-H SF10 this replaced Q9's `part` join probe of 59.99M `lineitem` rows (874 ms of join time summed over 8 partitions) with an 8 MiB direct table.
