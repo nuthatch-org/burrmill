@@ -84,7 +84,7 @@ def dataset(seed, scale, work, duckdb):
             cols = ", ".join(f"'{c}': '{ty}'" for c, ty in COLUMNS)
             group = 64 if scale == "small" else 10000
             script.append(
-                f"COPY (SELECT * FROM read_csv('{raw}', header=false, nullstr='\\N', "
+                f"COPY (SELECT * FROM read_csv('{raw}', auto_detect=false, delim=',', quote='\"', header=false, nullstr='\\N', "
                 f"allow_quoted_nulls=false, columns={{{cols}}})) TO '{path}' "
                 f"(FORMAT parquet, ROW_GROUP_SIZE {group});")
         tables[t] = files
@@ -395,15 +395,58 @@ class Gen:
             return (head + "SELECT (SELECT count(*) FROM c), (SELECT sum(v) FROM c), "
                     f"count(*), sum(id) FROM c{where()}"), False
         if shape == 4:
-            inner = (f"(SELECT id, v FROM c ORDER BY v{self.direction()}, id{self.limit()}) "
-                     f"UNION ALL (SELECT id, v FROM c ORDER BY id DESC{self.limit()})")
+            # Every column, since a CTE body's `id` need not be unique.
+            inner = (f"(SELECT id, v FROM c ORDER BY v{self.direction()}, id, g, d{self.limit()}) "
+                     f"UNION ALL (SELECT id, v FROM c ORDER BY id DESC, v, g, d{self.limit()})")
             return head + self.summary(inner, ["id", "v"]), False
         return (head + "SELECT count(*), sum(a.v), sum(a.id) FROM c AS a WHERE "
                 f"{r.choice(('', 'NOT '))}EXISTS (SELECT 1 FROM c AS x WHERE x.k = a.k "
                 "AND x.v <> a.v)"), False
 
+    def subquery(self):
+        """Subqueries as values, HAVING, FILTER, QUALIFY, USING and three-way joins."""
+        r = self.r
+        t, c = r.choice(TABLES), r.choice(TABLES)
+        corr = f"c.k = a.k AND {self.residual()}"
+        shape = r.randrange(6)
+        if shape < 3:
+            value = r.choice((
+                f"(SELECT count(*) FROM {c} AS c WHERE {corr})",
+                f"(SELECT max(c.v) FROM {c} AS c WHERE {corr})",
+                f"(SELECT sum(c.d) FROM {c} AS c WHERE c.k = a.k)",
+                f"EXISTS (SELECT 1 FROM {c} AS c WHERE {corr})",
+                f"a.v IN (SELECT c.v FROM {c} AS c WHERE {corr})",
+                f"a.v NOT IN (SELECT c.v FROM {c} AS c{self.where('c')})",
+                f"a.k IN (SELECT c.k FROM {c} AS c{self.where('c')})",
+            ))
+            inner = (f"SELECT a.id AS aid, {value} AS x FROM {t} AS a{self.where('a')}")
+            if self.scale != "small":
+                inner += " ORDER BY aid" + r.choice((" LIMIT 100", " LIMIT 20 OFFSET 500"))
+                return inner, True
+            return inner, False
+        if shape == 3:
+            g = r.choice(("k", "g", "dt", "b"))
+            return (f"SELECT {g}, count(*) FILTER (WHERE {self.pred()}), "
+                    f"sum(v) FILTER (WHERE {self.pred()}), count(DISTINCT g) FROM {t}"
+                    f"{self.where()} GROUP BY {g} HAVING count(*) > {r.randint(0, 3)} "
+                    f"ORDER BY {g}{self.direction()}{self.limit()}"), True
+        if shape == 4:
+            p = r.choice(("k", "g", "k, g"))
+            inner = (f"SELECT id, k, v FROM {t}{self.where()} QUALIFY row_number() OVER "
+                     f"(PARTITION BY {p} ORDER BY {self.keys()}, id) <= {r.randint(1, 3)}")
+            return self.summary(inner, ["id", "k", "v"]), False
+        if self.scale == "small":
+            join = r.choice(("JOIN", "LEFT JOIN", "FULL JOIN"))
+            return (f"SELECT k, a.id, c.id, e.id FROM t AS a {join} u AS c USING (k) "
+                    f"{join} t AS e USING (k){self.where('a')}"), False
+        inner = (f"SELECT a.id AS aid, c.id AS cid, e.id AS eid FROM t AS a "
+                 f"{r.choice(('JOIN', 'LEFT JOIN'))} u AS c ON a.id = c.id "
+                 f"{r.choice(('JOIN', 'LEFT JOIN', 'FULL JOIN'))} t AS e ON e.id = c.id AND "
+                 f"e.v > a.v")
+        return self.summary(inner, ["aid", "cid", "eid"]), False
 
-FAMILIES = ("order_limit", "join", "semi", "distinct", "setop", "window", "cte")
+
+FAMILIES = ("order_limit", "join", "semi", "distinct", "setop", "window", "cte", "subquery")
 
 
 # ---------------------------------------------------------------- engines
@@ -417,7 +460,8 @@ def duck(args, tables, sql, timeout):
         input=f"SET threads=4;{views}\n{sql};\n", capture_output=True, text=True, timeout=timeout)
     if p.returncode:
         return None, " ".join(p.stderr.split())[:300]
-    return [r for r in csv.reader(io.StringIO(p.stdout))], None
+    # DuckDB writes a lone empty string as an empty line, which csv reads as no fields.
+    return [r or [""] for r in csv.reader(io.StringIO(p.stdout))], None
 
 
 class Runner:
@@ -496,6 +540,10 @@ def kind_of(error):
     m = error.lower()
     if any(s in m for s in ("resources exhausted", "memory", "limit exceeded", "budget")):
         return "refused-memory"
+    # A statement the engine says it will not run is a gap, not a fault.
+    if any(s in m for s in ("refusing plan", "deterministic mode:", "strict decimals:",
+                            "not supported")):
+        return "refused"
     return "error"
 
 
