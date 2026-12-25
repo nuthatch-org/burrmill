@@ -322,8 +322,7 @@ fn invalid_utf8_in_a_string_column_is_refused_at_any_length() {
         let dir = tempfile::tempdir().unwrap();
         let file = std::fs::File::create(dir.path().join("bad.parquet")).unwrap();
         let schema = parse_message_type("message s { required binary who (UTF8); }").unwrap();
-        let mut w =
-            SerializedFileWriter::new(file, Arc::new(schema), Default::default()).unwrap();
+        let mut w = SerializedFileWriter::new(file, Arc::new(schema), Default::default()).unwrap();
         let mut group = w.next_row_group().unwrap();
         let mut column = group.next_column().unwrap().unwrap();
         column
