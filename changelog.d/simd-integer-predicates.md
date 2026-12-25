@@ -1,0 +1,1 @@
+- Comparisons of integer, date and timestamp columns with a literal inside a progressive filter use SIMD: SSE2 or AVX2 on x86-64, NEON on aarch64 (up to 32 bits wide), `simd128` on wasm32, which the browser tab now needs. Hash loops and decimal and float predicates are unchanged (#668)
