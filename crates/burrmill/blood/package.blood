@@ -1,0 +1,5 @@
+Package {
+    name: "burrmill_kernels"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["burrmill_blood_q6_revenue"] }
+}
