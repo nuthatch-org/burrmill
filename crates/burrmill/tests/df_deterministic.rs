@@ -577,3 +577,78 @@ fn a_limit_that_stops_early_has_one_outcome_at_every_thread_count() {
         diverging.join("\n")
     );
 }
+
+/// A statement, and the same one with every tie of its order spelled out and nothing hidden from
+/// its sort, so that its first column is the answer whatever breaks ties.
+const ORDERED: &[(&str, &str)] = &[
+    (
+        "SELECT id FROM t ORDER BY v LIMIT 9",
+        "SELECT id, v FROM t ORDER BY v, id LIMIT 9",
+    ),
+    (
+        "SELECT id FROM t ORDER BY v + 0 DESC LIMIT 9 OFFSET 4",
+        "SELECT id, v + 0 AS w FROM t ORDER BY w DESC, id LIMIT 9 OFFSET 4",
+    ),
+    (
+        "SELECT CAST(id AS VARCHAR) AS c FROM t ORDER BY v DESC NULLS FIRST, id DESC LIMIT 9",
+        "SELECT CAST(id AS VARCHAR) AS c, v, id AS j FROM t ORDER BY v DESC NULLS FIRST, j DESC LIMIT 9",
+    ),
+    (
+        "SELECT id FROM t ORDER BY v NULLS LAST, id DESC OFFSET 5990",
+        "SELECT id, v FROM t ORDER BY v NULLS LAST, id DESC OFFSET 5990",
+    ),
+    (
+        "SELECT id FROM (SELECT * FROM t ORDER BY v DESC, id) s WHERE id > 100 LIMIT 9",
+        "SELECT id, v FROM t WHERE id > 100 ORDER BY v DESC, id LIMIT 9",
+    ),
+    (
+        "SELECT id FROM (SELECT id FROM t ORDER BY v, id LIMIT 20) s LIMIT 9",
+        "SELECT id, v FROM t ORDER BY v, id LIMIT 9",
+    ),
+    (
+        "SELECT a.id FROM t a JOIN t b ON a.id = b.id + 1 ORDER BY b.v, b.id LIMIT 9",
+        "SELECT a.id, b.v, b.id AS j FROM t a JOIN t b ON a.id = b.id + 1 ORDER BY b.v, j LIMIT 9",
+    ),
+    (
+        "SELECT k FROM t GROUP BY k ORDER BY sum(id) DESC LIMIT 3",
+        "SELECT k, sum(id) AS s FROM t GROUP BY k ORDER BY s DESC LIMIT 3",
+    ),
+    (
+        "SELECT DISTINCT ON (v) id FROM t ORDER BY v DESC, k",
+        "SELECT id, v FROM (SELECT id, v, row_number() OVER (PARTITION BY v \
+         ORDER BY k, id) AS n FROM t) s WHERE n = 1 ORDER BY v DESC",
+    ),
+    (
+        "SELECT DISTINCT ON (v) id FROM t ORDER BY v, id DESC LIMIT 3",
+        "SELECT max(id), v FROM t GROUP BY v ORDER BY v LIMIT 3",
+    ),
+    (
+        "SELECT DISTINCT ON (v) id FROM t",
+        "SELECT min(id), v FROM t GROUP BY v ORDER BY v NULLS FIRST",
+    ),
+];
+
+/// The requested order picks the rows and orders them; determinism only breaks its ties.
+#[test]
+fn an_order_by_what_is_not_selected_still_picks_the_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engines = engines(tmp.path(), true);
+    let plain = self::engines(tmp.path(), false);
+    let first_column = |e: &Engine, sql: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        for b in e.sql(sql).unwrap() {
+            let c = arrow::compute::cast(b.column(0), &DataType::Utf8).unwrap();
+            let c = c.as_any().downcast_ref::<StringArray>().unwrap();
+            out.extend(c.iter().map(|v| v.unwrap_or("NULL").to_string()));
+        }
+        out
+    };
+    for (sql, spelled) in ORDERED {
+        // One partition of one file, with no deterministic rewrite.
+        let want = first_column(&plain[0].1, spelled);
+        assert!(!want.is_empty(), "{spelled}");
+        for (name, e) in &engines {
+            assert_eq!(first_column(e, sql), want, "{sql}: {name}");
+        }
+    }
+}

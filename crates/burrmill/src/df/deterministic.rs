@@ -14,7 +14,7 @@ use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion_common::{Column, DFSchema, Result, plan_err};
 use datafusion_expr::expr::{ScalarFunction, Sort, WindowFunction};
-use datafusion_expr::logical_plan::{Limit, Sort as SortPlan};
+use datafusion_expr::logical_plan::{Distinct, Limit, Sort as SortPlan};
 use datafusion_expr::{Expr, ExprSchemable, LogicalPlan, Volatility, WindowFrameUnits};
 use datafusion_optimizer::AnalyzerRule;
 
@@ -108,7 +108,9 @@ impl AnalyzerRule for Deterministic {
                         Ok(t)
                     }
                 })?;
-                let t = t.transform_data(limit_ordered)?;
+                let t = t
+                    .transform_data(limit_ordered)?
+                    .transform_data(distinct_on_ordered)?;
                 if t.transformed {
                     Ok(Transformed::yes(t.data.recompute_schema()?))
                 } else {
@@ -116,7 +118,7 @@ impl AnalyzerRule for Deterministic {
                 }
             })?
             .data;
-        ordered_answer(plan)
+        Ok(totally_ordered(plan)?.0)
     }
 }
 
@@ -376,8 +378,7 @@ fn cast_cannot_fail(from: &DataType, to: &DataType) -> bool {
     }
 }
 
-/// A LIMIT keeps the rows a total order puts first: its sort's ties broken by every column, or
-/// a sort of every column where it has none.
+/// A LIMIT keeps the rows a total order puts first: its input [`totally_ordered`].
 fn limit_ordered(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
     let LogicalPlan::Limit(Limit { skip, fetch, input }) = p else {
         return Ok(Transformed::no(p));
@@ -396,7 +397,34 @@ fn limit_ordered(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
     })
 }
 
-/// `p` sorted by every column: its own sort's keys first, where it is a sort.
+/// DISTINCT ON keeps the first row of each group in its ORDER BY's order, and hands the groups
+/// over in that order. Ties are broken by every column of the input, so that the row kept is one
+/// row; with no ORDER BY, the order is the ON keys' and then every column's.
+fn distinct_on_ordered(p: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+    let LogicalPlan::Distinct(Distinct::On(mut d)) = p else {
+        return Ok(Transformed::no(p));
+    };
+    let before = d.sort_expr.as_ref().map(Vec::len);
+    // The keys lead the order, as DataFusion requires of a written ORDER BY.
+    let keys = d.sort_expr.take().unwrap_or_else(|| {
+        let key = |e: &Expr| Sort::new(e.clone(), true, true);
+        d.on_expr.iter().map(key).collect()
+    });
+    let keys = ties_broken(keys, d.input.schema());
+    let changed = before != Some(keys.len());
+    d.sort_expr = Some(keys);
+    let p = LogicalPlan::Distinct(Distinct::On(d));
+    Ok(if changed {
+        Transformed::yes(p)
+    } else {
+        Transformed::no(p)
+    })
+}
+
+/// `p` in a total order. The order it already has stays: the sort that gives it, below any
+/// projection, filter or alias, has its ties broken by every column of what it sorts, which
+/// holds the keys the statement did not select. A LIMIT or a DISTINCT ON there was ordered on
+/// the way up. Where `p` has no order, it is sorted by every column.
 fn totally_ordered(p: LogicalPlan) -> Result<(LogicalPlan, bool)> {
     match p {
         LogicalPlan::Sort(s) => {
@@ -411,6 +439,26 @@ fn totally_ordered(p: LogicalPlan) -> Result<(LogicalPlan, bool)> {
                 }),
                 changed,
             ))
+        }
+        LogicalPlan::Limit(_) | LogicalPlan::Distinct(Distinct::On(_)) => Ok((p, false)),
+        p @ (LogicalPlan::Projection(_)
+        | LogicalPlan::Filter(_)
+        | LogicalPlan::SubqueryAlias(_))
+            if keeps_an_order(&p) =>
+        {
+            let t = p.map_children(|c| {
+                let (c, changed) = totally_ordered(c)?;
+                Ok(if changed {
+                    Transformed::yes(c)
+                } else {
+                    Transformed::no(c)
+                })
+            })?;
+            if t.transformed {
+                Ok((t.data.recompute_schema()?, true))
+            } else {
+                Ok((t.data, false))
+            }
         }
         other => {
             let expr = ties_broken(Vec::new(), other.schema());
@@ -429,33 +477,18 @@ fn totally_ordered(p: LogicalPlan) -> Result<(LogicalPlan, bool)> {
     }
 }
 
-/// The answer in a total order: the outermost sort, below any projection over it, with its ties
-/// broken, or a sort of every output column on top.
-fn ordered_answer(plan: LogicalPlan) -> Result<LogicalPlan> {
-    fn reaches_sort(p: &LogicalPlan) -> bool {
-        match p {
-            LogicalPlan::Sort(_) | LogicalPlan::Limit(_) => true,
-            LogicalPlan::Projection(x) => reaches_sort(&x.input),
-            LogicalPlan::SubqueryAlias(x) => reaches_sort(&x.input),
-            _ => false,
+/// Whether `p` hands over the order of a sort, a LIMIT or a DISTINCT ON below it, through operators that keep
+/// their input's order.
+fn keeps_an_order(p: &LogicalPlan) -> bool {
+    match p {
+        LogicalPlan::Sort(_) | LogicalPlan::Limit(_) | LogicalPlan::Distinct(Distinct::On(_)) => {
+            true
         }
+        LogicalPlan::Projection(x) => keeps_an_order(&x.input),
+        LogicalPlan::Filter(x) => keeps_an_order(&x.input),
+        LogicalPlan::SubqueryAlias(x) => keeps_an_order(&x.input),
+        _ => false,
     }
-    if !reaches_sort(&plan) {
-        return Ok(totally_ordered(plan)?.0);
-    }
-    fn down(p: LogicalPlan) -> Result<LogicalPlan> {
-        Ok(match p {
-            // A LIMIT was ordered on the way up.
-            LogicalPlan::Limit(_) => p,
-            LogicalPlan::Sort(_) => totally_ordered(p)?.0,
-            LogicalPlan::Projection(_) | LogicalPlan::SubqueryAlias(_) => {
-                let p = p.map_children(|c| Ok(Transformed::yes(down(c)?)))?.data;
-                p.recompute_schema()?
-            }
-            p => p,
-        })
-    }
-    down(plan)
 }
 
 /// `batches` as a deterministic answer is handed over: concatenated, cut every [`BATCH_ROWS`]
