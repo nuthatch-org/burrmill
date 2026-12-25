@@ -32,6 +32,7 @@ datafusion = [
     "dep:log",
     "dep:object_store",
     "dep:regex",
+    "dep:regex-syntax",
     "dep:serde_json",
     "dep:recursive",
     "dep:tokio",
@@ -78,6 +79,7 @@ async-trait = { version = "0.1", optional = true }
 recursive = { version = "0.1.1", optional = true }
 bytes = { version = "1", optional = true }
 regex = { version = "1", optional = true }
+regex-syntax = { version = "0.8", optional = true }
 # The tab's CSV and JSON reader, for `EngineBuilder::csv` and `json` (#389). No C, as in the tab.
 burrmill-ingest = { path = "../burrmill-ingest", version = "0.0.1", features = ["json"], optional = true }
 # Receipts' content hashes; already in DataFusion's graph, and pure Rust for the tab.
