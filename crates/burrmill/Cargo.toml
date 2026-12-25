@@ -628,3 +628,8 @@ required-features = ["datafusion"]
 name = "df_rowsubqueries"
 path = "tests/df_rowsubqueries.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "df_arraymap"
+path = "tests/df_arraymap.rs"
+required-features = ["datafusion"]
