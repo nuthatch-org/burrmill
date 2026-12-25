@@ -1,0 +1,61 @@
+{
+ "note": "medians as printed by receipt.py; the run stopped at its time limit before the samples were written",
+ "rows": [
+  {
+   "query": "point-lookup",
+   "cache": "cold",
+   "build": "base",
+   "n": 10,
+   "median_ms": 15963,
+   "outliers": 0,
+   "median_ms_without_outliers": 15963,
+   "median_cpu_s": 64.85,
+   "peak_rss_mb": 1486,
+   "answers": [
+    "9f128ea33f6e88d4"
+   ]
+  },
+  {
+   "query": "point-lookup",
+   "cache": "cold",
+   "build": "new",
+   "n": 10,
+   "median_ms": 744,
+   "outliers": 1,
+   "median_ms_without_outliers": 669,
+   "median_cpu_s": 1.0,
+   "peak_rss_mb": 275,
+   "answers": [
+    "9f128ea33f6e88d4"
+   ]
+  },
+  {
+   "query": "point-lookup",
+   "cache": "warm",
+   "build": "base",
+   "n": 10,
+   "median_ms": 24621,
+   "outliers": 0,
+   "median_ms_without_outliers": 24621,
+   "median_cpu_s": 78.08,
+   "peak_rss_mb": 1431,
+   "answers": [
+    "9f128ea33f6e88d4"
+   ]
+  },
+  {
+   "query": "point-lookup",
+   "cache": "warm",
+   "build": "new",
+   "n": 10,
+   "median_ms": 971,
+   "outliers": 1,
+   "median_ms_without_outliers": 963,
+   "median_cpu_s": 0.98,
+   "peak_rss_mb": 293,
+   "answers": [
+    "9f128ea33f6e88d4"
+   ]
+  }
+ ]
+}

@@ -275,8 +275,14 @@ fn looks_up(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPlan>) ->
 }
 
 /// The column an equality or an `IN` list compares with literals, and how many it compares with.
+/// A list of up to three values arrives as the `OR` of their equalities.
 fn lookup(conjunct: &Arc<dyn PhysicalExpr>) -> Option<(&Column, usize)> {
     if let Some(b) = conjunct.downcast_ref::<BinaryExpr>() {
+        if *b.op() == Operator::Or {
+            let (column, left) = lookup(b.left())?;
+            let (other, right) = lookup(b.right())?;
+            return (column.name() == other.name()).then_some((column, left + right));
+        }
         let (column, other) = match b.left().downcast_ref::<Column>() {
             Some(c) => (c, b.right()),
             None => (b.right().downcast_ref::<Column>()?, b.left()),

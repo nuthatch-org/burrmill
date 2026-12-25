@@ -169,9 +169,12 @@ fn an_unclustered_equality_filters_above_the_reader() {
 fn a_lookup_beside_text_filters_in_the_reader() {
     let tmp = tempfile::tempdir().unwrap();
     let e = engine(tmp.path());
-    for (filter, found) in [("n = 17", 1), ("n IN (3, 5, 7, 11, 13)", 5)] {
+    for (filter, found, first) in [
+        ("n = 17", 1, "note 17"),
+        ("n IN (11, 13)", 2, "note 11"),
+        ("n IN (3, 5, 7, 11, 13)", 5, "note 11"),
+    ] {
         let sql = format!("SELECT count(*) AS c, min(note) AS m FROM rows WHERE {filter}");
-        let first = if found == 1 { "note 17" } else { "note 11" };
         assert_eq!(
             answer(&e, &sql),
             [format!(r#"{{"c":{found},"m":"{first}"}}"#)]
@@ -194,9 +197,14 @@ fn a_filter_that_is_not_a_lookup_filters_above_the_reader() {
     for sql in [
         "SELECT count(*) AS c, min(note) AS m FROM rows WHERE d = 17".to_string(),
         format!("SELECT count(*) AS c, min(note) AS m FROM rows WHERE n IN ({list})"),
+        "SELECT count(*) AS c, min(note) AS m FROM rows WHERE n = 17 OR q = 3".to_string(),
         "SELECT count(*) AS c, sum(price) AS s FROM rows WHERE n = 17".to_string(),
     ] {
-        assert_eq!(pruned_in_reader(&e, &sql), "0", "the reader evaluated {sql}");
+        assert_eq!(
+            pruned_in_reader(&e, &sql),
+            "0",
+            "the reader evaluated {sql}"
+        );
     }
 }
 
