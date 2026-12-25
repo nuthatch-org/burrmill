@@ -1509,9 +1509,6 @@ pub(super) fn leading_keyword(sql: &str) -> &str {
     }
 }
 
-/// `__raw`, `__hot` and `__union` are refused when the walk can see them. A statement it cannot
-/// parse is left to the engine parser, which accepts more of DuckDB than the walk does (#10).
-#[cfg(not(target_arch = "wasm32"))]
 fn refuse_non_query(sql: &str) -> Result<()> {
     let trimmed = leading_keyword(sql);
     let head = trimmed
