@@ -967,7 +967,11 @@ impl Engine {
     }
 
     /// A statement run before, under the same catalogue and settings, is not planned again.
-    fn cached_plan(&self, sql: &str, params: &[Param]) -> Option<datafusion_expr::LogicalPlan> {
+    fn cached_plan(
+        &self,
+        sql: &str,
+        params: &[Param],
+    ) -> Option<Arc<datafusion_expr::LogicalPlan>> {
         if !params.is_empty() {
             return None;
         }
@@ -1043,12 +1047,14 @@ impl Engine {
             Planned::Optimized(p) => p,
             Planned::Fresh(logical) => {
                 let stamp = self.session.stamp();
+                let keep = params.is_empty() && self.session.may_keep(sql, &logical);
                 let optimized = self
                     .session
-                    .optimize(&logical)
+                    .optimize_owned(logical)
                     .map_err(|e| planning_err(token, e))?;
-                if params.is_empty() {
-                    self.session.keep_plan(sql, stamp, &logical, &optimized);
+                let optimized = Arc::new(optimized);
+                if keep {
+                    self.session.keep_plan(sql, stamp, &optimized);
                 }
                 optimized
             }
@@ -1171,7 +1177,7 @@ impl Engine {
 /// A statement's logical plan as parsed and bound, or as optimized by an earlier run of it.
 enum Planned {
     Fresh(datafusion_expr::LogicalPlan),
-    Optimized(datafusion_expr::LogicalPlan),
+    Optimized(Arc<datafusion_expr::LogicalPlan>),
 }
 
 /// A task stopped with the statement that spawned it, refused or cancelled.
@@ -1210,8 +1216,9 @@ impl Engine {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn parquet_scans_with_params(&self, sql: &str, params: &[Param]) -> Result<u64> {
         self.refuse_long_sql(sql)?;
-        refuse_hidden_names(sql)?;
-        let logical = plan_query(&self.session, sql, &self.cancel)?;
+        // Refused from the plan's own parse, as `sql` refuses: a host asks this of every
+        // statement, and a parse of its own doubled that work.
+        let logical = plan_served(&self.session, sql, &self.cancel)?;
         refuse_non_query(sql)?;
         self.refuse_explain(&logical)?;
         let logical = params::bind(logical, params)?;
@@ -1341,12 +1348,31 @@ fn plan_query(
     sql: &str,
     cancel: &crate::CancelToken,
 ) -> Result<datafusion_expr::LogicalPlan> {
-    let owned = sql.to_string();
+    plan_on_thread(session, sql, cancel, false)
+}
+
+/// As [`plan_query`], refusing what the SQL surface does not serve.
+#[cfg(not(target_arch = "wasm32"))]
+fn plan_served(
+    session: &MiniSession,
+    sql: &str,
+    cancel: &crate::CancelToken,
+) -> Result<datafusion_expr::LogicalPlan> {
+    plan_on_thread(session, sql, cancel, true)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn plan_on_thread(
+    session: &MiniSession,
+    sql: &str,
+    cancel: &crate::CancelToken,
+    served: bool,
+) -> Result<datafusion_expr::LogicalPlan> {
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
             .name("burrmill-plan".into())
             .stack_size(PLAN_STACK_BYTES)
-            .spawn_scoped(scope, || plan_query_on_stack(session, &owned, cancel))
+            .spawn_scoped(scope, || plan_on_stack(session, sql, cancel, served))
             .map_err(|e| BurrmillError::Substrate(format!("planner thread: {e}")))?;
         handle.join().unwrap_or_else(|p| Err(panicked(p)))
     })
@@ -1363,6 +1389,7 @@ fn panicked(payload: Box<dyn std::any::Any + Send>) -> BurrmillError {
     BurrmillError::Internal(format!("the engine panicked: {}", clipped(m)))
 }
 
+#[cfg(target_arch = "wasm32")]
 fn plan_query_on_stack(
     session: &MiniSession,
     sql: &str,
@@ -1485,10 +1512,6 @@ pub(super) fn leading_keyword(sql: &str) -> &str {
 /// `__raw`, `__hot` and `__union` are refused when the walk can see them. A statement it cannot
 /// parse is left to the engine parser, which accepts more of DuckDB than the walk does (#10).
 #[cfg(not(target_arch = "wasm32"))]
-fn refuse_hidden_names(sql: &str) -> Result<()> {
-    crate::inspect::unserved(sql).map_or(Ok(()), Err)
-}
-
 fn refuse_non_query(sql: &str) -> Result<()> {
     let trimmed = leading_keyword(sql);
     let head = trimmed
@@ -1635,4 +1658,21 @@ fn tab_pool() -> Result<Arc<rayon::ThreadPool>> {
             .map_err(|e| BurrmillError::Substrate(e.to_string()))?;
         Ok(Arc::clone(p.get_or_init(|| Arc::new(pool))))
     })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::Engine;
+
+    /// A statement run again takes its plan from the cache by reference, not as a copy of the tree.
+    #[test]
+    fn a_kept_plan_is_shared_not_copied() {
+        let engine = Engine::open_empty().unwrap();
+        let sql = "SELECT CASE WHEN x = 1 THEN 'a' ELSE 'b' END FROM (VALUES (1), (2)) t(x)";
+        let first = engine.sql(sql).unwrap();
+        let kept = engine.session.cached_plan(sql).expect("plan kept");
+        assert_eq!(engine.sql(sql).unwrap(), first);
+        let again = engine.session.cached_plan(sql).expect("plan kept");
+        assert!(std::sync::Arc::ptr_eq(&kept, &again));
+    }
 }

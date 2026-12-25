@@ -154,21 +154,10 @@ pub(crate) fn hidden_name(sql: &str) -> Option<String> {
     hidden_in(&stmts)
 }
 
-/// Why the engine's surface refuses what `sql` reaches before planning it, from one parse: the
-/// first hidden name any statement names, then a table position [`reach`] would not serve. A
-/// statement that does not parse is left to the engine's parser.
-#[cfg(all(feature = "datafusion", not(target_arch = "wasm32")))]
-pub(crate) fn unserved(sql: &str) -> Option<BurrmillError> {
-    let stmts = parse(&crate::listcomp::before_parse(sql)).ok()?;
-    let query = match stmts.as_slice() {
-        [q @ Statement::Query(_)] => Some(q),
-        _ => None,
-    };
-    unserved_parsed(stmts.iter(), query)
-}
-
-/// As [`unserved`], over statements already parsed as written: `all` for hidden names, and
-/// `query`, the statement when it is a single query, for the table positions.
+/// Why the engine's surface refuses what a statement reaches before planning it, over statements
+/// parsed as written: the first hidden name `all` names, `EXPLAIN` included, then a table position
+/// [`reach`] would not serve in `query`, the statement when it is a single query. Hidden names are
+/// looked for apart, since [`reach`] stops at its first fault (#189).
 #[cfg(feature = "datafusion")]
 pub(crate) fn unserved_parsed<'a>(
     all: impl IntoIterator<Item = &'a Statement>,
@@ -226,7 +215,7 @@ pub fn reach(sql: &str) -> Result<Reach> {
 fn reach_serving(sql: &str, serves: &str) -> Result<Reach> {
     // The same rewrite `Engine` parses with, so a comprehension does not hide the tables in it.
     let expanded = crate::listcomp::before_parse(sql);
-    let sql = expanded.as_str();
+    let sql: &str = &expanded;
     let stmts = parse(sql).map_err(|e| BurrmillError::Parse(format!("Parser Error: {e}")))?;
     let [stmt] = stmts.as_slice() else {
         return Err(refused(format!(

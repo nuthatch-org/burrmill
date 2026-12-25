@@ -284,23 +284,25 @@ struct Classes {
 }
 
 impl Classes {
-    fn find(&self, c: &Column) -> Column {
-        let mut c = c.clone();
-        while let Some(p) = self.parent.get(&c) {
-            if *p == c {
+    fn find<'a>(&'a self, mut c: &'a Column) -> &'a Column {
+        while let Some(p) = self.parent.get(c) {
+            if p == c {
                 break;
             }
-            c = p.clone();
+            c = p;
         }
         c
     }
 
     fn union(&mut self, a: &Column, b: &Column) {
         for c in [a, b] {
-            self.parent.entry(c.clone()).or_insert_with(|| c.clone());
+            if !self.parent.contains_key(c) {
+                self.parent.insert(c.clone(), c.clone());
+            }
         }
         let (ra, rb) = (self.find(a), self.find(b));
         if ra != rb {
+            let (ra, rb) = (ra.clone(), rb.clone());
             self.parent.insert(ra, rb);
         }
     }
@@ -313,7 +315,7 @@ impl Classes {
             .keys()
             .filter(|m| self.find(m) == root)
             .collect();
-        all.sort_by_key(|m| m.flat_name());
+        all.sort_by_cached_key(|m| m.flat_name());
         all.into_iter()
     }
 }
