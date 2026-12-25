@@ -872,6 +872,19 @@ fn parquet_scans_count_reads_of_segments_and_refuse_what_rescans() {
         2
     );
     assert_eq!(n("SELECT name FROM labels").unwrap(), 0);
+    // Refused as `sql` refuses it, from the parse the count is planned from.
+    for hidden in ["SELECT * FROM t__raw", "EXPLAIN SELECT * FROM t__hot"] {
+        let refused = n(hidden).unwrap_err().to_string();
+        assert!(
+            refused.contains("is not a table this surface serves"),
+            "{refused}"
+        );
+        assert_eq!(
+            refused,
+            engine.sql(hidden).unwrap_err().to_string(),
+            "{hidden}"
+        );
+    }
     assert_eq!(
         n("SELECT who FROM t ORDER BY block_number LIMIT 1").unwrap(),
         1

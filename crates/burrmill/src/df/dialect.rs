@@ -60,7 +60,7 @@ pub(crate) fn parse_statements_until(
     let expanded = super::literals::join_adjacent(&expanded)?;
     let (expanded, asof_at) = super::asof::blank(&expanded);
     let parsed = bounded(&expanded, token, || {
-        DFParser::parse_sql_with_dialect(expanded.as_str(), &Duck)
+        DFParser::parse_sql_with_dialect(&expanded, &Duck)
     })?
     .map_err(|e| {
         let text = parser_text(&e);
@@ -781,7 +781,7 @@ fn refuse_asof(
 
 /// Parse with DuckDB's dialect and rewrite into what DataFusion plans. The result columns' DuckDB
 /// names come back too, taken from the statement as written, before any rewrite. `served` first
-/// refuses what the SQL surface does not serve, as [`crate::inspect::unserved`]
+/// refuses what the SQL surface does not serve, as [`crate::inspect::unserved_parsed`]
 /// would, from the statements as written and this one parse.
 pub fn parse(
     sql: &str,

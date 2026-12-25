@@ -4,28 +4,41 @@
 //! `string_split`), and `list_transform` / `list_filter` already answer as DuckDB does, so the
 //! text is rewritten into those before either parser sees it.
 
+use std::borrow::Cow;
+
 /// `[expr FOR x IN list]` as `list_transform`, and `IF` as a `list_filter` in front of it.
-pub fn expand(sql: &str) -> String {
-    let mut cur = sql.to_string();
+/// Borrowed where there is nothing to rewrite.
+pub fn expand(sql: &str) -> Cow<'_, str> {
+    let mut cur = Cow::Borrowed(sql);
+    if !sql.contains('[') {
+        return cur;
+    }
     for _ in 0..16 {
         let next = pass(&cur);
         if next == cur {
             return cur;
         }
-        cur = next;
+        cur = Cow::Owned(next);
     }
     cur
 }
 
 /// Every text rewrite made before a parser sees DuckDB's SQL.
-pub fn before_parse(sql: &str) -> String {
-    drop_materialized(&expand(sql))
+pub fn before_parse(sql: &str) -> Cow<'_, str> {
+    match expand(sql) {
+        Cow::Borrowed(sql) => drop_materialized(sql),
+        Cow::Owned(sql) => Cow::Owned(drop_materialized(&sql).into_owned()),
+    }
 }
 
 /// `AS [NOT] MATERIALIZED (` as `AS (`: a planner hint to DuckDB, which sqlparser reads only for
 /// Postgres. Strings and comments are left as written.
-pub fn drop_materialized(sql: &str) -> String {
+pub fn drop_materialized(sql: &str) -> Cow<'_, str> {
     let b = sql.as_bytes();
+    let word = b"materialized";
+    if !b.windows(word.len()).any(|w| w.eq_ignore_ascii_case(word)) {
+        return Cow::Borrowed(sql);
+    }
     let mut out = String::with_capacity(sql.len());
     let mut i = 0;
     while i < b.len() {
@@ -51,7 +64,7 @@ pub fn drop_materialized(sql: &str) -> String {
         out.push(ch);
         i += ch.len_utf8();
     }
-    out
+    Cow::Owned(out)
 }
 
 /// At `AS`, the index of the `(` after `[NOT] MATERIALIZED`, if that is what follows.
@@ -346,6 +359,19 @@ fn skip_block(sql: &str, i: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_with_nothing_to_rewrite_is_not_copied() {
+        for sql in [
+            "SELECT 1",
+            "SELECT [1, 2], 'FOR' FROM t",
+            "WITH c AS (SELECT 1) SELECT * FROM c",
+        ] {
+            assert!(matches!(before_parse(sql), Cow::Borrowed(_)), "{sql}");
+        }
+        let hinted = "WITH c AS materialized (SELECT 1) SELECT * FROM c";
+        assert_eq!(before_parse(hinted), "WITH c AS (SELECT 1) SELECT * FROM c");
+    }
 
     #[test]
     fn a_comprehension_becomes_list_transform() {
