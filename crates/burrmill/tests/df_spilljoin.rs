@@ -354,12 +354,19 @@ fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_joi
     count(&spilling, sql).unwrap();
 }
 
-/// `rows` of `(k, s)` as [`write`] writes them, every twentieth key NULL.
-fn write_scattered(path: &Path, rows: i64, salt: i64) -> Vec<(Option<i64>, i64)> {
+/// `rows` of `(k, s)` as [`write`] writes them, every twentieth key NULL, and key 7 on every
+/// `hot`th row besides.
+fn write_scattered(path: &Path, rows: i64, salt: i64, hot: i64) -> Vec<(Option<i64>, i64)> {
     let mix = |i: i64, of: i64| (i.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 17).rem_euclid(of);
     let data: Vec<_> = (0..rows)
         .map(|i| {
-            let k = (i % 20 != 0).then(|| mix(i + salt, 500_000));
+            let k = (i % 20 != 0).then(|| {
+                if i % hot == 1 {
+                    7
+                } else {
+                    mix(i + salt, 500_000)
+                }
+            });
             (k, mix(i + 2 * salt + 11, 100))
         })
         .collect();
@@ -377,8 +384,8 @@ fn write_scattered(path: &Path, rows: i64, salt: i64) -> Vec<(Option<i64>, i64)>
         .set_compression(Compression::UNCOMPRESSED)
         .set_dictionary_enabled(false)
         .build();
-    let mut w = ArrowWriter::try_new(std::fs::File::create(path).unwrap(), schema, Some(props))
-        .unwrap();
+    let mut w =
+        ArrowWriter::try_new(std::fs::File::create(path).unwrap(), schema, Some(props)).unwrap();
     w.write(&batch).unwrap();
     w.close().unwrap();
     data
@@ -386,13 +393,14 @@ fn write_scattered(path: &Path, rows: i64, salt: i64) -> Vec<(Option<i64>, i64)>
 
 /// A condition beside the key is read with each column on its own side (#435). The smaller table
 /// builds, so the join's sides are swapped and its condition lists the right side's column first;
-/// DataFusion 55's sort-merge join then answered `a.s < b.s` as `b.s < a.s`.
+/// DataFusion 55's sort-merge join then answered `a.s < b.s` as `b.s < a.s`. Half of the building
+/// side has one key, so a join that partitions by the key cannot split it (#653).
 #[test]
 fn a_condition_beside_the_key_keeps_its_sides_in_a_sort_merge_join() {
     let tmp = tempfile::tempdir().unwrap();
     let (l, r) = (tmp.path().join("l.parquet"), tmp.path().join("r.parquet"));
-    let a = write_scattered(&l, 1_500_000, 0);
-    let b = write_scattered(&r, 1_200_000, 7);
+    let a = write_scattered(&l, 1_500_000, 0, 100_000);
+    let b = write_scattered(&r, 1_200_000, 7, 2);
     let spill = tmp.path().join("spill");
     std::fs::create_dir(&spill).unwrap();
     let e = Engine::builder()
@@ -429,9 +437,8 @@ fn a_condition_beside_the_key_keeps_its_sides_in_a_sort_merge_join() {
     let left_alone = a.len() as i64 - matched;
     let right_alone = right_matched.iter().filter(|m| !**m).count() as i64;
 
-    let join = |kind: &str| {
-        format!("SELECT count(*) AS n FROM l a {kind} r b ON a.k = b.k AND a.s < b.s")
-    };
+    let join =
+        |kind: &str| format!("SELECT count(*) AS n FROM l a {kind} r b ON a.k = b.k AND a.s < b.s");
     let exists = |not: &str| {
         format!(
             "SELECT count(*) AS n FROM l a WHERE {not} EXISTS \
@@ -447,7 +454,10 @@ fn a_condition_beside_the_key_keeps_its_sides_in_a_sort_merge_join() {
         (exists("NOT"), left_alone),
     ] {
         let p = plan(&e, &sql);
-        assert!(p.contains("SortMergeJoinExec"), "{sql}\n{p}");
+        assert!(
+            p.contains("SortMergeJoinExec") || p.contains("GraceHashJoinExec"),
+            "{sql}\n{p}"
+        );
         assert_eq!(count(&e, &sql).unwrap(), want, "{sql}");
     }
 }

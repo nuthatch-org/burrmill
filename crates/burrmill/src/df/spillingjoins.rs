@@ -54,9 +54,9 @@
 
 use std::sync::Arc;
 
-use datafusion_common::{JoinSide, Result, internal_err};
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode};
+use datafusion_common::{JoinSide, Result, internal_err};
 use datafusion_expr::Operator;
 use datafusion_physical_expr::PhysicalExpr;
 use datafusion_physical_expr::expressions::{BinaryExpr, Column, Literal};
