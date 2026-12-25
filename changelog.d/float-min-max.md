@@ -1,0 +1,2 @@
+- `min` and `max` of FLOAT and DOUBLE answer as DuckDB does, every NaN above infinity: a group of infinities no longer answers the largest finite number, a grouped or negative NaN no longer depends on row order or sorts below every number, and `ORDER BY min(v)`/`max(v) ... LIMIT` and an ungrouped `max` over Parquet no longer lose a NaN
+- `QUALIFY v = max(v) OVER (PARTITION BY k)` no longer keeps the rows of a partition that is all NULL
