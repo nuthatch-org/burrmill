@@ -577,3 +577,162 @@ fn a_limit_that_stops_early_has_one_outcome_at_every_thread_count() {
         diverging.join("\n")
     );
 }
+
+/// A statement, and the same one with every tie of its order spelled out and nothing hidden from
+/// its sort, so that its first column is the answer whatever breaks ties.
+const ORDERED: &[(&str, &str)] = &[
+    (
+        "SELECT id FROM t ORDER BY v LIMIT 9",
+        "SELECT id, v FROM t ORDER BY v, id LIMIT 9",
+    ),
+    (
+        "SELECT id FROM t ORDER BY v + 0 DESC LIMIT 9 OFFSET 4",
+        "SELECT id, v + 0 AS w FROM t ORDER BY w DESC, id LIMIT 9 OFFSET 4",
+    ),
+    (
+        "SELECT CAST(id AS VARCHAR) AS c FROM t ORDER BY v DESC NULLS FIRST, id DESC LIMIT 9",
+        "SELECT CAST(id AS VARCHAR) AS c, v, id AS j FROM t ORDER BY v DESC NULLS FIRST, j DESC LIMIT 9",
+    ),
+    (
+        "SELECT id FROM t ORDER BY v NULLS LAST, id DESC OFFSET 5990",
+        "SELECT id, v FROM t ORDER BY v NULLS LAST, id DESC OFFSET 5990",
+    ),
+    (
+        "SELECT id FROM (SELECT * FROM t ORDER BY v DESC, id) s WHERE id > 100 LIMIT 9",
+        "SELECT id, v FROM t WHERE id > 100 ORDER BY v DESC, id LIMIT 9",
+    ),
+    (
+        "SELECT id FROM (SELECT id FROM t ORDER BY v, id LIMIT 20) s LIMIT 9",
+        "SELECT id, v FROM t ORDER BY v, id LIMIT 9",
+    ),
+    (
+        "SELECT a.id FROM t a JOIN t b ON a.id = b.id + 1 ORDER BY b.v, b.id LIMIT 9",
+        "SELECT a.id, b.v, b.id AS j FROM t a JOIN t b ON a.id = b.id + 1 ORDER BY b.v, j LIMIT 9",
+    ),
+    (
+        "SELECT k FROM t GROUP BY k ORDER BY sum(id) DESC LIMIT 3",
+        "SELECT k, sum(id) AS s FROM t GROUP BY k ORDER BY s DESC LIMIT 3",
+    ),
+    (
+        "SELECT DISTINCT ON (v) id FROM t ORDER BY v DESC, k",
+        "SELECT id, v FROM (SELECT id, v, row_number() OVER (PARTITION BY v \
+         ORDER BY k, id) AS n FROM t) s WHERE n = 1 ORDER BY v DESC",
+    ),
+    (
+        "SELECT DISTINCT ON (v) id FROM t ORDER BY v, id DESC LIMIT 3",
+        "SELECT max(id), v FROM t GROUP BY v ORDER BY v LIMIT 3",
+    ),
+    (
+        "SELECT DISTINCT ON (v) id FROM t",
+        "SELECT min(id), v FROM t GROUP BY v ORDER BY v NULLS FIRST",
+    ),
+];
+
+/// The requested order picks the rows and orders them; determinism only breaks its ties.
+#[test]
+fn an_order_by_what_is_not_selected_still_picks_the_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let engines = engines(tmp.path(), true);
+    let plain = self::engines(tmp.path(), false);
+    let first_column = |e: &Engine, sql: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        for b in e.sql(sql).unwrap() {
+            let c = arrow::compute::cast(b.column(0), &DataType::Utf8).unwrap();
+            let c = c.as_any().downcast_ref::<StringArray>().unwrap();
+            out.extend(c.iter().map(|v| v.unwrap_or("NULL").to_string()));
+        }
+        out
+    };
+    for (sql, spelled) in ORDERED {
+        // One partition of one file, with no deterministic rewrite.
+        let want = first_column(&plain[0].1, spelled);
+        assert!(!want.is_empty(), "{spelled}");
+        for (name, e) in &engines {
+            assert_eq!(first_column(e, sql), want, "{sql}: {name}");
+        }
+    }
+}
+
+/// A filter or a projection over an ordered LIMIT may be split across threads, so the order is
+/// sorted by again above it, over enough batches that a split shows.
+#[test]
+fn an_order_below_a_filter_or_a_limit_reaches_the_answer() {
+    const N: i64 = 400_000;
+    let tmp = tempfile::tempdir().unwrap();
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+    let ids = Arc::new(Int64Array::from_iter_values(0..N));
+    let batch = RecordBatch::try_new(schema.clone(), vec![ids]).unwrap();
+    let f = std::fs::File::create(tmp.path().join(format!("u-{:064x}.parquet", 1))).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(f, schema, None).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+    let e = Engine::builder()
+        .segments(tmp.path())
+        .budget(Budget {
+            memory_bytes: 512 << 20,
+            threads: 8,
+            spill: None,
+        })
+        .small_statement_bytes(0)
+        .open()
+        .unwrap();
+    e.set_deterministic(true);
+    // The ids from the top down, the order every statement below asks for.
+    let down = || (0..N).rev();
+    let inner = "SELECT id FROM u ORDER BY 0 - id LIMIT 300000";
+    let cases: Vec<(String, Vec<i64>)> = vec![
+        (
+            format!("SELECT id FROM ({inner}) s WHERE id % 3 = 1"),
+            down().take(300_000).filter(|i| i % 3 == 1).collect(),
+        ),
+        (
+            format!("SELECT id FROM ({inner}) s WHERE id % 3 = 1 LIMIT 50000 OFFSET 7"),
+            down().filter(|i| i % 3 == 1).skip(7).take(50_000).collect(),
+        ),
+        (
+            "SELECT id + 0 FROM (SELECT * FROM u ORDER BY 0 - id) s \
+             WHERE CAST(id AS VARCHAR) LIKE '%7%' LIMIT 90000"
+                .into(),
+            down()
+                .filter(|i| i.to_string().contains('7'))
+                .take(90_000)
+                .collect(),
+        ),
+        (
+            format!(
+                "SELECT id FROM (SELECT id FROM ({inner}) a WHERE id % 2 = 0 LIMIT 90000) b \
+                 WHERE id % 3 = 0"
+            ),
+            down()
+                .filter(|i| i % 2 == 0)
+                .take(90_000)
+                .filter(|i| i % 3 == 0)
+                .collect(),
+        ),
+        (
+            // Two orders carried up, one inside the other.
+            format!(
+                "SELECT id FROM (SELECT id FROM (SELECT id FROM ({inner}) a WHERE id % 2 = 0 \
+                 LIMIT 100000) b WHERE id % 3 = 0 LIMIT 9000) c WHERE id % 5 = 0"
+            ),
+            down()
+                .filter(|i| i % 2 == 0)
+                .take(100_000)
+                .filter(|i| i % 3 == 0)
+                .take(9_000)
+                .filter(|i| i % 5 == 0)
+                .collect(),
+        ),
+    ];
+    for (sql, want) in &cases {
+        for run in 0..4 {
+            let mut got = Vec::new();
+            for b in e.sql(sql).unwrap() {
+                assert_eq!(b.num_columns(), 1, "{sql}");
+                let c = b.column(0).as_any().downcast_ref::<Int64Array>().unwrap();
+                got.extend_from_slice(c.values());
+            }
+            assert!(&got == want, "{sql}: other rows or order on run {run}");
+        }
+    }
+}
