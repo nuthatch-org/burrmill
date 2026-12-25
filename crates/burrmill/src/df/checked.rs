@@ -225,11 +225,24 @@ struct Groups<const N: usize> {
     sums: Vec<Wide<N>>,
     /// Doubles as the null tracker: a group that saw no value answers NULL.
     counts: Vec<u64>,
+    /// Reused per-batch slots for [`Groups::fold_narrow`], so the hot loop allocates nothing.
+    local: Vec<LocalSlot>,
     /// Batches `fold_narrow` summed in per-batch `i128` slots (see [`LOCAL_GROUPS`]).
     local_batches: u64,
     /// State rows `merge_batch` added with their slots prefetched (what the tests count).
     #[cfg_attr(not(test), allow(dead_code))]
     prefetched_rows: u64,
+}
+
+/// One lane slot of `fold_narrow`: a running sum and how many rows went into it.
+#[derive(Clone, Copy)]
+struct LocalSlot {
+    sum: i128,
+    count: u64,
+}
+
+impl LocalSlot {
+    const ZERO: Self = Self { sum: 0, count: 0 };
 }
 
 /// `fold_narrow`'s per-batch slot path: at most this many groups, at most this many rows, and every
@@ -253,6 +266,7 @@ where
             spec,
             sums: vec![],
             counts: vec![],
+            local: Vec::new(),
             local_batches: 0,
             prefetched_rows: 0,
         }
@@ -367,43 +381,63 @@ where
         group_indices: &[usize],
         filter: Option<&BooleanArray>,
     ) -> Option<Result<()>> {
-        // The rows to add: valid, and kept by the filter where there is one.
-        let keep = match filter {
-            None => a.nulls().map(|n| n.inner().clone()),
-            Some(f) => {
+        // The rows to add: valid, and kept by the filter where there is one. A validity buffer
+        // with no nulls is the same as none, and an all-true filter as no filter.
+        let nulls = a.nulls().filter(|n| n.null_count() > 0);
+        let keep = match (nulls, filter) {
+            (None, None) => None,
+            (None, Some(f)) if f.null_count() == 0 && f.true_count() == f.len() => None,
+            (Some(n), None) => Some(n.inner().clone()),
+            (_, Some(f)) => {
                 let mut k = f.values().clone();
                 if let Some(n) = f.nulls() {
                     k = &k & n.inner();
                 }
-                if let Some(n) = a.nulls() {
+                if let Some(n) = nulls {
                     k = &k & n.inner();
                 }
                 Some(k)
             }
         };
         Some(match a.data_type() {
-            DataType::Int64 => {
-                self.fold_narrow(a.as_primitive::<Int64Type>().values(), group_indices, keep)
-            }
-            DataType::UInt64 => {
-                self.fold_narrow(a.as_primitive::<UInt64Type>().values(), group_indices, keep)
-            }
-            DataType::Decimal128(..) => self.fold_narrow(
+            DataType::Int64 => self.fold_narrow(
+                a.as_primitive::<Int64Type>().values(),
+                group_indices,
+                keep,
+                true,
+            ),
+            DataType::UInt64 => self.fold_narrow(
+                a.as_primitive::<UInt64Type>().values(),
+                group_indices,
+                keep,
+                true,
+            ),
+            DataType::Decimal128(p, _) => self.fold_narrow(
                 a.as_primitive::<Decimal128Type>().values(),
                 group_indices,
                 keep,
+                *p <= 30,
             ),
             _ => return None,
         })
     }
 
+    /// `static_narrow` says every value is under 2^100 by its type alone (64-bit integers and
+    /// `DECIMAL(p, s)` with `p <= 30`), so the per-batch magnitude scan is skipped.
     fn fold_narrow<T: Copy + Into<i128>>(
         &mut self,
         values: &[T],
         group_indices: &[usize],
         keep: Option<arrow::buffer::BooleanBuffer>,
+        static_narrow: bool,
     ) -> Result<()> {
-        let (sums, counts) = (&mut self.sums, &mut self.counts);
+        let Self {
+            sums,
+            counts,
+            local,
+            local_batches,
+            ..
+        } = self;
         // Few groups and values narrow enough that no per-group total of this batch can leave an
         // `i128`: add into plain `i128` and `u64` slots, then fold each group into its wide total
         // once. The per-row work is one 128-bit add and one increment, not a multi-limb add with a
@@ -412,17 +446,18 @@ where
         if sums.len() <= LOCAL_GROUPS
             && sums.len() <= values.len()
             && values.len() <= LOCAL_ROWS
-            && values
-                .iter()
-                .fold(0u128, |m, &v| m | wide(v).unsigned_abs())
-                >> LOCAL_BITS
-                == 0
+            && (static_narrow
+                || values
+                    .iter()
+                    .fold(0u128, |m, &v| m | wide(v).unsigned_abs())
+                    >> LOCAL_BITS
+                    == 0)
         {
             // Four sets of slots, rows dealt to them in turn: consecutive rows of one group then
             // add to different slots, so no add waits on the store of the one before it.
             let n = sums.len();
-            let mut local = vec![0i128; LANES * n];
-            let mut seen = vec![0u64; LANES * n];
+            local.clear();
+            local.resize(LANES * n, LocalSlot::ZERO);
             // Rows are added a run at a time: the whole batch when every row counts, and each
             // run of kept rows when a filter or a NULL leaves some out, so the lanes stay in use.
             let mut run = |vs: &[T], gs: &[usize]| {
@@ -430,30 +465,32 @@ where
                 let (vr, gr) = (vc.remainder(), gc.remainder());
                 for (v, g) in vc.zip(gc) {
                     for l in 0..LANES {
-                        let slot = l * n + g[l];
-                        local[slot] += wide(v[l]);
-                        seen[slot] += 1;
+                        let slot = &mut local[l * n + g[l]];
+                        slot.sum += wide(v[l]);
+                        slot.count += 1;
                     }
                 }
                 for (&v, &g) in vr.iter().zip(gr) {
-                    local[g] += wide(v);
-                    seen[g] += 1;
+                    let slot = &mut local[g];
+                    slot.sum += wide(v);
+                    slot.count += 1;
                 }
             };
             match keep {
-                Some(k) if k.count_set_bits() != k.len() => {
+                // A kept buffer from `update_narrow` always leaves at least one row out.
+                Some(k) => {
                     for (start, end) in k.set_slices() {
                         run(&values[start..end], &group_indices[start..end]);
                     }
                 }
-                _ => run(values, group_indices),
+                None => run(values, group_indices),
             }
-            self.local_batches += 1;
-            for (slot, (&c, &t)) in seen.iter().zip(&local).enumerate() {
+            *local_batches += 1;
+            for (slot, s) in local.iter().enumerate() {
                 let g = slot % n;
-                if c > 0 {
-                    match sums[g].checked_add(Wide::from_i128(t)) {
-                        Some(s) => sums[g] = s,
+                if s.count > 0 {
+                    match sums[g].checked_add(Wide::from_i128(s.sum)) {
+                        Some(x) => sums[g] = x,
                         None => {
                             return exec_err!(
                                 "{}: running total left {} bits",
@@ -462,7 +499,7 @@ where
                             );
                         }
                     }
-                    counts[g] += c;
+                    counts[g] += s.count;
                 }
             }
             return Ok(());
@@ -477,9 +514,6 @@ where
         };
         let added = match keep {
             None => group_indices.iter().zip(values).all(|(&g, &v)| add(g, v)),
-            Some(k) if k.count_set_bits() == k.len() => {
-                group_indices.iter().zip(values).all(|(&g, &v)| add(g, v))
-            }
             Some(k) => k.set_indices().all(|i| add(group_indices[i], values[i])),
         };
         match added {
@@ -716,7 +750,9 @@ where
     }
 
     fn size(&self) -> usize {
-        self.sums.capacity() * std::mem::size_of::<Wide<N>>() + self.counts.capacity() * 8
+        self.sums.capacity() * std::mem::size_of::<Wide<N>>()
+            + self.counts.capacity() * 8
+            + self.local.capacity() * std::mem::size_of::<LocalSlot>()
     }
 }
 
@@ -866,10 +902,20 @@ fn apply<L: Operand, R: Operand>(
 
 /// The bits of the largest magnitude in `v`, so that every value is under 2 to that power.
 fn magnitude_bits(v: &[i128]) -> u32 {
-    128 - v
-        .iter()
-        .fold(0u128, |m, x| m | x.unsigned_abs())
-        .leading_zeros()
+    // Four independent OR chains: one accumulator stalls on the dependency of every value.
+    let mut m = [0u128; 4];
+    let mut chunks = v.chunks_exact(4);
+    for c in chunks.by_ref() {
+        m[0] |= c[0].unsigned_abs();
+        m[1] |= c[1].unsigned_abs();
+        m[2] |= c[2].unsigned_abs();
+        m[3] |= c[3].unsigned_abs();
+    }
+    let mut acc = m[0] | m[1] | m[2] | m[3];
+    for &x in chunks.remainder() {
+        acc |= x.unsigned_abs();
+    }
+    128 - acc.leading_zeros()
 }
 
 /// `l + r`, `l - r` or `l * r` over `Decimal128` operands in plain `i128` arithmetic, where the
@@ -1750,6 +1796,62 @@ mod tests {
             assert_eq!(g.sums[k], Wide::from_i128(want_sum[k]), "sum {k}");
             assert_eq!(g.counts[k], want_count[k], "count {k}");
         }
+    }
+
+    // The per-batch slots are kept between batches and the static decimal bound skips the scan
+    // only while it proves the total fits `i128`.
+    #[test]
+    fn narrow_slots_are_reused_and_the_static_bound_is_exact() {
+        let ty = DataType::Decimal128(15, 2);
+        let values: ArrayRef = Arc::new(
+            Decimal128Array::from(vec![Some(3), Some(-4), Some(5), Some(6), Some(7)])
+                .with_precision_and_scale(15, 2)
+                .unwrap(),
+        );
+        let gi = [0, 1, 0, 2, 1];
+        let mut g = groups(ty, DataType::Decimal128(38, 2), Mode::Sum);
+        g.grow(3);
+        for _ in 0..3 {
+            assert!(g.update_narrow(&values, &gi, None).unwrap().is_ok());
+        }
+        assert_eq!(g.local_batches, 3);
+        assert!(g.local.capacity() >= 3 * LANES);
+        assert_eq!(g.sums[0], Wide::from_i128(3 * (3 + 5)));
+        assert_eq!(g.sums[1], Wide::from_i128(3 * (-4 + 7)));
+        assert_eq!(g.sums[2], Wide::from_i128(3 * 6));
+        assert_eq!(g.counts, vec![6, 6, 3]);
+
+        // p = 30 is the widest precision whose values are under 10^30 < 2^100.
+        let big = 10i128.pow(30) - 1;
+        let wide: ArrayRef = Arc::new(
+            Decimal128Array::from(vec![Some(big), Some(big)])
+                .with_precision_and_scale(30, 0)
+                .unwrap(),
+        );
+        let mut g = groups(
+            DataType::Decimal128(30, 0),
+            DataType::Decimal128(38, 0),
+            Mode::Sum,
+        );
+        g.grow(1);
+        assert!(g.update_narrow(&wide, &[0, 0], None).unwrap().is_ok());
+        assert_eq!(g.local_batches, 1);
+        assert_eq!(g.sums[0], Wide::from_i128(2 * big));
+        // p = 31 can carry a value past 2^100, so the scan sends it to the wide path.
+        let wider: ArrayRef = Arc::new(
+            Decimal128Array::from(vec![Some(1i128 << 101), Some(1)])
+                .with_precision_and_scale(31, 0)
+                .unwrap(),
+        );
+        let mut g = groups(
+            DataType::Decimal128(31, 0),
+            DataType::Decimal128(38, 0),
+            Mode::Sum,
+        );
+        g.grow(1);
+        assert!(g.update_narrow(&wider, &[0, 0], None).unwrap().is_ok());
+        assert_eq!(g.local_batches, 0);
+        assert_eq!(g.sums[0], Wide::from_i128((1i128 << 101) + 1));
     }
 
     // #50: the least value at 128 bits was `i64::MIN >> (64 - 128)`.

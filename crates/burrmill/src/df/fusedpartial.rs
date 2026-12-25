@@ -21,15 +21,15 @@
 //! charged for them; when it refuses, the groups so far are emitted as a partial state and the
 //! table starts again, as the hash aggregate does.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use arrow::array::{Array, ArrayRef, BooleanArray};
+use arrow::array::{Array, ArrayRef, AsArray, BooleanArray, StringViewBuilder};
 use arrow::compute::{BatchCoalescer, filter, prep_null_mask_filter};
-use arrow::datatypes::{Field, Schema, SchemaRef};
+use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
@@ -282,7 +282,7 @@ impl ExecutionPlan for FusedPartialExec {
         let counter = |name| MetricBuilder::new(&self.metrics).counter(name, partition);
         let stream = FusedStream {
             input,
-            values: new_group_values(Arc::clone(&shape.key_schema), &GroupOrdering::None)?,
+            values: Grouper::new(&shape.key_schema)?,
             shape: Arc::clone(&shape),
             accs,
             ids: Vec::new(),
@@ -314,10 +314,320 @@ impl ExecutionPlan for FusedPartialExec {
     }
 }
 
+/// How one- or two-byte ASCII string keys are interned by value instead of by hash.
+///
+/// TPC-H Q1 groups 59M rows by two single-byte strings that take four distinct pairs. The
+/// generic [`GroupValues`] path hashes and compares a string view per row for every group; here a
+/// byte (or byte pair) indexes a table directly, with empty and NULL as two more slots. Any key
+/// that is not one ASCII byte goes through a hash map keyed by its length-prefixed bytes, so the
+/// answer is the same whatever the keys are. Ids are one past the group's index: group 0 is the
+/// sink for rows a selection dropped, and `emit` writes the groups in id order.
+const SHORT_SLOTS: usize = 130;
+const SHORT_EMPTY: usize = 128;
+const SHORT_NULL: usize = 129;
+const SHORT_SLOW: usize = usize::MAX;
+
+fn short_slot(view: u128) -> usize {
+    match view as u32 {
+        0 => SHORT_EMPTY,
+        1 => {
+            let b = ((view >> 32) & 0xFF) as usize;
+            if b < 128 { b } else { SHORT_SLOW }
+        }
+        _ => SHORT_SLOW,
+    }
+}
+
+fn slot_value(slot: usize) -> Option<Vec<u8>> {
+    match slot {
+        SHORT_NULL => None,
+        SHORT_EMPTY => Some(Vec::new()),
+        b => Some(vec![b as u8]),
+    }
+}
+
+enum Grouper {
+    Generic(Box<dyn GroupValues>),
+    Short(ShortGroups),
+}
+
+impl Grouper {
+    fn new(schema: &SchemaRef) -> Result<Self> {
+        let fields = schema.fields();
+        if (fields.len() == 1 || fields.len() == 2)
+            && fields.iter().all(|f| *f.data_type() == DataType::Utf8View)
+        {
+            return Ok(Self::Short(ShortGroups::new(fields.len())));
+        }
+        Ok(Self::Generic(new_group_values(
+            Arc::clone(schema),
+            &GroupOrdering::None,
+        )?))
+    }
+
+    /// Fills `ids` with group ids one past the group index (group 0 is the dropped-row sink).
+    fn intern(&mut self, cols: &[ArrayRef], ids: &mut Vec<usize>) -> Result<()> {
+        match self {
+            Self::Generic(g) => {
+                g.intern(cols, ids)?;
+                for id in ids.iter_mut() {
+                    *id += 1;
+                }
+                Ok(())
+            }
+            Self::Short(s) => s.intern(cols, ids),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Generic(g) => g.len(),
+            Self::Short(s) => s.len,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Generic(g) => g.is_empty(),
+            Self::Short(s) => s.len == 0,
+        }
+    }
+
+    fn size(&self) -> usize {
+        match self {
+            Self::Generic(g) => g.size(),
+            Self::Short(s) => s.size(),
+        }
+    }
+
+    fn emit_all(&mut self) -> Result<Vec<ArrayRef>> {
+        match self {
+            Self::Generic(g) => g.emit(EmitTo::All),
+            Self::Short(s) => s.emit_all(),
+        }
+    }
+
+    fn clear_shrink(&mut self, num_rows: usize) {
+        match self {
+            Self::Generic(g) => g.clear_shrink(num_rows),
+            Self::Short(s) => s.clear_shrink(),
+        }
+    }
+}
+
+struct ShortGroups {
+    arity: usize,
+    /// Slot combination to group id (one past its index), `u32::MAX` where empty.
+    codes: Vec<u32>,
+    /// Per column, then per group: the key's bytes, or `None` for NULL.
+    keys: Vec<Vec<Option<Vec<u8>>>>,
+    /// Length-prefixed bytes per column for any key outside the short table.
+    long: HashMap<Vec<u8>, u32>,
+    scratch: Vec<u8>,
+    len: usize,
+    bytes: usize,
+    long_bytes: usize,
+}
+
+impl ShortGroups {
+    fn new(arity: usize) -> Self {
+        let codes = if arity == 1 {
+            SHORT_SLOTS
+        } else {
+            SHORT_SLOTS * SHORT_SLOTS
+        };
+        Self {
+            arity,
+            codes: vec![u32::MAX; codes],
+            keys: (0..arity).map(|_| Vec::new()).collect(),
+            long: HashMap::new(),
+            scratch: Vec::new(),
+            len: 0,
+            bytes: 0,
+            long_bytes: 0,
+        }
+    }
+
+    fn push_group(&mut self, vals: Vec<Option<Vec<u8>>>) -> u32 {
+        let id = self.len as u32 + 1;
+        for (col, v) in self.keys.iter_mut().zip(vals) {
+            if let Some(b) = &v {
+                self.bytes += b.capacity();
+            }
+            col.push(v);
+        }
+        self.len += 1;
+        id
+    }
+
+    fn new_code(&mut self, code: usize) -> u32 {
+        let vals = if self.arity == 1 {
+            vec![slot_value(code)]
+        } else {
+            vec![
+                slot_value(code / SHORT_SLOTS),
+                slot_value(code % SHORT_SLOTS),
+            ]
+        };
+        let id = self.push_group(vals);
+        self.codes[code] = id;
+        id
+    }
+
+    fn long_id(&mut self, cols: &[ArrayRef], row: usize) -> Result<u32> {
+        let mut vals = Vec::with_capacity(self.arity);
+        self.scratch.clear();
+        for a in cols {
+            let arr = a.as_string_view();
+            if arr.is_null(row) {
+                self.scratch.extend_from_slice(&u32::MAX.to_le_bytes());
+                vals.push(None);
+            } else {
+                let b = arr.value(row).as_bytes();
+                let len = u32::try_from(b.len()).map_err(|_| {
+                    DataFusionError::Execution("a group key is past u32 bytes".into())
+                })?;
+                self.scratch.extend_from_slice(&len.to_le_bytes());
+                self.scratch.extend_from_slice(b);
+                vals.push(Some(b.to_vec()));
+            }
+        }
+        if let Some(&id) = self.long.get(self.scratch.as_slice()) {
+            return Ok(id);
+        }
+        let id = self.push_group(vals);
+        self.long_bytes += self.scratch.len() + 24;
+        self.long.insert(self.scratch.clone(), id);
+        Ok(id)
+    }
+
+    fn intern(&mut self, cols: &[ArrayRef], ids: &mut Vec<usize>) -> Result<()> {
+        let rows = cols[0].len();
+        ids.clear();
+        ids.resize(rows, 0);
+        if self.arity == 1 {
+            let a0 = cols[0].as_string_view();
+            let v0 = a0.views();
+            let n0 = a0.nulls().filter(|n| n.null_count() > 0);
+            for (i, (&x, out)) in v0.iter().zip(ids.iter_mut()).enumerate() {
+                let c0 = match n0 {
+                    Some(n) if !n.is_valid(i) => SHORT_NULL,
+                    _ => short_slot(x),
+                };
+                *out = if c0 != SHORT_SLOW {
+                    let id = self.codes[c0];
+                    if id == u32::MAX {
+                        self.new_code(c0)
+                    } else {
+                        id
+                    }
+                } else {
+                    self.long_id(cols, i)?
+                } as usize;
+            }
+        } else {
+            let a0 = cols[0].as_string_view();
+            let a1 = cols[1].as_string_view();
+            let (v0, v1) = (a0.views(), a1.views());
+            let n0 = a0.nulls().filter(|n| n.null_count() > 0);
+            let n1 = a1.nulls().filter(|n| n.null_count() > 0);
+            if n0.is_none() && n1.is_none() {
+                for (i, ((&x, &y), out)) in v0.iter().zip(v1.iter()).zip(ids.iter_mut()).enumerate()
+                {
+                    let c0 = short_slot(x);
+                    let c1 = short_slot(y);
+                    *out = if c0 != SHORT_SLOW && c1 != SHORT_SLOW {
+                        let code = c0 * SHORT_SLOTS + c1;
+                        let id = self.codes[code];
+                        if id == u32::MAX {
+                            self.new_code(code)
+                        } else {
+                            id
+                        }
+                    } else {
+                        self.long_id(cols, i)?
+                    } as usize;
+                }
+            } else {
+                for (i, out) in ids.iter_mut().enumerate() {
+                    let c0 = match n0 {
+                        Some(n) if !n.is_valid(i) => SHORT_NULL,
+                        _ => short_slot(v0[i]),
+                    };
+                    let c1 = match n1 {
+                        Some(n) if !n.is_valid(i) => SHORT_NULL,
+                        _ => short_slot(v1[i]),
+                    };
+                    *out = if c0 != SHORT_SLOW && c1 != SHORT_SLOW {
+                        let code = c0 * SHORT_SLOTS + c1;
+                        let id = self.codes[code];
+                        if id == u32::MAX {
+                            self.new_code(code)
+                        } else {
+                            id
+                        }
+                    } else {
+                        self.long_id(cols, i)?
+                    } as usize;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_all(&mut self) -> Result<Vec<ArrayRef>> {
+        let mut out = Vec::with_capacity(self.keys.len());
+        for col in &self.keys {
+            let mut b = StringViewBuilder::with_capacity(col.len());
+            for v in col {
+                match v {
+                    None => b.append_null(),
+                    Some(bytes) => {
+                        let s = std::str::from_utf8(bytes).map_err(|e| {
+                            DataFusionError::Execution(format!("group key is not UTF-8: {e}"))
+                        })?;
+                        b.append_value(s);
+                    }
+                }
+            }
+            out.push(Arc::new(b.finish()) as ArrayRef);
+        }
+        Ok(out)
+    }
+
+    fn clear_shrink(&mut self) {
+        self.len = 0;
+        self.bytes = 0;
+        self.long_bytes = 0;
+        for c in &mut self.keys {
+            c.clear();
+            c.shrink_to_fit();
+        }
+        self.long.clear();
+        self.long.shrink_to_fit();
+        self.scratch.clear();
+        self.scratch.shrink_to_fit();
+        self.codes.fill(u32::MAX);
+    }
+
+    fn size(&self) -> usize {
+        self.codes.capacity() * std::mem::size_of::<u32>()
+            + self
+                .keys
+                .iter()
+                .map(|c| c.capacity() * std::mem::size_of::<Option<Vec<u8>>>())
+                .sum::<usize>()
+            + self.bytes
+            + self.long.capacity() * (std::mem::size_of::<Vec<u8>>() + 8)
+            + self.long_bytes
+            + self.scratch.capacity()
+    }
+}
+
 struct FusedStream {
     input: SendableRecordBatchStream,
     shape: Arc<Shape>,
-    values: Box<dyn GroupValues>,
+    values: Grouper,
     accs: Vec<Box<dyn GroupsAccumulator>>,
     ids: Vec<usize>,
     /// What the filter kept of the batches it was applied to first.
@@ -475,9 +785,6 @@ impl FusedStream {
         let before = self.values.len();
         self.values.intern(&e.keys, &mut self.ids)?;
         debug_assert_eq!(self.ids.len(), rows);
-        for id in &mut self.ids {
-            *id += 1;
-        }
         let opened = self.values.len() - before;
         self.live.resize(self.values.len(), selection.is_none());
         if let Some(m) = selection {
@@ -525,7 +832,7 @@ impl FusedStream {
         if self.values.is_empty() {
             return Ok(());
         }
-        let mut columns = self.values.emit(EmitTo::All)?;
+        let mut columns = self.values.emit_all()?;
         for acc in &mut self.accs {
             // Past group 0, the dropped rows'.
             for state in acc.state(EmitTo::All)? {
@@ -594,5 +901,154 @@ impl Stream for FusedStream {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::StringViewArray;
+
+    fn emitted(a: &ArrayRef) -> Vec<Option<String>> {
+        let v = a.as_string_view();
+        (0..v.len())
+            .map(|i| (!v.is_null(i)).then(|| v.value(i).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn short_string_keys_intern_by_value_and_emit_in_first_seen_order() {
+        let cols: Vec<ArrayRef> = vec![
+            Arc::new(StringViewArray::from(vec![
+                Some("A"),
+                Some("B"),
+                Some("A"),
+                Some("Z"),
+                Some("B"),
+            ])) as ArrayRef,
+            Arc::new(StringViewArray::from(vec![
+                Some("F"),
+                Some("F"),
+                Some("O"),
+                Some("O"),
+                Some("F"),
+            ])),
+        ];
+        let mut g = ShortGroups::new(2);
+        let mut ids = Vec::new();
+        g.intern(&cols, &mut ids).unwrap();
+        assert_eq!(ids, vec![1, 2, 3, 4, 2]);
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("a", DataType::Utf8View, true),
+            Field::new("b", DataType::Utf8View, true),
+        ]));
+        let mut generic = new_group_values(schema, &GroupOrdering::None).unwrap();
+        let mut want = Vec::new();
+        generic.intern(&cols, &mut want).unwrap();
+        assert_eq!(ids.iter().map(|&i| i - 1).collect::<Vec<_>>(), want);
+        let out = g.emit_all().unwrap();
+        let want_cols = generic.emit(EmitTo::All).unwrap();
+        for (a, b) in out.iter().zip(&want_cols) {
+            assert_eq!(emitted(a), emitted(b));
+        }
+        assert_eq!(out[0].as_string_view().value(0), "A");
+        assert_eq!(out[0].as_string_view().value(3), "Z");
+        // Reused after an emit: the slots and table are cleared, not the answer.
+        g.clear_shrink();
+        ids.clear();
+        let one: Vec<ArrayRef> = vec![Arc::clone(&cols[0])];
+        g.intern(&one, &mut ids).unwrap();
+        assert_eq!(ids, vec![1, 2, 1, 3, 2]);
+    }
+
+    #[test]
+    fn short_string_keys_distinguish_null_empty_unicode_and_long_keys() {
+        let long = "a long string over 12 bytes";
+        let cols: Vec<ArrayRef> = vec![
+            Arc::new(StringViewArray::from(vec![
+                Some("A"),
+                Some(""),
+                None,
+                Some("é"),
+                Some(long),
+                None,
+                Some("A"),
+            ])) as ArrayRef,
+            Arc::new(StringViewArray::from(vec![
+                Some("F"),
+                Some("F"),
+                None,
+                Some("F"),
+                Some("F"),
+                Some("O"),
+                Some("F"),
+            ])),
+        ];
+        let mut g = ShortGroups::new(2);
+        let mut ids = Vec::new();
+        g.intern(&cols, &mut ids).unwrap();
+        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 1]);
+        let out = g.emit_all().unwrap();
+        assert_eq!(
+            emitted(&out[0]),
+            vec![
+                Some("A".into()),
+                Some(String::new()),
+                None,
+                Some("é".into()),
+                Some(long.into()),
+                None,
+                Some("A".into()),
+            ]
+        );
+        assert_eq!(
+            emitted(&out[1]),
+            vec![
+                Some("F".into()),
+                Some("F".into()),
+                None,
+                Some("F".into()),
+                Some("F".into()),
+                Some("O".into()),
+                Some("F".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn one_column_short_keys_emit_and_reset() {
+        let cols: Vec<ArrayRef> = vec![Arc::new(StringViewArray::from(vec![
+            Some("A"),
+            Some("B"),
+            Some("A"),
+            None,
+            Some(""),
+        ])) as ArrayRef];
+        let mut g = ShortGroups::new(1);
+        let mut ids = Vec::new();
+        g.intern(&cols, &mut ids).unwrap();
+        assert_eq!(ids, vec![1, 2, 1, 3, 4]);
+        assert_eq!(
+            emitted(&g.emit_all().unwrap()[0]),
+            vec![
+                Some("A".into()),
+                Some("B".into()),
+                None,
+                Some(String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_grouper_picks_short_only_for_short_string_keys() {
+        let schema = |t: DataType| Arc::new(Schema::new(vec![Field::new("k", t, true)]));
+        assert!(matches!(
+            Grouper::new(&schema(DataType::Utf8View)).unwrap(),
+            Grouper::Short(_)
+        ));
+        assert!(matches!(
+            Grouper::new(&schema(DataType::Int64)).unwrap(),
+            Grouper::Generic(_)
+        ));
     }
 }
