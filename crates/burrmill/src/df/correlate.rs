@@ -7,6 +7,12 @@
 //! column of its own, which is the shape DataFusion already decorrelates; the filter's schema is
 //! restored above it.
 //!
+//! `WindowsByCorrelation`: a window function above a correlated filter. DataFusion 55 pulls the
+//! filter up into the join, above the window, so `QUALIFY row_number() OVER (ORDER BY i) = 1`
+//! kept one row of the whole relation and every other outer row read NULL. Partitioning the
+//! window by the inner side of each correlated `=` gives each outer row's matches their own
+//! window. A correlation that does not split the rows that way is refused.
+//!
 //! `SubqueriesBelowAggregates`: DataFusion decorrelates a scalar subquery in a projection or a
 //! filter, never in an aggregate's arguments, so `bool_or(EXISTS (...))` (counts, by then) over a
 //! join was refused. Each is computed in a projection beneath the aggregate, whose outputs keep
@@ -22,13 +28,132 @@
 use datafusion_common::config::ConfigOptions;
 use std::sync::Arc;
 
-use datafusion_common::tree_node::{Transformed, TreeNode};
-use datafusion_common::{Column, Result};
+use arrow::datatypes::DataType;
+use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
+use datafusion_common::{Column, DFSchema, Result, plan_err};
 use datafusion_expr::lit;
-use datafusion_expr::logical_plan::{Aggregate, Filter, JoinType, Projection};
+use datafusion_expr::logical_plan::{Aggregate, Filter, JoinType, Projection, Window};
 use datafusion_expr::utils::{conjunction, split_conjunction_owned};
-use datafusion_expr::{BinaryExpr, Expr, LogicalPlan, LogicalPlanBuilder, Operator};
+use datafusion_expr::{BinaryExpr, Expr, ExprSchemable, LogicalPlan, LogicalPlanBuilder, Operator};
 use datafusion_optimizer::analyzer::AnalyzerRule;
+
+#[derive(Debug, Default)]
+pub struct WindowsByCorrelation;
+
+impl AnalyzerRule for WindowsByCorrelation {
+    fn name(&self) -> &str {
+        "windows_by_correlation"
+    }
+
+    fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> Result<LogicalPlan> {
+        plan.transform_up_with_subqueries(|p| match p {
+            LogicalPlan::Window(w) => by_correlation(w),
+            p => Ok(Transformed::no(p)),
+        })
+        .map(|t| t.data)
+    }
+}
+
+const UNSPLIT: &str = "a window function in a correlated subquery needs its correlation to be \
+                       `inner = outer` equalities in the WHERE directly beneath the window; \
+                       refused";
+
+fn by_correlation(w: Window) -> Result<Transformed<LogicalPlan>> {
+    // The inner side of each correlated equality below, whether any other correlation is there,
+    // and whether something but a window stands between it and this one.
+    let mut keys: Vec<Expr> = Vec::new();
+    let mut unsplit = false;
+    w.input.apply(|p| {
+        match p {
+            // Its outer references are its own.
+            LogicalPlan::Subquery(_) => return Ok(TreeNodeRecursion::Jump),
+            LogicalPlan::Filter(f) if f.predicate.contains_outer() => {
+                for e in split_conjunction_owned(f.predicate.clone()) {
+                    // A conjunct of the outer row alone keeps all of a window's rows or none.
+                    if !e.contains_outer() || outer_only(&e) {
+                        continue;
+                    }
+                    match partitions(&e, f.input.schema())? {
+                        Some(k) => keys.push(k),
+                        None => unsplit = true,
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(TreeNodeRecursion::Continue)
+    })?;
+    if keys.is_empty() && !unsplit {
+        return Ok(Transformed::no(LogicalPlan::Window(w)));
+    }
+    let mut beneath = w.input.as_ref();
+    while let LogicalPlan::Window(below) = beneath {
+        beneath = below.input.as_ref();
+    }
+    let adjacent = matches!(beneath, LogicalPlan::Filter(f) if f.predicate.contains_outer());
+    let mut added = false;
+    let exprs = w
+        .window_expr
+        .iter()
+        .map(|e| {
+            let name = e.schema_name().to_string();
+            let t = e.clone().transform(|x| match x {
+                Expr::WindowFunction(mut f) => {
+                    let by = &mut f.params.partition_by;
+                    let before = by.len();
+                    for k in &keys {
+                        if !by.contains(k) {
+                            by.push(k.clone());
+                        }
+                    }
+                    Ok(if by.len() == before {
+                        Transformed::no(Expr::WindowFunction(f))
+                    } else {
+                        added = true;
+                        Transformed::yes(Expr::WindowFunction(f))
+                    })
+                }
+                x => Ok(Transformed::no(x)),
+            })?;
+            Ok(if t.data.schema_name().to_string() == name {
+                t.data
+            } else {
+                t.data.alias(name)
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // A window already partitioned by the keys was right wherever it stood.
+    if unsplit || (added && !adjacent) {
+        return plan_err!("{UNSPLIT}");
+    }
+    if !added {
+        return Ok(Transformed::no(LogicalPlan::Window(w)));
+    }
+    Ok(Transformed::yes(LogicalPlan::Window(Window::try_new(
+        exprs, w.input,
+    )?)))
+}
+
+/// The inner side of a correlated `=`, where equal values of it are one partition.
+fn partitions(e: &Expr, inner: &DFSchema) -> Result<Option<Expr>> {
+    let Expr::BinaryExpr(BinaryExpr { left, op, right }) = e else {
+        return Ok(None);
+    };
+    if !matches!(op, Operator::Eq | Operator::IsNotDistinctFrom) {
+        return Ok(None);
+    }
+    let key = if outer_only(left) && inner_only(right) {
+        right
+    } else if outer_only(right) && inner_only(left) {
+        left
+    } else {
+        return Ok(None);
+    };
+    // Equal floats (-0.0 and 0.0) and equal intervals may partition apart.
+    let t = key.get_type(inner)?;
+    let splits = !(t.is_floating() || t.is_nested() || matches!(t, DataType::Interval(_)));
+    Ok(splits.then(|| key.as_ref().clone()))
+}
 
 #[derive(Debug, Default)]
 pub struct KeyedCorrelation;
