@@ -5,6 +5,9 @@
 //! first's type unchanged and a filter means the same on both sides of the conversion: DataFusion
 //! rewrites `CAST(column AS table_type) = literal` into a comparison in the file's own type, which
 //! answers wrongly wherever the file's type cannot hold the literal. Anything else is refused.
+//!
+//! A nest's segments are one table that grew, so there [`union`] reads them by name, whichever comes
+//! first, and takes the type both convert to.
 
 use std::sync::Arc;
 
@@ -36,14 +39,45 @@ pub(super) fn unify<'a>(
                     "{table}: {file} has no column {name}, which {first_file} has{found}"
                 )));
             };
-            *field = merge(field, later).map_err(|why| {
-                BurrmillError::Config(format!(
-                    "{table}: {file} cannot be read with the types of {first_file}: column {why}"
-                ))
-            })?;
+            *field = merge(field, later, false)
+                .map_err(|why| mismatch(table, file, first_file, &why))?;
         }
     }
     Ok(Schema::new(fields))
+}
+
+fn mismatch(table: &str, file: &str, first_file: &str, why: &str) -> BurrmillError {
+    BurrmillError::Config(format!(
+        "{table}: {file} cannot be read with the types of {first_file}: column {why}"
+    ))
+}
+
+/// The schema of `table` over every column any of `files` has, as DuckDB's `union_by_name`: a
+/// column, or a struct's member, that a file lacks is nullable and reads NULL there. Columns are in
+/// the order the files first name them.
+pub(super) fn union<'a>(
+    table: &str,
+    files: impl Iterator<Item = (&'a str, &'a Schema)>,
+) -> Result<Schema> {
+    let mut files = files.peekable();
+    let Some(&(first_file, first)) = files.peek() else {
+        return Ok(Schema::empty());
+    };
+    let mut fields: Vec<FieldRef> = first.fields().iter().cloned().collect();
+    let mut schemas = Vec::new();
+    for (file, schema) in files {
+        for later in schema.fields() {
+            match fields.iter_mut().find(|f| f.name() == later.name()) {
+                Some(field) => {
+                    *field = merge(field, later, true)
+                        .map_err(|why| mismatch(table, file, first_file, &why))?;
+                }
+                None => fields.push(Arc::clone(later)),
+            }
+        }
+        schemas.push(schema.clone());
+    }
+    absent_is_null(table, &Schema::new(fields), &schemas)
 }
 
 /// Marks each field of `merged` nullable that some of `schemas` lacks, at any depth of struct, and
@@ -98,12 +132,12 @@ fn by_name(
 
 /// `first` with the nullability of `later` too, or why `later`'s values cannot be read as
 /// `first`'s type.
-fn merge(first: &FieldRef, later: &FieldRef) -> std::result::Result<FieldRef, String> {
+fn merge(first: &FieldRef, later: &FieldRef, union: bool) -> std::result::Result<FieldRef, String> {
     let name = first.name();
-    let data_type =
-        merge_type(first.data_type(), later.data_type()).map_err(|why| format!("{name}{why}"))?;
-    let nullable =
-        first.is_nullable() || later.is_nullable() || *later.data_type() == DataType::Null;
+    let data_type = merge_type(first.data_type(), later.data_type(), union)
+        .map_err(|why| format!("{name}{why}"))?;
+    let null = |f: &FieldRef| *f.data_type() == DataType::Null;
+    let nullable = first.is_nullable() || later.is_nullable() || null(first) || null(later);
     Ok(Arc::new(
         first
             .as_ref()
@@ -114,7 +148,11 @@ fn merge(first: &FieldRef, later: &FieldRef) -> std::result::Result<FieldRef, St
 }
 
 /// The error continues a column's name: a path into it, then the two types.
-fn merge_type(first: &DataType, later: &DataType) -> std::result::Result<DataType, String> {
+fn merge_type(
+    first: &DataType,
+    later: &DataType,
+    union: bool,
+) -> std::result::Result<DataType, String> {
     use DataType as T;
     let refused = || Err(format!(" is {later} there and {first} here"));
     match (first, later) {
@@ -122,7 +160,9 @@ fn merge_type(first: &DataType, later: &DataType) -> std::result::Result<DataTyp
             let mut fields = Vec::with_capacity(a.len());
             for field in a {
                 fields.push(match b.find(field.name()) {
-                    Some((_, other)) => merge(field, other).map_err(|why| format!(".{why}"))?,
+                    Some((_, other)) => {
+                        merge(field, other, union).map_err(|why| format!(".{why}"))?
+                    }
                     // A member a file lacks reads as NULL, as DuckDB reads it.
                     None => {
                         if let Some(other) = b
@@ -139,26 +179,50 @@ fn merge_type(first: &DataType, later: &DataType) -> std::result::Result<DataTyp
                     }
                 });
             }
+            for other in b.iter().filter(|_| union) {
+                if a.find(other.name()).is_some() {
+                    continue;
+                }
+                if a.iter()
+                    .any(|f| f.name().eq_ignore_ascii_case(other.name()))
+                {
+                    return Err(format!(
+                        ".{} is in two files in different cases",
+                        other.name()
+                    ));
+                }
+                fields.push(Arc::new(other.as_ref().clone().with_nullable(true)));
+            }
             Ok(T::Struct(fields.into()))
         }
-        (T::List(a), T::List(b) | T::LargeList(b)) => Ok(T::List(merge(a, b)?)),
-        (T::LargeList(a), T::List(b) | T::LargeList(b)) => Ok(T::LargeList(merge(a, b)?)),
+        (T::List(a), T::List(b) | T::LargeList(b)) => Ok(T::List(merge(a, b, union)?)),
+        (T::LargeList(a), T::List(b) | T::LargeList(b)) => Ok(T::LargeList(merge(a, b, union)?)),
         (T::FixedSizeList(a, n), T::FixedSizeList(b, m)) if n == m => {
-            Ok(T::FixedSizeList(merge(a, b)?, *n))
+            Ok(T::FixedSizeList(merge(a, b, union)?, *n))
         }
-        (T::Map(a, sorted), T::Map(b, _)) => Ok(T::Map(merge(a, b)?, *sorted)),
-        (_, T::Dictionary(_, value)) => merge_type(first, value).map(|_| first.clone()),
-        (T::Dictionary(_, value), _) => merge_type(value, later).map(|_| first.clone()),
+        (T::Map(a, sorted), T::Map(b, _)) => Ok(T::Map(merge(a, b, union)?, *sorted)),
+        (_, T::Dictionary(_, value)) => merge_type(first, value, union).map(|_| first.clone()),
+        (T::Dictionary(_, value), _) => merge_type(value, later, union).map(|_| first.clone()),
+        (T::Null, _) if union => Ok(later.clone()),
+        // Text holds an integer or a boolean as written, and "007" stays "007".
+        _ if union && text(later) && (first.is_integer() || *first == T::Boolean) => {
+            Ok(later.clone())
+        }
         _ if exact(first, later) => Ok(first.clone()),
+        _ if union && exact(later, first) => Ok(later.clone()),
         _ => refused(),
     }
+}
+
+fn text(t: &DataType) -> bool {
+    use DataType as T;
+    matches!(t, T::Utf8 | T::LargeUtf8 | T::Utf8View)
 }
 
 /// Whether a scalar column of type `later` reads as `first` with every answer unchanged. A value
 /// that does not fit is an error when it is read, so integers of any width are exact.
 fn exact(first: &DataType, later: &DataType) -> bool {
     use DataType as T;
-    let text = |t: &T| matches!(t, T::Utf8 | T::LargeUtf8 | T::Utf8View);
     let binary = |t: &T| matches!(t, T::Binary | T::LargeBinary | T::BinaryView);
     let decimal = |t: &T| match *t {
         T::Decimal32(p, s) | T::Decimal64(p, s) | T::Decimal128(p, s) | T::Decimal256(p, s) => {
@@ -174,7 +238,6 @@ fn exact(first: &DataType, later: &DataType) -> bool {
     }
     match first {
         t if t.is_integer() => later.is_integer() || *later == T::Boolean || text(later),
-        T::Boolean => later.is_integer(),
         T::Float32 => matches!(
             later,
             T::Float16 | T::Int8 | T::Int16 | T::UInt8 | T::UInt16
@@ -187,9 +250,16 @@ fn exact(first: &DataType, later: &DataType) -> bool {
         }
         t if text(t) => text(later) || later.is_integer() || *later == T::Boolean,
         t if binary(t) => binary(later),
-        T::Date32 => matches!(later, T::Timestamp(_, None)),
-        T::Timestamp(unit, _) => match later {
-            T::Timestamp(u, _) => u == unit,
+        // A zoned value is an instant and a naive one a wall clock: they agree in UTC only.
+        T::Timestamp(unit, zone) => match later {
+            T::Timestamp(u, other) => {
+                let utc = |z: &str| matches!(z, "UTC" | "Etc/UTC" | "+00:00" | "Z");
+                u == unit
+                    && match (zone, other) {
+                        (Some(z), None) | (None, Some(z)) => utc(z),
+                        _ => true,
+                    }
+            }
             T::Date32 => true,
             _ => false,
         },

@@ -57,6 +57,8 @@ impl Engine {
     /// Open every table under a `segments/` directory. Files are read as `<table>-<hash>.parquet`:
     /// the text before the last hyphen names the table (quote it in SQL if it holds one), and a
     /// `.parquet` file with no hyphen is skipped.
+    /// A table's columns are every segment's, by name. One with a segment that cannot be read, or not
+    /// with the others, is refused by the statements that name it; the rest answer.
     pub fn open_segments(segments: &Path) -> Result<Self> {
         Self::builder().segments(segments).open()
     }

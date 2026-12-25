@@ -183,6 +183,7 @@ impl Engine {
                     partitions: Vec::new(),
                     partition_values: Vec::new(),
                     store_url: None,
+                    refused: None,
                 },
                 listed,
                 self.threads,
@@ -530,7 +531,7 @@ fn listed(files: Vec<(PathBuf, u64)>) -> Result<Arc<Listed>> {
 /// One column at two integer widths across segments takes the type DuckDB's `union_by_name` gives
 /// it: the wider of one signedness, a signed type holding both otherwise, and HUGEINT for UBIGINT
 /// with BIGINT. The scan casts each file's column up to it.
-fn widen_integers(schemas: Vec<Schema>) -> Vec<Schema> {
+pub(super) fn widen_integers(schemas: Vec<Schema>) -> Vec<Schema> {
     let mut widest: std::collections::HashMap<&str, DataType> = std::collections::HashMap::new();
     for f in schemas.iter().flat_map(|s| s.fields()) {
         if f.data_type().is_integer() {

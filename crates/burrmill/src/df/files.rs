@@ -180,6 +180,7 @@ fn table(
         partitions,
         partition_values,
         store_url: None,
+        refused: None,
     })
 }
 
