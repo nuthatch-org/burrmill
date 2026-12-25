@@ -16,7 +16,7 @@ Nothing is published to crates.io from the workflow.
 
 3. `.github/workflows/release.yml` does the rest: builds with `--profile cli` for
    `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` (both static, each on a native
-   runner), `aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-msvc`; runs a
+   runner; their allocator is mimalloc, `docs/bench/pgo-664.md`), `aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-msvc`; runs a
    strict deterministic receipt and `verify` on each binary (`crates/burrmill-cli/musl-smoke.sh` on
    Linux); packs `burrmill-<tag>-<target>.tar.gz` (`.zip` on Windows) with the binary, both
    licences and the README; writes one `SHA256SUMS` and the Homebrew formula `burrmill.rb`

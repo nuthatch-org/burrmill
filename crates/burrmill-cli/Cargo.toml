@@ -30,6 +30,11 @@ chrono = { version = "0.4", default-features = false }
 futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
+# The Linux release binaries are static musl, and musl's allocator serialises the engine's threads
+# (docs/bench/pgo-664.md). Other targets keep their system allocator.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1"
+
 [dev-dependencies]
 tempfile = "3"
 
