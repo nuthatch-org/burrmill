@@ -257,3 +257,93 @@ fn a_filter_that_keeps_few_rows_is_applied_first() {
     let total: i64 = got.iter().map(|r| r[4].parse::<i64>().unwrap()).sum();
     assert_eq!(total, 200);
 }
+
+#[test]
+fn string_group_keys_with_nulls_empty_long_and_dropped_groups_answer_the_filter_first() {
+    let long = "L".repeat(40);
+    let rows_data: Vec<(Option<String>, Option<String>, i64, i64)> = (0..600)
+        .map(|i| {
+            let i = i as i64;
+            let f = match i % 8 {
+                0 => Some("A".to_string()),
+                1 => Some(String::new()),
+                2 => None,
+                3 => Some("é".to_string()),
+                4 => Some(long.clone()),
+                5 => None,
+                6 => Some("A".to_string()),
+                _ => Some("Z".to_string()),
+            };
+            let s = match i % 4 {
+                0 => Some("F".to_string()),
+                1 => Some("O".to_string()),
+                2 => None,
+                _ => Some("F".to_string()),
+            };
+            // Group ("Z", "F") only appears on dropped rows.
+            let flag = if i % 50 == 7 { 10 } else { 1 };
+            (f, s, i, flag)
+        })
+        .collect();
+    let batch = RecordBatch::try_from_iter(vec![
+        (
+            "f",
+            Arc::new(StringArray::from(
+                rows_data.iter().map(|r| r.0.as_deref()).collect::<Vec<_>>(),
+            )) as ArrayRef,
+        ),
+        (
+            "s",
+            Arc::new(StringArray::from(
+                rows_data.iter().map(|r| r.1.as_deref()).collect::<Vec<_>>(),
+            )),
+        ),
+        (
+            "x",
+            Arc::new(Int64Array::from(
+                rows_data.iter().map(|r| r.2).collect::<Vec<_>>(),
+            )),
+        ),
+        (
+            "flag",
+            Arc::new(Int64Array::from(
+                rows_data.iter().map(|r| r.3).collect::<Vec<_>>(),
+            )),
+        ),
+    ])
+    .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let segs = tmp.path().join("segments");
+    std::fs::create_dir(&segs).unwrap();
+    let file = std::fs::File::create(segs.join("t-0.parquet")).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(file, batch.schema(), None).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+    let e = Engine::open_segments(&segs).unwrap();
+    e.set_small_statement_bytes(0);
+    let sql = "SELECT f, s, sum(x), count(*) FROM t WHERE flag <= 5 GROUP BY f, s";
+    assert!(fused(&e, sql));
+
+    let mut want: std::collections::BTreeMap<(String, String), (i64, i64)> =
+        std::collections::BTreeMap::new();
+    for (f, s, x, flag) in &rows_data {
+        if *flag > 5 {
+            continue;
+        }
+        let key = (
+            f.clone().unwrap_or_else(|| "NULL".into()),
+            s.clone().unwrap_or_else(|| "NULL".into()),
+        );
+        let e = want.entry(key).or_insert((0, 0));
+        e.0 += x;
+        e.1 += 1;
+    }
+    let want: Vec<Vec<String>> = want
+        .into_iter()
+        .map(|((f, s), (x, c))| vec![f, s, x.to_string(), c.to_string()])
+        .collect();
+    let mut got = rows(&e, sql);
+    got.sort();
+    assert_eq!(got, want);
+    assert!(!got.iter().any(|r| r[0] == "Z"));
+}

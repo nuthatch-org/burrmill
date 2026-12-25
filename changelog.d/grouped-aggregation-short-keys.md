@@ -1,0 +1,1 @@
+- Grouped SUM and AVG reuse per-batch slots instead of allocating, skip the per-batch magnitude scan where the input type bounds every value, and intern one- or two-byte string group keys by byte value instead of hashing them (#433).
