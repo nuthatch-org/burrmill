@@ -41,6 +41,8 @@ repository = "https://github.com/nuthatch-org/burrmill"
 # (investigation 05). A member that needs one names it.
 arrow = { version = "59", default-features = false }
 parquet = { version = "59", default-features = false, features = ["arrow", "snap"] }
+# parquet takes it without `std`, which leaves x86_64 validating with core::str::from_utf8 (#665).
+simdutf8 = { version = "0.1.5", default-features = false, features = ["std"] }
 rustc-hash = "2"
 # The SwissTable the RFC names. Raw-entry access is what lets keys live in an arena instead of one
 # heap allocation each, which is the difference between owning an aggregation and renting std's.
