@@ -887,4 +887,24 @@ mod tests {
             "six workers, one table per key, no duplication"
         );
     }
+
+    /// The probe in steady state: every group is there, so a batch of rows is hashed, scattered and
+    /// added to its sums without an allocation (#660).
+    #[test]
+    fn probing_groups_already_there_does_not_allocate() {
+        let keys: Vec<String> = (0..1_000u64).map(|i| format!("0x{i:040x}")).collect();
+        let shared = SharedAgg::default();
+        let mut scatter = Scatter::default();
+        // Past `FLUSH_ROWS`, so the flush `push` makes on its own is measured too.
+        const ROWS: usize = FLUSH_ROWS + 1_000;
+        assert_allocs!(0, {
+            for i in 0..ROWS {
+                let key = keys[i % keys.len()].as_bytes();
+                scatter.push(key, 1, &shared).unwrap();
+                scatter.push_agg(key, 1, 2, &shared).unwrap();
+            }
+            scatter.flush(&shared).unwrap();
+        });
+        assert_eq!(shared.len(), keys.len());
+    }
 }

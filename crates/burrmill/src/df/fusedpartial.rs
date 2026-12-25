@@ -596,3 +596,161 @@ impl Stream for FusedStream {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::task::Waker;
+
+    use arrow::array::Int64Array;
+    use arrow::datatypes::DataType;
+    use datafusion_common::ScalarValue;
+    use datafusion_functions_aggregate::sum::sum_udaf;
+    use datafusion_physical_expr::PhysicalExpr;
+    use datafusion_physical_expr::aggregate::AggregateExprBuilder;
+    use datafusion_physical_expr::expressions::{BinaryExpr, Column, Literal};
+    use datafusion_physical_plan::aggregates::PhysicalGroupBy;
+    use datafusion_physical_plan::streaming::{PartitionStream, StreamingTableExec};
+
+    use super::*;
+
+    const BATCH: usize = 8192;
+
+    /// The same batch for ever, `Pending` after each, so that a poll of the plan above takes
+    /// exactly as many batches as it needs for its next answer, or one where it has none to give.
+    #[derive(Debug)]
+    struct Endless(RecordBatch);
+
+    impl PartitionStream for Endless {
+        fn schema(&self) -> &SchemaRef {
+            self.0.schema_ref()
+        }
+
+        fn execute(&self, _: Arc<TaskContext>) -> SendableRecordBatchStream {
+            let batch = self.0.clone();
+            let mut ready = false;
+            let stream = futures::stream::poll_fn(move |_| {
+                ready = !ready;
+                match ready {
+                    true => Poll::Ready(Some(Ok(batch.clone()))),
+                    false => Poll::Pending,
+                }
+            });
+            Box::pin(RecordBatchStreamAdapter::new(self.0.schema(), stream))
+        }
+    }
+
+    fn column(name: &str, i: usize) -> Arc<dyn PhysicalExpr> {
+        Arc::new(Column::new(name, i))
+    }
+
+    fn binary(l: Arc<dyn PhysicalExpr>, op: datafusion_expr::Operator, r: i64) -> BinaryExpr {
+        BinaryExpr::new(l, op, Arc::new(Literal::new(ScalarValue::Int64(Some(r)))))
+    }
+
+    /// `SELECT g, x * 3 AS y FROM t WHERE x < below`, over `t`'s endless batches of 64 groups
+    /// with `x` running 0 to 7.
+    fn filtered_and_projected(below: i64) -> Arc<dyn ExecutionPlan> {
+        let ints = |f: fn(usize) -> usize| -> ArrayRef {
+            Arc::new(Int64Array::from_iter_values(
+                (0..BATCH).map(|i| f(i) as i64),
+            ))
+        };
+        let batch =
+            RecordBatch::try_from_iter([("g", ints(|i| i / 8 % 64)), ("x", ints(|i| i % 8))])
+                .unwrap();
+        let schema = batch.schema();
+        let scan = StreamingTableExec::try_new(
+            Arc::clone(&schema),
+            vec![Arc::new(Endless(batch))],
+            None,
+            [],
+            true,
+            None,
+        )
+        .unwrap();
+        let below = binary(column("x", 1), datafusion_expr::Operator::Lt, below);
+        let filter = FilterExec::try_new(Arc::new(below), Arc::new(scan)).unwrap();
+        let tripled = binary(column("x", 1), datafusion_expr::Operator::Multiply, 3);
+        let projection = ProjectionExec::try_new(
+            [
+                (column("g", 0), "g".to_string()),
+                (Arc::new(tripled) as _, "y".to_string()),
+            ],
+            Arc::new(filter),
+        )
+        .unwrap();
+        Arc::new(projection)
+    }
+
+    /// Filter and projection over batches, as a plan without an aggregate runs them (#660). The
+    /// filter keeps half of each batch, so an output batch is two input batches joined.
+    #[test]
+    fn filtering_and_projecting_a_batch_allocates_a_fixed_number_of_times() {
+        let plan = filtered_and_projected(4);
+        let mut out = plan.execute(0, Arc::new(TaskContext::default())).unwrap();
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut next = || loop {
+            if let Poll::Ready(batch) = out.poll_next_unpin(&mut cx) {
+                break batch.unwrap().unwrap();
+            }
+        };
+        // The first answers size the filter's buffers.
+        for _ in 0..3 {
+            next();
+        }
+        for _ in 0..3 {
+            let batch = assert_allocs!(50, next());
+            assert_eq!(
+                (batch.num_rows(), batch.schema().field(1).name()),
+                (BATCH, &"y".into())
+            );
+        }
+    }
+
+    /// The engine's hash-aggregate probe with its filter and projection, `FusedPartialExec`, on
+    /// groups already there (#660): masked where the filter keeps 7 rows in 8, and filtered first
+    /// where it keeps 1 in 2.
+    #[test]
+    fn a_fused_partial_batch_allocates_a_fixed_number_of_times() {
+        for (below, taken, expected) in [(7, "batches_masked", 42), (4, "batches_filtered", 52)] {
+            let input = filtered_and_projected(below);
+            let schema = input.schema();
+            let sum = AggregateExprBuilder::new(sum_udaf(), vec![column("y", 1)])
+                .schema(Arc::clone(&schema))
+                .alias("s")
+                .build()
+                .unwrap();
+            let partial = AggregateExec::try_new(
+                AggregateMode::Partial,
+                PhysicalGroupBy::new_single(vec![(column("g", 0), "g".to_string())]),
+                vec![Arc::new(sum)],
+                vec![None],
+                input,
+                schema,
+            )
+            .unwrap();
+            assert_eq!(partial.schema().field(1).data_type(), &DataType::Int64);
+            let plan = FusedPartial
+                .optimize(Arc::new(partial), &ConfigOptions::default())
+                .unwrap();
+            assert!(plan.is::<FusedPartialExec>(), "{}", plan.name());
+            let mut out = plan.execute(0, Arc::new(TaskContext::default())).unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            // One poll, one input batch: the partial aggregate has nothing to give until the end.
+            let mut take = || assert!(out.poll_next_unpin(&mut cx).is_pending());
+            // The first batches open the groups and size the buffers.
+            for _ in 0..4 {
+                take();
+            }
+            // In pairs: filtered first, it is every second batch that fills the joined one.
+            for _ in 0..3 {
+                assert_allocs!(expected, {
+                    take();
+                    take();
+                });
+            }
+            let counted = plan.metrics().unwrap().sum_by_name(taken).unwrap();
+            assert_eq!(counted.as_usize(), 4 + 3 * 2 * 2);
+        }
+    }
+}

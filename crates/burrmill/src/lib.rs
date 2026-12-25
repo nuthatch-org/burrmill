@@ -54,6 +54,10 @@
 //! # Ok::<(), burrmill::BurrmillError>(())
 //! ```
 
+// First, so that its macro is in scope for the modules' tests.
+#[cfg(test)]
+#[macro_use]
+mod allocs;
 #[cfg(feature = "datafusion")]
 pub mod df;
 pub mod error;
