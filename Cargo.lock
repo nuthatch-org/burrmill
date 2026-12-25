@@ -804,6 +804,7 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "sha2",
+ "simdutf8",
  "sqllogictest",
  "sqlparser",
  "tempfile",
