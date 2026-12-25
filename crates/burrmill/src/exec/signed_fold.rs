@@ -937,6 +937,9 @@ mod tests {
     use parquet::file::properties::WriterProperties;
 
     const BATCH: usize = 8192;
+    /// Optimised builds allocate less here than the debug build CI tests.
+    const DECODE: u64 = if cfg!(debug_assertions) { 81 } else { 78 };
+    const MORSEL: u64 = if cfg!(debug_assertions) { 775 } else { 748 };
 
     /// One row group of eight batches, a data page a batch in each column.
     fn sealed() -> (tempfile::TempDir, SealedSegments) {
@@ -993,7 +996,7 @@ mod tests {
         // The first batch opens each column's chunk.
         reader.next().unwrap().unwrap();
         for _ in 0..3 {
-            let batch = assert_allocs!(81, reader.next().unwrap().unwrap());
+            let batch = assert_allocs!(DECODE, reader.next().unwrap().unwrap());
             assert_eq!(batch.num_rows(), BATCH);
         }
     }
@@ -1012,7 +1015,7 @@ mod tests {
         let deadline = Instant::now() + std::time::Duration::from_secs(600);
         let shared = SharedAgg::default();
         let mut scatter = Scatter::default();
-        let (read, skipped) = assert_allocs!(775, {
+        let (read, skipped) = assert_allocs!(MORSEL, {
             fold.fold_morsel(0, &scans, &morsels[0], deadline, &mut scatter, &shared)
                 .unwrap()
         });
