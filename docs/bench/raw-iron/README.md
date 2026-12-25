@@ -38,6 +38,35 @@ Separating the two changes (`ablation-sf10-m5pro.json`, n=7, warm, 8 threads): Q
 native 144.3, native with mimalloc 117.0; Q1 332.8, 333.4, 301.1. `target-cpu=native` did nothing
 measurable. All of the gain is the allocator.
 
+## The build that ships
+
+`--profile cli`, no `target-cpu`, before and after mimalloc (`shipped-sf10-m5pro.json`, n=10,
+8 threads, load 2.7 to 5.0, a quieter window than the table above):
+
+| Query | Cache | cli without mimalloc | cli with mimalloc | DuckDB |
+|---|---|---:|---:|---:|
+| Q6 | cold | 171.1 (166.8-175.1) | 155.4 (153.4-157.6) | 116.1 (114.9-117.8) |
+| Q6 | warm | 131.0 (128.5-134.3) | 103.9 (102.8-105.3) | 107.2 (105.7-108.4) |
+| Q1 | cold | 339.2 (334.7-357.3) | 313.3 (311.1-1076.7) | 259.7 (257.8-267.0) |
+| Q1 | warm | 304.3 (302.0-315.0) | 273.9 (269.3-282.2) | 249.7 (247.2-257.2) |
+
+Binary bytes: 74,319,328 before, 74,735,552 after. Blood was not rerun in this window, so these
+rows are not compared with it.
+
+## CI on this host
+
+`yatr run ci` does not pass on macOS 26 arm64, for reasons outside this change. Passing:
+`agents-check`, `attribution`, `fmt-check`, `fuzz-lock`, `dist-test`, `lint`, `test`, `cli`,
+`ingest`, `ingest-size`, `tab`. Not passing or not run:
+
+- `deny`: new advisories RUSTSEC-2026-0555 (`chrono-tz`) and RUSTSEC-2026-0542 (`humantime`),
+  unmaintained crates already in the graph.
+- `claims-check`, `changelog-check`: their self-tests use GNU `sed -i`. The checks themselves
+  (`scripts/claims-check.sh`, `scripts/changelog-check.sh`) pass.
+- `bench-lint`: `posix_fadvise` is Linux only.
+- `tab-build`, `engine-size`: no C compiler for `wasm32-unknown-unknown` (`zstd-sys`).
+- `sqllogictest`: `ulimit -v` is refused on macOS. It did not run; no engine code changed.
+
 ## Host and inputs
 
 Apple M5 Pro, arm64, 18 CPUs (6 + 12), 48 GiB, macOS 26.5.1. rustc 1.95.0. DuckDB v2.0.1
