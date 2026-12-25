@@ -61,6 +61,8 @@ use datafusion_physical_plan::{
 use datafusion_session::PhysicalOptimizerRule;
 use futures::StreamExt;
 
+use super::selection;
+
 /// Rows assumed before any batch, so the first batch still has an order and one batch can
 /// overturn it.
 const PRIOR: u64 = 64;
@@ -519,14 +521,8 @@ fn bools_of(value: ColumnarValue, rows: usize) -> Result<BooleanArray> {
     Ok(trues_only(bools))
 }
 
-fn true_indices(mask: &BooleanArray) -> Vec<u32> {
-    let mut out = Vec::with_capacity(mask.true_count());
-    out.extend(mask.values().set_indices_u32());
-    out
-}
-
 fn remap(index: Option<Vec<u32>>, mask: &BooleanArray) -> Vec<u32> {
-    let chosen = true_indices(mask);
+    let chosen = selection::indices(mask.values());
     match index {
         None => chosen,
         Some(prev) => chosen.into_iter().map(|i| prev[i as usize]).collect(),
@@ -540,27 +536,12 @@ fn expand(mask: &BooleanArray, local: &BooleanArray) -> BooleanArray {
     if local.true_count() == local.len() {
         return BooleanArray::new(mask.values().clone(), None);
     }
-    let mut keep = vec![false; mask.len()];
-    let mut k = 0;
-    for (start, end) in mask.values().set_slices() {
-        for slot in &mut keep[start..end] {
-            *slot = local.value(k);
-            k += 1;
-        }
-    }
-    BooleanArray::from(keep)
+    place(mask.len(), &selection::indices(mask.values()), local)
 }
 
 /// `local` over `index` written into a mask of length `n`.
 fn place(n: usize, index: &[u32], local: &BooleanArray) -> BooleanArray {
-    debug_assert_eq!(index.len(), local.len());
-    let mut keep = vec![false; n];
-    for (row, &orig) in index.iter().enumerate() {
-        if local.value(row) {
-            keep[orig as usize] = true;
-        }
-    }
-    BooleanArray::from(keep)
+    BooleanArray::new(selection::scatter(n, index, local.values()), None)
 }
 
 fn filter_columns(
@@ -701,7 +682,10 @@ fn eval_branch(
         None => (batch.clone(), None),
         Some(mask) if count_true(mask) == n => (batch.clone(), None),
         Some(mask) if count_true(mask) == 0 => return Ok(Survivors::Mask(all_unset(n))),
-        Some(mask) => (filter_record_batch(batch, mask)?, Some(true_indices(mask))),
+        Some(mask) => (
+            filter_record_batch(batch, mask)?,
+            Some(selection::indices(mask.values())),
+        ),
     };
     // Only a branch that sees every row can hand its shrunk batch back: the others are or-ed
     // into a mask over the input.
