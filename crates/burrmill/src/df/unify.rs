@@ -201,8 +201,23 @@ fn merge_type(
             Ok(T::FixedSizeList(merge(a, b, union)?, *n))
         }
         (T::Map(a, sorted), T::Map(b, _)) => Ok(T::Map(merge(a, b, union)?, *sorted)),
-        (_, T::Dictionary(_, value)) => merge_type(first, value, union).map(|_| first.clone()),
-        (T::Dictionary(_, value), _) => merge_type(value, later, union).map(|_| first.clone()),
+        // The first file's type stays unless the union takes another over the encoded values.
+        (_, T::Dictionary(_, value)) => {
+            let taken = merge_type(first, value, union)?;
+            Ok(if union && taken != *first {
+                taken
+            } else {
+                first.clone()
+            })
+        }
+        (T::Dictionary(_, value), _) => {
+            let taken = merge_type(value, later, union)?;
+            Ok(if union && taken != **value {
+                taken
+            } else {
+                first.clone()
+            })
+        }
         (T::Null, _) if union => Ok(later.clone()),
         // Text holds an integer or a boolean as written, and "007" stays "007".
         _ if union && text(later) && (first.is_integer() || *first == T::Boolean) => {

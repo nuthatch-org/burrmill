@@ -694,7 +694,12 @@ fn a_nest_column_of_two_types_takes_the_one_that_holds_both() {
     let date = file(vec![("x", date)]);
     let noon = arrow::array::TimestampMicrosecondArray::from(vec![1_704_110_400_000_000]);
     let noon = file(vec![("x", Arc::new(noon) as ArrayRef)]);
+    let coded: arrow::array::DictionaryArray<arrow::datatypes::Int32Type> =
+        ["007"].into_iter().collect();
+    let coded = file(vec![("x", Arc::new(coded) as ArrayRef)]);
     for (a, b, filter, want) in [
+        (&long, &coded, "x = '007'", 1),
+        (&long, &coded, "x = '7'", 1),
         (&long, &text, "x = '007'", 1),
         (&long, &text, "x = '7'", 1),
         (&long, &boolean, "x = 7", 1),
