@@ -1522,3 +1522,35 @@ times are inflated and the pairs, run alternately, are what compare. Best of 7, 
 At a load of 7 to 9, two runs before the final rebuild: 1,252 and 1,398 ms after, against 2,043
 before and 640 to 690 for DuckDB. The answers are the same as DuckDB's at SF1 and SF10, and at SF1
 under a 256 MiB budget, which makes the rule apply there (before it, that statement was refused).
+
+## Q21 without a spill directory (#435)
+
+`burrmill q` gives its budget no spill directory, where `burrmill-bench tpch` gives one by default.
+On d725a7a Q21 at SF10 was refused with no spill directory at 1,791 of the 1,792 MB, naming two
+partitioned `HashJoinExec`s (one per `EXISTS` and `NOT EXISTS`) building on all of `lineitem`'s
+`l2` and `l3` rows, each partition holding about 52 MB at 32 threads. The 809 MiB pool peak #612
+reported was from the bench, whose spill directory placed `OtherKeys` and `KeysFirst`: the joins
+were not the full-table builds but a `CollectLeft` table of the 734.5K asking rows. The most of
+that 809 MiB is the `SharedScans` buffer, about 580 MiB of 37.9M kept rows, capped at three
+eighths of the 1,792 MiB statement pool and not given back when another operator asks the pool for
+more; at 2 GiB it fits beside the joins. Neither `OtherKeys` (the min/max groups stream in key
+order) nor `KeysFirst` (the collected build is the asking rows) needs somewhere to spill, so both
+now run without a spill directory as well. At 8 threads the pool peaks at 808 MiB and at 32
+threads at 801 to 805 MiB.
+
+Measured 2026-12-26 with `SPILL=off`, 2 GiB budget, best of 3, Burrmill and DuckDB 2.0.1 CLI in
+the same run, on the shared host at a 1-minute load of 84.6 to 90.5; the answer was DuckDB's in
+every run:
+
+| threads | round | load | DuckDB ms | Burrmill ms | pool peak MiB |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 1 | 89.06 | 916 | 728 | 808 |
+| 8 | 2 | 86.44 | 979 | 851 | 808 |
+| 8 | 3 | 86.28 | 1,290 | 1,090 | 808 |
+| 32 | 1 | 88.76 | 1,621 | 953 | 805 |
+| 32 | 2 | 84.58 | 1,386 | 1,003 | 801 |
+| 32 | 3 | 90.46 | 1,423 | 1,036 | 804 |
+
+All 22 answers were DuckDB 2.0.1's at SF1 and at SF10 with no spill directory, 8 threads, one run
+each. The rules match only a semi or anti join with a `<>` filter beside its key on files proven
+in key order; among TPC-H's 22 only Q21 has that shape, and the other 21 kept their plans.

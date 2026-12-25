@@ -179,6 +179,95 @@ fn write_sorted(path: &Path) {
     w.close().unwrap();
 }
 
+/// As [`write_sorted`], as four files of 200,000 keys each, so a scan of the directory proves
+/// the key order and keeps it across files.
+fn write_sorted_parts(dir: &Path) {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, false),
+        Field::new("s", DataType::Int64, false),
+    ]));
+    let props = WriterProperties::builder()
+        .set_compression(Compression::UNCOMPRESSED)
+        .set_dictionary_enabled(false)
+        .build();
+    std::fs::create_dir_all(dir).unwrap();
+    let per = KEYS / 4;
+    for part in 0..4 {
+        let path = dir.join(format!("t.{part}.parquet"));
+        let mut w = ArrowWriter::try_new(
+            std::fs::File::create(&path).unwrap(),
+            schema.clone(),
+            Some(props.clone()),
+        )
+        .unwrap();
+        let start = part * per;
+        let k: Vec<i64> = (start..start + per).flat_map(|k| [k, k, k]).collect();
+        let s: Vec<i64> = k
+            .iter()
+            .enumerate()
+            .map(|(i, k)| if k % 2 == 0 { 5 } else { (i % 3) as i64 })
+            .collect();
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(Int64Array::from(k)), Arc::new(Int64Array::from(s))],
+        )
+        .unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+    }
+}
+
+#[test]
+fn other_key_joins_answer_without_a_spill_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("t");
+    write_sorted_parts(&dir);
+    // Over half the pool by its files, so the rule applies; the pool holds the join either way,
+    // on the keys' smallest and largest or on the asking rows.
+    let budget = 64 << 20;
+    let odd = 3 * (KEYS / 2);
+    let e = engine(&dir, budget, None);
+    for sql in [EXISTS, NOT_EXISTS] {
+        let p = plan(&e, sql);
+        assert!(
+            !p.contains("SortMergeJoinExec")
+                && (p.contains("__other_smallest") || p.contains("CollectLeft")),
+            "{p}"
+        );
+    }
+    assert_eq!(count(&e, EXISTS).unwrap(), odd);
+    assert_eq!(count(&e, NOT_EXISTS).unwrap(), 3 * KEYS - odd);
+}
+
+#[test]
+fn asking_rows_build_without_a_spill_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("t");
+    write_sorted_parts(&dir);
+    let budget = 32 << 20;
+    let e = engine(&dir, budget, None);
+    for (sql, want) in [
+        (
+            "SELECT count(*) AS n FROM t a WHERE a.k < 1000 AND a.s = 2 AND EXISTS \
+            (SELECT 1 FROM t b WHERE b.k = a.k AND b.s <> a.s)",
+            500,
+        ),
+        (
+            "SELECT count(*) AS n FROM t a WHERE a.k < 1000 AND a.s = 5 AND NOT EXISTS \
+            (SELECT 1 FROM t b WHERE b.k = a.k AND b.s <> a.s)",
+            1500,
+        ),
+    ] {
+        let p = plan(&e, sql);
+        assert!(!p.contains("__other_smallest@"), "{p}");
+        assert!(
+            p.contains("CollectLeft") && p.contains("filter=s@0 != s@1"),
+            "{p}"
+        );
+        assert_eq!(count(&e, sql).unwrap(), want, "{p}");
+    }
+}
+
 #[test]
 fn another_value_of_the_key_joins_the_keys_smallest_and_largest() {
     let tmp = tempfile::tempdir().unwrap();

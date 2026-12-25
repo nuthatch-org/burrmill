@@ -15,8 +15,9 @@
 //! on columns with nothing beside the `<>` in its filter; any other keeps its plan.
 //!
 //! Only where the build side is larger than a hash join may hold: the scans under it read more
-//! than half of the statement pool, by the catalogue's file sizes, and the budget has somewhere
-//! to spill. A smaller one keeps the cheaper join, and an unmeasured one its plan.
+//! than half of the statement pool, by the catalogue's file sizes. A smaller one keeps the
+//! cheaper join, and an unmeasured one its plan. Neither the min/max groups nor the asking rows
+//! [`KeysFirst`] builds on need somewhere to spill, so both also run under a budget without one.
 
 use std::sync::Arc;
 
