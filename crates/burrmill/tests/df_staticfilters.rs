@@ -163,6 +163,51 @@ fn an_unclustered_equality_filters_above_the_reader() {
     assert_eq!(pruned_in_reader(&e, sql), "0", "the reader evaluated {sql}");
 }
 
+/// `n` holds 20,000 values and no order is declared: an equality or a short `IN` list on it is a
+/// point lookup, and the reader decodes `note` only for the rows it finds.
+#[test]
+fn a_lookup_beside_text_filters_in_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = engine(tmp.path());
+    for (filter, found, first) in [
+        ("n = 17", 1, "note 17"),
+        ("n IN (11, 13)", 2, "note 11"),
+        ("n IN (3, 5, 7, 11, 13)", 5, "note 11"),
+    ] {
+        let sql = format!("SELECT count(*) AS c, min(note) AS m FROM rows WHERE {filter}");
+        assert_eq!(
+            answer(&e, &sql),
+            [format!(r#"{{"c":{found},"m":"{first}"}}"#)]
+        );
+        assert_ne!(pruned_in_reader(&e, &sql), "0", "read whole: {sql}");
+    }
+}
+
+/// `d` holds 100 values, so an equality keeps too many rows to be a lookup, and a list of 30
+/// values of `n` is no lookup either. Without a variable-width column to spare, `n = 17` stays
+/// above the reader as well.
+#[test]
+fn a_filter_that_is_not_a_lookup_filters_above_the_reader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = engine(tmp.path());
+    let list = (0..30)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    for sql in [
+        "SELECT count(*) AS c, min(note) AS m FROM rows WHERE d = 17".to_string(),
+        format!("SELECT count(*) AS c, min(note) AS m FROM rows WHERE n IN ({list})"),
+        "SELECT count(*) AS c, min(note) AS m FROM rows WHERE n = 17 OR q = 3".to_string(),
+        "SELECT count(*) AS c, sum(price) AS s FROM rows WHERE n = 17".to_string(),
+    ] {
+        assert_eq!(
+            pruned_in_reader(&e, &sql),
+            "0",
+            "the reader evaluated {sql}"
+        );
+    }
+}
+
 #[test]
 fn a_text_column_beside_a_range_filters_above_the_reader() {
     let tmp = tempfile::tempdir().unwrap();
