@@ -33,7 +33,7 @@ rayon.workspace = true
 sqllogictest = "0.29"
 # Experiment A4: parsing a real workload to count the plan shapes it produces.
 sqlparser.workspace = true
-walkdir = "2"
+walkdir = "3"
 # `df-views`: a custom DataFusion table provider over an explicit segment list, and the nest's
 # schema.json for the tables it declares but has not sealed.
 object_store = "0.13"
