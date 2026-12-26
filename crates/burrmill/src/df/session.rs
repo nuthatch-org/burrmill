@@ -559,6 +559,12 @@ impl MiniSession {
             for a in f.aliases() {
                 scalar.insert(a.clone(), Arc::clone(&f));
             }
+            if f.name() == "starts_with" {
+                scalar.insert("prefix".into(), Arc::clone(&f));
+            }
+            if f.name() == "ends_with" {
+                scalar.insert("suffix".into(), Arc::clone(&f));
+            }
             scalar.insert(f.name().to_string(), f);
         }
         // `address_bytes` is placed by the rewrite only. Callable, it let a caller raise the
@@ -605,6 +611,10 @@ impl MiniSession {
             for a in f.aliases() {
                 scalar.insert(a.clone(), Arc::clone(&f));
             }
+            if f.name() == "make_array" {
+                scalar.insert("list_value".into(), Arc::clone(&f));
+                scalar.insert("array_value".into(), Arc::clone(&f));
+            }
             scalar.insert(f.name().to_string(), f);
         }
         let mut bounded: HashMap<*const ScalarUDF, Arc<ScalarUDF>> = HashMap::new();
@@ -621,6 +631,9 @@ impl MiniSession {
         {
             for a in f.aliases() {
                 higher.insert(a.clone(), Arc::clone(&f));
+            }
+            if f.name() == "array_filter" {
+                higher.insert("filter".into(), Arc::clone(&f));
             }
             higher.insert(f.name().to_string(), f);
         }
@@ -653,6 +666,7 @@ impl MiniSession {
             }
             aggregate.insert("string_agg".into(), f);
         }
+        aggregate.insert("mode".into(), super::mode::Mode::udaf());
         let exact_text = CheckedAgg::udaf(Mode::SumText, None);
         aggregate.insert(exact_text.name().to_string(), exact_text);
         let mut window = HashMap::new();
