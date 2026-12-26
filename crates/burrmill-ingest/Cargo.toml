@@ -17,6 +17,8 @@ arrow = { workspace = true }
 bytes = "1"
 # The engine's own Parquet, Snappy only. Optional, so the CSV-only reader stays small.
 parquet = { workspace = true, optional = true }
+# Feature unification only: parquet validates UTF-8 with SIMD on x86_64 only when simdutf8 has `std`.
+simdutf8 = { workspace = true, optional = true }
 # The engine's own serde_json, for its syntax only. `raw_value` hands back a value's text.
 serde = { version = "1", default-features = false, features = ["std"], optional = true }
 serde_json = { version = "1", features = ["raw_value"], optional = true }
@@ -31,7 +33,7 @@ getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 # Off by default: native `cargo test` does not build the bin.
 link-wasm = []
 # Opens Parquet (#147). The tab and the size probe turn it on.
-parquet = ["dep:parquet"]
+parquet = ["dep:parquet", "dep:simdutf8"]
 # Opens JSON (#253). On for the tab and the size probe, as `parquet` is.
 json = ["dep:serde", "dep:serde_json"]
 

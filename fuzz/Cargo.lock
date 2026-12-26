@@ -424,6 +424,7 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "sha2",
+ "simdutf8",
  "sqlparser",
  "tokio",
  "unicode-segmentation",
@@ -445,6 +446,7 @@ dependencies = [
  "parquet",
  "serde",
  "serde_json",
+ "simdutf8",
 ]
 
 [[package]]

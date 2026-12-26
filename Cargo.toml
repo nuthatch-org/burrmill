@@ -40,7 +40,10 @@ repository = "https://github.com/nuthatch-org/burrmill"
 # No default features: csv, json and ipc are not the fold path, and arrow-json drags ahash onto wasm
 # (investigation 05). A member that needs one names it.
 arrow = { version = "59", default-features = false }
-parquet = { version = "59", default-features = false, features = ["arrow", "snap"] }
+parquet = { version = "59", default-features = false, features = ["arrow", "snap", "simdutf8"] }
+# parquet takes simdutf8 without `std`, so x86_64 cannot detect AVX2 or SSE4.2 and validates with
+# core::str::from_utf8. Cargo unifies features, so the `std` named here reaches parquet's copy too.
+simdutf8 = { version = "0.1.5", default-features = false, features = ["std"] }
 rustc-hash = "2"
 # The SwissTable the RFC names. Raw-entry access is what lets keys live in an arena instead of one
 # heap allocation each, which is the difference between owning an aggregation and renting std's.
