@@ -779,6 +779,8 @@ impl MiniSession {
                 .into_iter()
                 .chain(
                     [
+                        Arc::new(super::hugeint::HugeintSemantics)
+                            as Arc<dyn AnalyzerRule + Send + Sync>,
                         Arc::new(super::doubles::DuckDoubles::default())
                             as Arc<dyn AnalyzerRule + Send + Sync>,
                         Arc::new(super::onerow::SingleRowSubqueries::default()),
