@@ -776,7 +776,10 @@ impl ScalarUDFImpl for Strlen {
         let scalar = matches!(args.args[0], ColumnarValue::Scalar(_));
         let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
         // The kernel reads offsets or views, not the bytes, and keeps a dictionary a dictionary.
-        let out = cast(&arrow::compute::kernels::length::length(&a)?, &DataType::Int64)?;
+        let out = cast(
+            &arrow::compute::kernels::length::length(&a)?,
+            &DataType::Int64,
+        )?;
         scalar_out(scalar, out)
     }
 }
