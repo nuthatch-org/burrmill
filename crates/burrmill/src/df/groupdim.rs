@@ -100,10 +100,10 @@ fn gather<'a>(
         let (Expr::Column(l), Expr::Column(r)) = (l, r) else {
             continue;
         };
-        if let (Some(li), Some(ri)) = (leaf_idx(leaves, l), leaf_idx(leaves, r)) {
-            if li != ri {
-                edges.push((li, l.clone(), ri, r.clone()));
-            }
+        if let (Some(li), Some(ri)) = (leaf_idx(leaves, l), leaf_idx(leaves, r))
+            && li != ri
+        {
+            edges.push((li, l.clone(), ri, r.clone()));
         }
     }
 }
@@ -147,16 +147,14 @@ fn classify(
             && cols
                 .iter()
                 .any(|c| group_cols.contains(c) && text_col(leaf, c));
-        if text_group {
-            dims.insert(i);
-        } else if group_here && !aggr_here {
+        if text_group || (group_here && !aggr_here) {
             dims.insert(i);
         }
         if aggr_here {
             seeds.insert(i);
         }
     }
-    let facts = fact_component(&forest, &seeds, &dims);
+    let facts = fact_component(forest, &seeds, &dims);
     if facts.is_empty() || dims.is_empty() {
         return None;
     }
