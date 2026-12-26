@@ -1,0 +1,1 @@
+- Skip redundant sorting passes when a single-partition query has no sort or input ordering requirement (#348).
