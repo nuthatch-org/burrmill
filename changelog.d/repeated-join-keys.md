@@ -1,0 +1,1 @@
+- Group small integer-key lookups for EXISTS, IN and NOT EXISTS so repeated keys avoid a quadratic number of comparisons, including a supported inequality beside the key (#435).

@@ -689,8 +689,9 @@ impl MiniSession {
                 b.memory_bytes - b.memory_bytes / 8,
             )) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
         });
-        let other_keys = budget.filter(|b| b.spill.is_some()).map(|b| {
+        let other_keys = budget.map(|b| {
             Arc::new(super::otherkeys::OtherKeys {
+                spill: b.spill.is_some(),
                 build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
             }) as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
         });
