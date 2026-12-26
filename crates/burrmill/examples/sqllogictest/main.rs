@@ -628,6 +628,9 @@ fn report(args: &[String]) -> i32 {
 
 /// A skip's reason, without the record-specific part, for the doc's breakdown.
 fn reason(detail: &str) -> String {
+    if detail.starts_with("after a write") || detail.starts_with("after CREATE the harness") {
+        return detail.to_string();
+    }
     let d = detail.strip_prefix("after ").unwrap_or(detail);
     let d = d.split(':').next().unwrap_or(d);
     let words: Vec<&str> = d.split_whitespace().take(4).collect();
@@ -727,8 +730,9 @@ fn write_doc(
          DuckDB raises under it is skipped too, as the harness does not impose it. Any other setting,\n\
          `ATTACH`, `COPY`, `ALTER`, `CREATE MACRO` and the like skip the rest of the file, and so does a\n\
          failed setup write, a write the engine is handed inside a query (`INSERT ... RETURNING`, a DML\n\
-         CTE), `EXPLAIN ANALYZE`, and a write on a named connection, so no answer is compared against\n\
-         state DuckDB never had.\n\
+         CTE), or `EXPLAIN ANALYZE`. Named connections share committed tables. During a transaction,\n\
+         other connections read the snapshot from before BEGIN. A competing write or a connection\n\
+         switch with temporary objects stops replay.\n\
          Each file runs in its own process on one thread, each statement under a 30-second deadline.\n\n",
     );
     s.push_str("## Per directory\n\n| directory | pass | refused | wrong | error | skipped | pass of run |\n|---|---:|---:|---:|---:|---:|---:|\n");
@@ -750,7 +754,7 @@ fn write_doc(
     }
     let mut reasons: Vec<(String, u64)> = reasons.into_iter().collect();
     reasons.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    s.push_str("\n## Why records were skipped\n\nThe 25 commonest reasons.\n\n| reason | records |\n|---|---:|\n");
+    s.push_str("\n## Why records were skipped\n\nSee [named connection recovery](sqllogictest-connections.md) for the before/after comparison.\n\nThe 25 commonest reasons.\n\n| reason | records |\n|---|---:|\n");
     for (r, n) in reasons.iter().take(25) {
         s.push_str(&format!("| {} | {n} |\n", r.replace('|', "\\|")));
     }

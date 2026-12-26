@@ -2180,7 +2180,11 @@ mod tests {
         std::fs::write(file.path(), text).unwrap();
         let script = crate::parse::parse(file.path(), &HashMap::new()).unwrap();
         let mut session = Session::new(Duration::from_secs(10)).unwrap();
-        script.items.iter().filter_map(|i| session.item(i)).collect()
+        script
+            .items
+            .iter()
+            .filter_map(|i| session.item(i))
+            .collect()
     }
 
     #[test]
