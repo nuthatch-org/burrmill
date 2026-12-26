@@ -81,6 +81,7 @@ mod files;
 mod floatsum;
 mod fold;
 mod gate;
+mod groupdim;
 mod grouptotal;
 mod havinggroups;
 mod host;

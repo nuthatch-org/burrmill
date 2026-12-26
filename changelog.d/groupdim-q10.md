@@ -1,0 +1,1 @@
+- A logical `group_dim` rule aggregates the fact side of a dimension join by its key before joining wide dimension columns, which narrows TPC-H Q10's partial aggregate output (#bloodrust-b1-2).
