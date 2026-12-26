@@ -20,6 +20,8 @@ rustyline = { version = "19", default-features = false, features = ["with-file-h
 ctrlc = "3.5"
 unicode-width = "0.2"
 glob = "0.3"
+mimalloc = { version = "0.1", optional = true }
+tikv-jemallocator = { version = "0.7", optional = true }
 # https:// Parquet tables (`http.rs`): HEAD and Range reads over reqwest's rustls, already in the
 # graph through libduckdb-sys's build. object_store's own `http` feature is not used: it pulls quick-xml.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
@@ -29,6 +31,10 @@ bytes = "1"
 chrono = { version = "0.4", default-features = false }
 futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[features]
+mimalloc = ["dep:mimalloc"]
+jemalloc = ["dep:tikv-jemallocator"]
 
 [dev-dependencies]
 tempfile = "3"
