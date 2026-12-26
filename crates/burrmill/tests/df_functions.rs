@@ -1158,7 +1158,15 @@ fn strlen_counts_bytes_as_duckdb_does() {
         assert_eq!(one_row(&engine, &sql), want, "{ty}");
     }
     // DuckDB takes VARCHAR only.
-    for arg in ["1", "1.5", "true", "DATE '2020-01-01'", "[1, 2]", "'a', 'b'", ""] {
+    for arg in [
+        "1",
+        "1.5",
+        "true",
+        "DATE '2020-01-01'",
+        "[1, 2]",
+        "'a', 'b'",
+        "",
+    ] {
         let sql = format!("SELECT strlen({arg})");
         assert!(engine.sql(&sql).is_err(), "{sql}");
     }
