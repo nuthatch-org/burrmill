@@ -144,7 +144,9 @@ fn classify(
         let aggr_here = cols.iter().any(|c| aggr_cols.contains(c));
         let group_here = cols.iter().any(|c| group_cols.contains(c));
         let text_group = group_here
-            && cols.iter().any(|c| group_cols.contains(c) && text_col(leaf, c));
+            && cols
+                .iter()
+                .any(|c| group_cols.contains(c) && text_col(leaf, c));
         if text_group {
             dims.insert(i);
         } else if group_here && !aggr_here {
@@ -472,10 +474,7 @@ fn attach_dims(
     while progress {
         progress = false;
         for &(li, ref lc, ri, ref rc) in &forest.edges {
-            for (dim_i, fact_col, dim_col) in [
-                (li, rc, lc),
-                (ri, lc, rc),
-            ] {
+            for (dim_i, fact_col, dim_col) in [(li, rc, lc), (ri, lc, rc)] {
                 if !dims.contains(&dim_i) || attached.contains(&dim_i) {
                     continue;
                 }
@@ -488,7 +487,10 @@ fn attach_dims(
                 acc = LogicalPlan::Join(Join::try_new(
                     Arc::new(dim_plan),
                     Arc::new(acc),
-                    vec![(Expr::Column(dim_col.clone()), Expr::Column(fact_col.clone()))],
+                    vec![(
+                        Expr::Column(dim_col.clone()),
+                        Expr::Column(fact_col.clone()),
+                    )],
                     None,
                     JoinType::Inner,
                     JoinConstraint::On,
@@ -507,10 +509,7 @@ fn attach_dims(
 }
 
 fn cost_ok(forest: &JoinForest<'_>, facts: &HashSet<usize>, dims: &HashSet<usize>) -> bool {
-    if !dims
-        .iter()
-        .any(|&d| dimension_has_text(forest.leaves[d]))
-    {
+    if !dims.iter().any(|&d| dimension_has_text(forest.leaves[d])) {
         return false;
     }
     if dims.iter().any(|&d| selective(forest.leaves[d])) {
@@ -532,7 +531,8 @@ fn cost_ok(forest: &JoinForest<'_>, facts: &HashSet<usize>, dims: &HashSet<usize
             None => dim_measured = false,
         }
     }
-    if fact_measured && dim_measured
+    if fact_measured
+        && dim_measured
         && dim_bytes > 0
         && fact_bytes >= dim_bytes.saturating_mul(FACT_LARGER)
     {
@@ -580,14 +580,18 @@ fn logical_kept(e: &Expr) -> f64 {
             op: Operator::Eq,
             left,
             right,
-        }) if matches!(left.as_ref(), Expr::Column(_)) && matches!(right.as_ref(), Expr::Literal(..)) => {
+        }) if matches!(left.as_ref(), Expr::Column(_))
+            && matches!(right.as_ref(), Expr::Literal(..)) =>
+        {
             0.1
         }
         Expr::BinaryExpr(BinaryExpr {
             op: Operator::Eq,
             left,
             right,
-        }) if matches!(right.as_ref(), Expr::Column(_)) && matches!(left.as_ref(), Expr::Literal(..)) => {
+        }) if matches!(right.as_ref(), Expr::Column(_))
+            && matches!(left.as_ref(), Expr::Literal(..)) =>
+        {
             0.1
         }
         Expr::Between(_) => 0.33,

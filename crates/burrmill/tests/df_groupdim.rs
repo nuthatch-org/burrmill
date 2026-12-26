@@ -47,9 +47,7 @@ fn engine(dir: &std::path::Path) -> Engine {
         (seed % m) as i64
     };
     let custs = 500i64;
-    let names: Vec<String> = (0..custs)
-        .map(|i| format!("Customer#{i:06}"))
-        .collect();
+    let names: Vec<String> = (0..custs).map(|i| format!("Customer#{i:06}")).collect();
     let mut orders = Vec::new();
     let mut lines = Vec::new();
     for c in 0..custs {
@@ -122,9 +120,7 @@ fn engine(dir: &std::path::Path) -> Engine {
                 Arc::new(Int64Array::from_iter_values(lines.iter().map(|l| l.0))),
                 decimals(lines.iter().map(|l| l.1 as i128 * 100)),
                 decimals(lines.iter().map(|l| l.2 as i128)),
-                Arc::new(StringArray::from_iter_values(
-                    lines.iter().map(|_| "R"),
-                )),
+                Arc::new(StringArray::from_iter_values(lines.iter().map(|_| "R"))),
             ],
         )
         .unwrap(),
