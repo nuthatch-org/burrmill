@@ -16,7 +16,7 @@
 // under the License.
 
 //! [`check_valid_utf8`] validation function
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 
 /// Check that `val` is a valid UTF-8 sequence.
 ///

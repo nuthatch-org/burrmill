@@ -19,7 +19,7 @@
 
 use std::io::Write;
 
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use crate::file::metadata::HeapSize;
 use crate::parquet_thrift::{
     ElementType, FieldType, ReadThrift, ThriftCompactInputProtocol, ThriftCompactOutputProtocol,

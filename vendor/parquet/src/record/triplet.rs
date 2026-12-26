@@ -18,7 +18,7 @@
 use crate::basic::Type as PhysicalType;
 use crate::column::reader::{ColumnReader, ColumnReaderImpl, get_typed_column_reader};
 use crate::data_type::*;
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use crate::record::api::Field;
 use crate::schema::types::ColumnDescPtr;
 

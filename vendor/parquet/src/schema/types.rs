@@ -27,7 +27,7 @@ use crate::basic::{
     ColumnOrder, ConvertedType, IntType, LogicalType, Repetition, SortOrder, TimeType, TimeUnit,
     Type as PhysicalType,
 };
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 
 // ----------------------------------------------------------------------
 // Parquet Type definitions

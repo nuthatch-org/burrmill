@@ -45,7 +45,9 @@
 use std::sync::Arc;
 
 use crate::basic::{ConvertedType, LogicalType, Repetition, TimeUnit, Type as PhysicalType};
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
+#[cfg(test)]
+use crate::errors::ParquetError;
 use crate::schema::types::{Type, TypePtr};
 
 /// Parses message type as string into a Parquet [`Type`]

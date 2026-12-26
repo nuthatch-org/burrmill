@@ -22,7 +22,7 @@ use bytes::Bytes;
 use crate::basic::{Encoding, Type};
 use crate::data_type::private::ParquetValueType;
 use crate::data_type::{DataType, SliceAsBytes};
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 
 use super::Decoder;
 

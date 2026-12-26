@@ -29,7 +29,9 @@ use crate::data_type::*;
 use crate::encodings::decoding::byte_stream_split_decoder::{
     ByteStreamSplitDecoder, VariableWidthByteStreamSplitDecoder,
 };
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
+#[cfg(test)]
+use crate::errors::ParquetError;
 use crate::schema::types::ColumnDescPtr;
 use crate::util::bit_util::{self, BitReader, FromBitpacked};
 use crate::util::uninit_vec::DecodeIntoVec;

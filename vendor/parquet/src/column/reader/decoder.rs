@@ -23,7 +23,7 @@ use crate::encodings::{
     decoding::{Decoder, DictDecoder, PlainDecoder, get_decoder},
     rle::RleDecoder,
 };
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use crate::schema::types::ColumnDescPtr;
 use crate::util::bit_util::{BitReader, num_required_bits};
 use crate::util::uninit_vec::{DecodeIntoVec, decode_into_copy};

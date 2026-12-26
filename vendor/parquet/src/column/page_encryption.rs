@@ -20,7 +20,6 @@ use crate::column::page::CompressedPage;
 use crate::encryption::ciphers::BlockEncryptor;
 use crate::encryption::encrypt::{FileEncryptor, encrypt_thrift_object};
 use crate::encryption::modules::{ModuleType, create_module_aad};
-use crate::errors::ParquetError;
 use crate::errors::Result;
 use crate::file::metadata::thrift::PageHeader;
 use bytes::Bytes;

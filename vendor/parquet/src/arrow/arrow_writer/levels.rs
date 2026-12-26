@@ -42,7 +42,7 @@
 
 use crate::column::chunker::CdcChunk;
 use crate::column::writer::LevelDataRef;
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use arrow_array::cast::AsArray;
 use arrow_array::types::RunEndIndexType;
 use arrow_array::{Array, ArrayRef, Int32Array, OffsetSizeTrait, RunArray, downcast_run_array};

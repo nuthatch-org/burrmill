@@ -17,7 +17,7 @@
 
 use crate::arrow::array_reader::ArrayReader;
 use crate::arrow::record_reader::definition_levels::build_filtered_validity_bitmap;
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use arrow_array::{Array, ArrayRef, StructArray, builder::BooleanBufferBuilder};
 use arrow_buffer::NullBuffer;
 use arrow_schema::{DataType as ArrowType, DataType};

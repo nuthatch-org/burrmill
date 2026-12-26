@@ -19,7 +19,6 @@ use std::sync::Arc;
 
 use crate::arrow::array_reader::ArrayReader;
 use crate::arrow::record_reader::definition_levels::build_filtered_validity_bitmap;
-use crate::errors::ParquetError;
 use crate::errors::Result;
 use arrow_array::FixedSizeListArray;
 use arrow_array::{Array, ArrayRef, builder::BooleanBufferBuilder, new_empty_array};

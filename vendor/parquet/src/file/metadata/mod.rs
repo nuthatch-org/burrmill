@@ -101,7 +101,7 @@ use crate::basic::{
 };
 #[cfg(feature = "encryption")]
 use crate::encryption::decrypt::FileDecryptor;
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 #[cfg(feature = "encryption")]
 use crate::file::column_crypto_metadata::ColumnCryptoMetaData;
 pub(crate) use crate::file::metadata::memory::HeapSize;

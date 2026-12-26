@@ -18,7 +18,7 @@
 use crate::basic::{Encoding, Type};
 use crate::data_type::{AsBytes, DataType, SliceAsBytes};
 
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 
 use super::Encoder;
 

@@ -38,7 +38,7 @@ use crate::data_type::*;
 use crate::encodings::levels::LevelEncoder;
 #[cfg(feature = "encryption")]
 use crate::encryption::encrypt::get_column_crypto_metadata;
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use crate::file::metadata::{
     ColumnChunkMetaData, ColumnChunkMetaDataBuilder, ColumnIndexBuilder, LevelHistogram,
     OffsetIndexBuilder, PageEncodingStats,

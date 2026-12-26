@@ -25,7 +25,7 @@ use crate::arrow::arrow_reader::selection::{
 use crate::arrow::arrow_reader::{
     ArrowPredicate, ParquetRecordBatchReader, RowSelection, RowSelectionCursor, RowSelector,
 };
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use arrow_array::{Array, BooleanArray};
 use arrow_buffer::{BooleanBuffer, BooleanBufferBuilder};
 use arrow_select::filter::prep_null_mask_filter;

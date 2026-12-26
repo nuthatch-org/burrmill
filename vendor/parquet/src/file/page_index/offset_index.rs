@@ -26,7 +26,7 @@ use crate::parquet_thrift::{
     WriteThrift, WriteThriftField, read_thrift_vec, validate_list_type,
 };
 use crate::{
-    errors::{ParquetError, Result},
+    errors::Result,
     thrift_struct,
 };
 

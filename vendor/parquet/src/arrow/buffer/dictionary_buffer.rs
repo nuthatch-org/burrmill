@@ -17,7 +17,7 @@
 
 use crate::arrow::buffer::offset_buffer::OffsetBuffer;
 use crate::arrow::record_reader::buffer::ValuesBuffer;
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use arrow_array::{Array, GenericByteArray, downcast_integer};
 use arrow_array::{
     ArrayRef, FixedSizeBinaryArray, OffsetSizeTrait,

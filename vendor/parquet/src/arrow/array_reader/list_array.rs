@@ -16,7 +16,6 @@
 // under the License.
 
 use crate::arrow::array_reader::ArrayReader;
-use crate::errors::ParquetError;
 use crate::errors::Result;
 use arrow_array::{
     Array, ArrayRef, GenericListArray, OffsetSizeTrait, builder::BooleanBufferBuilder,

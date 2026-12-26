@@ -21,7 +21,7 @@
 use std::{collections::HashMap, fmt, sync::Arc};
 
 use crate::basic::{ConvertedType, Repetition};
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use crate::file::reader::{FileReader, RowGroupReader};
 use crate::record::{
     api::{Field, Row, make_list, make_map},

@@ -28,7 +28,7 @@ use std::str::from_utf8;
 use crate::basic::Type;
 use crate::column::reader::{ColumnReader, ColumnReaderImpl};
 use crate::column::writer::{ColumnWriter, ColumnWriterImpl};
-use crate::errors::{ParquetError, Result};
+use crate::errors::Result;
 use crate::util::bit_util::FromBytes;
 
 /// Rust representation for logical type INT96, value is backed by an array of `u32`.
@@ -680,7 +680,7 @@ pub(crate) mod private {
     use crate::encodings::decoding::PlainDecoderDetails;
     use crate::util::bit_util::{BitReader, BitWriter, read_num_bytes};
 
-    use super::{ParquetError, Result, SliceAsBytes};
+    use super::{Result, SliceAsBytes};
     use crate::basic::Type;
     use crate::file::metadata::HeapSize;
 
