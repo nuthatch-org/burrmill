@@ -27,8 +27,7 @@ fn bench<F: Fn()>(warm: usize, n: usize, f: F) -> u128 {
 #[test]
 #[ignore]
 fn substring_prefilter_bench() {
-    let hay_long = "the quick brown fox jumps over the lazy dog and repeats "
-        .repeat(40);
+    let hay_long = "the quick brown fox jumps over the lazy dog and repeats ".repeat(40);
     let hay_long = hay_long.as_bytes();
     let needle = b"row";
     let hay_short = b"abcdef";

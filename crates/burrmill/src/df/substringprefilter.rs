@@ -106,7 +106,9 @@ fn contains_like_metachar(s: &str) -> bool {
 fn literal_utf8(e: &Expr) -> Option<&str> {
     match e {
         Expr::Literal(
-            ScalarValue::Utf8(Some(s)) | ScalarValue::Utf8View(Some(s)) | ScalarValue::LargeUtf8(Some(s)),
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::Utf8View(Some(s))
+            | ScalarValue::LargeUtf8(Some(s)),
             _,
         ) => Some(s.as_str()),
         _ => None,
@@ -121,11 +123,7 @@ struct ContainsKernel {
 
 impl ContainsKernel {
     fn new(negated: bool) -> Self {
-        let text = [
-            DataType::Utf8,
-            DataType::Utf8View,
-            DataType::LargeUtf8,
-        ];
+        let text = [DataType::Utf8, DataType::Utf8View, DataType::LargeUtf8];
         Self {
             negated,
             sig: Signature::one_of(
@@ -154,7 +152,11 @@ impl ScalarUDFImpl for ContainsKernel {
             ColumnarValue::Scalar(ScalarValue::Utf8(Some(s)))
             | ColumnarValue::Scalar(ScalarValue::Utf8View(Some(s)))
             | ColumnarValue::Scalar(ScalarValue::LargeUtf8(Some(s))) => s.as_bytes(),
-            ColumnarValue::Scalar(ScalarValue::Utf8(None) | ScalarValue::Utf8View(None) | ScalarValue::LargeUtf8(None)) => {
+            ColumnarValue::Scalar(
+                ScalarValue::Utf8(None)
+                | ScalarValue::Utf8View(None)
+                | ScalarValue::LargeUtf8(None),
+            ) => {
                 return Ok(ColumnarValue::Scalar(ScalarValue::Boolean(None)));
             }
             _ => return exec_err!("{NAME} needs a constant needle"),

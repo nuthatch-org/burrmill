@@ -1,4 +1,4 @@
-use super::{verify_candidate, BATCH};
+use super::{BATCH, verify_candidate};
 
 /// Scalar first/last-byte prefilter; resumes one byte after a failed full match.
 pub(crate) fn contains_prefilter(haystack: &[u8], needle: &[u8]) -> bool {

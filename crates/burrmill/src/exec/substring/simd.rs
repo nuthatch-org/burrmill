@@ -37,16 +37,16 @@ unsafe fn contains_avx2(haystack: &[u8], needle: &[u8]) -> bool {
     // SAFETY: AVX2 intrinsics only run after feature detection; loads stay inside `haystack`.
     unsafe {
         simd_chunked(
-        haystack,
-        needle,
-        |i| {
-            // SAFETY: caller keeps `i` within `haystack` for 32-byte windows.
-            _mm256_loadu_si256(haystack.as_ptr().add(i) as *const __m256i)
-        },
-        |vec, byte| _mm256_cmpeq_epi8(vec, _mm256_set1_epi8(byte as i8)),
-        |a, b| _mm256_and_si256(a, b),
-        |v| _mm256_movemask_epi8(v) as u32,
-        32,
+            haystack,
+            needle,
+            |i| {
+                // SAFETY: caller keeps `i` within `haystack` for 32-byte windows.
+                _mm256_loadu_si256(haystack.as_ptr().add(i) as *const __m256i)
+            },
+            |vec, byte| _mm256_cmpeq_epi8(vec, _mm256_set1_epi8(byte as i8)),
+            |a, b| _mm256_and_si256(a, b),
+            |v| _mm256_movemask_epi8(v) as u32,
+            32,
         )
     }
 }
@@ -57,23 +57,23 @@ unsafe fn contains_sse2(haystack: &[u8], needle: &[u8]) -> bool {
     // SAFETY: SSE2 intrinsics only run after feature detection; loads stay inside `haystack`.
     unsafe {
         simd_chunked(
-        haystack,
-        needle,
-        |i| {
-            // SAFETY: caller keeps `i` within `haystack` for 16-byte windows.
-            _mm_loadu_si128(haystack.as_ptr().add(i) as *const __m128i)
-        },
-        |vec, byte| _mm_cmpeq_epi8(vec, _mm_set1_epi8(byte as i8)),
-        |a, b| _mm_and_si128(a, b),
-        |v| _mm_movemask_epi8(v) as u32,
-        16,
+            haystack,
+            needle,
+            |i| {
+                // SAFETY: caller keeps `i` within `haystack` for 16-byte windows.
+                _mm_loadu_si128(haystack.as_ptr().add(i) as *const __m128i)
+            },
+            |vec, byte| _mm_cmpeq_epi8(vec, _mm_set1_epi8(byte as i8)),
+            |a, b| _mm_and_si128(a, b),
+            |v| _mm_movemask_epi8(v) as u32,
+            16,
         )
     }
 }
 
 #[cfg(target_arch = "aarch64")]
 unsafe fn neon_movemask(v: uint8x16_t) -> u16 {
-  // SAFETY: v is a comparison mask of 0 or 0xff bytes only.
+    // SAFETY: v is a comparison mask of 0 or 0xff bytes only.
     let nibble = vshrn_n_u16(vreinterpretq_u16_u8(vshrq_n_u8(v, 4)), 4);
     vget_lane_u16(vreinterpret_u16_u8(nibble), 0) as u16
 }
@@ -83,16 +83,16 @@ unsafe fn contains_neon(haystack: &[u8], needle: &[u8]) -> bool {
     // SAFETY: NEON loads are bounded by `end`; aarch64 always has NEON.
     unsafe {
         simd_chunked(
-        haystack,
-        needle,
-        |i| {
-            // SAFETY: caller keeps `i` within `haystack` for 16-byte windows.
-            vld1q_u8(haystack.as_ptr().add(i))
-        },
-        |vec, byte| vceqq_u8(vec, vdupq_n_u8(byte)),
-        |a, b| vandq_u8(a, b),
-        |v| neon_movemask(v) as u32,
-        16,
+            haystack,
+            needle,
+            |i| {
+                // SAFETY: caller keeps `i` within `haystack` for 16-byte windows.
+                vld1q_u8(haystack.as_ptr().add(i))
+            },
+            |vec, byte| vceqq_u8(vec, vdupq_n_u8(byte)),
+            |a, b| vandq_u8(a, b),
+            |v| neon_movemask(v) as u32,
+            16,
         )
     }
 }
