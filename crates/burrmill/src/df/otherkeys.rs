@@ -64,7 +64,6 @@ impl OptimizerRule for OtherKeys {
         if !matches!(j.join_type, JoinType::LeftSemi | JoinType::LeftAnti)
             || j.null_equality != NullEquality::NullEqualsNothing
             || j.null_aware
-            || j.on.is_empty()
         {
             return Ok(Transformed::no(plan));
         }
@@ -96,8 +95,8 @@ impl OptimizerRule for OtherKeys {
         let Some((left, right)) = j.filter.as_ref().and_then(|f| other_value(f, j)) else {
             return Ok(Transformed::no(plan));
         };
-        if !small
-            && !(self.spill
+        if !(small
+            || self.spill
                 && bytes > self.build_bytes
                 && table
                     .downcast_ref::<super::catalog::SegmentTable>()

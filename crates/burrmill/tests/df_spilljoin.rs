@@ -403,7 +403,7 @@ fn existence_groups_repeated_keys_without_spill() {
         ("SELECT count(*) FROM t WHERE k IN (SELECT k FROM t)", 5),
     ] {
         let p = plan(&e, sql);
-        assert!(p.contains("groupBy=[["), "{p}");
+        assert!(p.contains("aggr=[[]]"), "{p}");
         assert_eq!(count(&e, sql).unwrap(), expected);
     }
 }
