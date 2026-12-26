@@ -627,6 +627,7 @@ impl MiniSession {
         let mut aggregate = HashMap::new();
         for f in datafusion_functions_aggregate::all_default_aggregate_functions() {
             let f = match f.name() {
+                "count" => super::partitioned_distinct::PartitionedCount::udaf(f),
                 "sum" | "avg" => super::floatsum::ExactDoubles::udaf(f),
                 "corr" => super::corr::Corr::udaf(f),
                 "regr_slope" | "regr_r2" => super::regr::DuckRegr::udaf(f),

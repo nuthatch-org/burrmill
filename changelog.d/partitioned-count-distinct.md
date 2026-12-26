@@ -1,0 +1,1 @@
+- Grouped and scalar `COUNT(DISTINCT)` on integer and string types route each `(group, value)` pair into one of sixty-four private hash sets before merging partials, reducing contention on the stock single-set accumulator

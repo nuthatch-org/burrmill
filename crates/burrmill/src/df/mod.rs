@@ -98,6 +98,7 @@ mod names;
 mod nestedorder;
 mod ordered_agg;
 mod otherkeys;
+mod partitioned_distinct;
 mod prefetch;
 mod printf;
 mod progressive;
