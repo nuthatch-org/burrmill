@@ -168,6 +168,36 @@ fn a_selection_answers_what_the_filter_first_answers() {
     }
 }
 
+fn rows_with_sum_avg_sharing(sql: &str, disabled: bool) -> Vec<Vec<String>> {
+    let t = tables();
+    let (_tmp, e) = engine(&t);
+    assert!(fused(&e, sql));
+    if disabled {
+        // SAFETY: single-threaded test; unset before return.
+        unsafe {
+            std::env::set_var("BURRMILL_DISABLE_SUM_AVG_SHARE", "1");
+        }
+    }
+    let got = rows(&e, sql);
+    if disabled {
+        unsafe {
+            std::env::remove_var("BURRMILL_DISABLE_SUM_AVG_SHARE");
+        }
+    }
+    got
+}
+
+#[test]
+fn sum_and_avg_sharing_matches_answers_with_sharing_disabled() {
+    let shared = rows_with_sum_avg_sharing(SUM_AND_AVG, false);
+    let baseline = rows_with_sum_avg_sharing(SUM_AND_AVG, true);
+    assert_eq!(shared, baseline, "sharing on must match baseline");
+    assert_eq!(shared.len(), 3);
+    for row in &shared {
+        assert_eq!(row.len(), 5);
+    }
+}
+
 #[test]
 fn sum_and_avg_on_the_same_column_share_one_accumulator_update() {
     let t = tables();

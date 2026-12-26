@@ -280,7 +280,15 @@ impl ExecutionPlan for FusedPartialExec {
         let reservation = MemoryConsumer::new(format!("FusedPartialExec[{partition}]"))
             .register(context.memory_pool());
         let counter = |name| MetricBuilder::new(&self.metrics).counter(name, partition);
-        let sum_avg = super::checked::SumAvgShare::new(&shape.aggr_expr, &shape.filter_expr);
+        let sum_avg = if std::env::var_os("BURRMILL_DISABLE_SUM_AVG_SHARE").is_some() {
+            super::checked::SumAvgShare::disabled(shape.aggr_expr.len())
+        } else {
+            super::checked::SumAvgShare::new(
+                &shape.aggr_expr,
+                &shape.filter_expr,
+                shape.out_schema.as_ref(),
+            )
+        };
         let stream = FusedStream {
             input,
             values: new_group_values(Arc::clone(&shape.key_schema), &GroupOrdering::None)?,
@@ -553,8 +561,8 @@ impl FusedStream {
                         "paired checked_avg has no checked_sum state at index {leader}"
                     ))
                 })?
-            } else if let Some(s) = self.partial_state.remove(&i) {
-                s
+            } else if let Some(s) = self.partial_state.get(&i) {
+                s.clone()
             } else {
                 acc.state(EmitTo::All)?
             };
