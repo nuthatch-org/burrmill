@@ -5493,6 +5493,29 @@ fn numeric(t: &DataType) -> bool {
         || matches!(t, DataType::Decimal128(..) | DataType::Decimal256(..))
 }
 
+/// DuckDB's type for a floating value beside other numbers: FLOAT beside an integer or a DECIMAL
+/// stays FLOAT, and DOUBLE beside any of them is DOUBLE. `None` when no other number meets it, or
+/// when only floats meet.
+fn float_target(types: &[DataType]) -> Option<DataType> {
+    if !types.iter().any(|t| numeric(t) && !t.is_floating()) {
+        return None;
+    }
+    if types.contains(&DataType::Float64) {
+        return Some(DataType::Float64);
+    }
+    types.iter().find(|t| t.is_floating()).cloned()
+}
+
+/// `e` as `target` when it is a number of another type; otherwise unchanged.
+fn to_float(e: Expr, target: &DataType, schema: &DFSchema) -> DFResult<Expr> {
+    let t = e.get_type(schema)?;
+    if numeric(&t) && t != *target {
+        Ok(Expr::Cast(Cast::new(Box::new(e), target.clone())))
+    } else {
+        Ok(e)
+    }
+}
+
 /// `//` and `%` by zero where DuckDB might not evaluate them, left NULL as they were before DuckDB
 /// raised: under `CASE`, `AND`, `OR`, `COALESCE` and the like, or `TRY`, which DuckDB evaluates
 /// lazily and DataFusion eagerly (its simplifier turns a boolean `CASE` into `AND` and `OR`, which
@@ -6417,6 +6440,26 @@ fn compare_inner(
             Expr::Between(b)
         }
         Expr::Case(mut c) => {
+            // A simple CASE compares its operand with every WHEN value: DuckDB compares a float
+            // beside an integer or a DECIMAL as the float, as the binary comparison rule does.
+            let operand_types = match c.expr.as_deref() {
+                Some(op) => {
+                    let mut types = vec![op.get_type(schema)?];
+                    for (when, _) in &c.when_then_expr {
+                        types.push(when.get_type(schema)?);
+                    }
+                    float_target(&types)
+                }
+                None => None,
+            };
+            if let Some(t) = operand_types {
+                quiet.set(true);
+                let op = c.expr.take().expect("base expression");
+                c.expr = Some(Box::new(to_float(*op, &t, schema)?));
+                for (when, _) in c.when_then_expr.iter_mut() {
+                    **when = to_float(when.as_ref().clone(), &t, schema)?;
+                }
+            }
             let mut branches: Vec<&Expr> =
                 c.when_then_expr.iter().map(|(_, t)| t.as_ref()).collect();
             if let Some(e) = &c.else_expr {
@@ -6547,9 +6590,6 @@ fn compare_inner(
             ) =>
         {
             let (lt, rt) = (left.get_type(schema)?, right.get_type(schema)?);
-            // A float beside a DECIMAL compares as DOUBLE in DuckDB; DataFusion goes to DECIMAL.
-            let decimal =
-                |t: &DataType| matches!(t, DataType::Decimal128(..) | DataType::Decimal256(..));
             let comparison = matches!(
                 op,
                 Operator::Eq
@@ -6559,18 +6599,11 @@ fn compare_inner(
                     | Operator::LtEq
                     | Operator::GtEq
             );
-            if comparison && (lt.is_floating() && decimal(&rt) || decimal(&lt) && rt.is_floating())
-            {
-                let l = if decimal(&lt) {
-                    Expr::Cast(Cast::new(left, DataType::Float64))
-                } else {
-                    *left
-                };
-                let r = if decimal(&rt) {
-                    Expr::Cast(Cast::new(right, DataType::Float64))
-                } else {
-                    *right
-                };
+            // DuckDB compares a float beside an integer or a DECIMAL as the float, where DataFusion
+            // goes to DECIMAL beside a FLOAT (and casts the float into it, binary error and all).
+            if comparison && let Some(t) = float_target(&[lt.clone(), rt.clone()]) {
+                let l = to_float(*left, &t, schema)?;
+                let r = to_float(*right, &t, schema)?;
                 return Ok(Transformed::yes(Expr::BinaryExpr(BinaryExpr::new(
                     Box::new(l),
                     op,
@@ -6668,7 +6701,7 @@ fn compare_inner(
                 right,
             })))
         }
-        Expr::Between(b) => {
+        Expr::Between(mut b) => {
             let (t, lo, hi) = (
                 b.expr.get_type(schema)?,
                 b.low.get_type(schema)?,
@@ -6692,6 +6725,12 @@ fn compare_inner(
                      explicit cast is required"
                 );
             }
+            if let Some(target) = float_target(&[t, lo, hi]) {
+                b.expr = Box::new(to_float(*b.expr, &target, schema)?);
+                b.low = Box::new(to_float(*b.low, &target, schema)?);
+                b.high = Box::new(to_float(*b.high, &target, schema)?);
+                return Ok(Transformed::yes(Expr::Between(b)));
+            }
             Ok(Transformed::no(Expr::Between(b)))
         }
         Expr::InList(mut l) => {
@@ -6701,10 +6740,11 @@ fn compare_inner(
                 .iter()
                 .map(|x| x.get_type(schema))
                 .collect::<DFResult<Vec<_>>>()?;
+            let mut changed = false;
             if t == DataType::Boolean {
                 if let Some(n) = types.iter().find(|x| numeric(x)) {
                     l.expr = Box::new(Expr::Cast(Cast::new(l.expr, n.clone())));
-                    return Ok(Transformed::yes(Expr::InList(l)));
+                    changed = true;
                 }
             } else if numeric(&t) && types.contains(&DataType::Boolean) {
                 l.list = l
@@ -6719,9 +6759,29 @@ fn compare_inner(
                         }
                     })
                     .collect();
-                return Ok(Transformed::yes(Expr::InList(l)));
+                changed = true;
             }
-            Ok(Transformed::no(Expr::InList(l)))
+            // A float beside an integer or a DECIMAL in an IN list compares as the float, as in a
+            // binary comparison; DataFusion would cast the float into a DECIMAL instead.
+            let now = l.expr.get_type(schema)?;
+            let mut all = vec![now];
+            for x in &l.list {
+                all.push(x.get_type(schema)?);
+            }
+            if let Some(target) = float_target(&all) {
+                l.expr = Box::new(to_float(*l.expr, &target, schema)?);
+                l.list = l
+                    .list
+                    .into_iter()
+                    .map(|x| to_float(x, &target, schema))
+                    .collect::<DFResult<Vec<_>>>()?;
+                changed = true;
+            }
+            Ok(if changed {
+                Transformed::yes(Expr::InList(l))
+            } else {
+                Transformed::no(Expr::InList(l))
+            })
         }
         Expr::Not(x) if is_text(&x.get_type(schema)?) => {
             Ok(Transformed::yes(Expr::Not(Box::new(as_bool(*x)))))
