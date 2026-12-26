@@ -1,0 +1,1 @@
+- Vendor `parquet` 59.3.3 with decode-buffer and INT64/INT32-to-`Decimal128` widening improvements for Parquet scans (#730)
