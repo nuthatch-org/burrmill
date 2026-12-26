@@ -1,0 +1,1 @@
+- Parquet string columns are validated with AVX2 or SSE4.2 on x86_64 when the CPU has them; `parquet` built `simdutf8` without `std`, so validation fell back to `core::str::from_utf8` (#385).

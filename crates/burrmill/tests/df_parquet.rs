@@ -308,3 +308,47 @@ fn sql_still_cannot_read_a_file() {
         assert!(e.sql(&sql).is_err(), "{sql}");
     }
 }
+
+/// Invalid UTF-8 in a Parquet UTF8 column is refused, in both the plain and the dictionary
+/// decoder, either side of simdutf8's 64-byte switch.
+#[test]
+fn invalid_utf8_in_a_string_column_is_refused() {
+    use parquet::data_type::{ByteArray, ByteArrayType};
+    use parquet::file::writer::SerializedFileWriter;
+    use parquet::schema::parser::parse_message_type;
+
+    for dictionary in [false, true] {
+        for len in [1, 63, 64, 4096] {
+            let mut value = vec![b'a'; len];
+            value[len - 1] = 0xff;
+            let dir = tempfile::tempdir().unwrap();
+            let file = std::fs::File::create(dir.path().join("bad.parquet")).unwrap();
+            let schema = parse_message_type("message s { required binary who (UTF8); }").unwrap();
+            let props = WriterProperties::builder()
+                .set_dictionary_enabled(dictionary)
+                .build();
+            let mut w =
+                SerializedFileWriter::new(file, Arc::new(schema), Arc::new(props)).unwrap();
+            let mut group = w.next_row_group().unwrap();
+            let mut column = group.next_column().unwrap().unwrap();
+            column
+                .typed::<ByteArrayType>()
+                .write_batch(&[ByteArray::from(value)], None, None)
+                .unwrap();
+            column.close().unwrap();
+            group.close().unwrap();
+            w.close().unwrap();
+
+            let e = Engine::builder()
+                .parquet(dir.path(), "t")
+                .budget(budget())
+                .open()
+                .unwrap();
+            let err = e.sql("SELECT who FROM t").unwrap_err().to_string();
+            assert!(
+                err.to_lowercase().contains("utf-8"),
+                "dictionary={dictionary} len={len}: {err}"
+            );
+        }
+    }
+}
