@@ -1,0 +1,1 @@
+- Running `sum`, `avg` and `count` over a cumulative window frame are computed in one pass over each partition, with a RANGE frame giving every peer group the total through its last row; `sum(v) OVER (ORDER BY i)` over 1M rows went from 894 to 246 ms median at 8 threads (#433).
