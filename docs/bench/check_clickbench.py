@@ -102,7 +102,8 @@ def main():
         with Path('results.jsonl').open() as stream:
             trials = [dict(query=t['q'], engine=t['engine'], trial=t['trial'],
                            ms=t['seconds'] * 1000, exit=t['code'])
-                      for t in map(json.loads, stream) if 'trial' in t]
+                      for t in map(json.loads, stream)
+                      if 'trial' in t and t.get('phase', 'warm') == 'warm']
     unexplained = []
     for q in (22, 25, 32, 39, 40, 41, 42):
         answers = {}
