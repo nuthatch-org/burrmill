@@ -748,16 +748,10 @@ fn checked_agg_inputs_equal(a: &Arc<dyn PhysicalExpr>, b: &Arc<dyn PhysicalExpr>
     )
 }
 
-fn same_checked_filter(
-    filters: &[Option<Arc<dyn PhysicalExpr>>],
-    i: usize,
-    j: usize,
-) -> bool {
+fn same_checked_filter(filters: &[Option<Arc<dyn PhysicalExpr>>], i: usize, j: usize) -> bool {
     match (filters.get(i), filters.get(j)) {
         (Some(None), Some(None)) => true,
-        (Some(Some(a)), Some(Some(b))) => {
-            physical_exprs_equal(&[Arc::clone(a)], &[Arc::clone(b)])
-        }
+        (Some(Some(a)), Some(Some(b))) => physical_exprs_equal(&[Arc::clone(a)], &[Arc::clone(b)]),
         _ => false,
     }
 }
@@ -2011,8 +2005,7 @@ mod tests {
 
         let int_schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Int64, true)]));
         let x = Arc::new(Column::new("x", 0)) as Arc<dyn PhysicalExpr>;
-        let sum_input =
-            Arc::new(CastExpr::new(Arc::clone(&x), dec, None)) as Arc<dyn PhysicalExpr>;
+        let sum_input = Arc::new(CastExpr::new(Arc::clone(&x), dec, None)) as Arc<dyn PhysicalExpr>;
         let aggrs = vec![
             checked_aggr(
                 Mode::Sum,
