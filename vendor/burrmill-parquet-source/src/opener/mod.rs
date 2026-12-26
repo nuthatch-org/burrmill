@@ -248,6 +248,7 @@ pub(super) struct ParquetMorselizer {
     pub preserve_order: bool,
     /// Optional predicate to apply during the scan
     pub predicate: Option<Arc<dyn PhysicalExpr>>,
+    pub row_predicate: Option<Arc<dyn PhysicalExpr>>,
     /// Table schema, including partition columns.
     pub table_schema: TableSchema,
     /// Optional hint for how large the initial request to read parquet metadata
@@ -477,6 +478,7 @@ struct PreparedParquetOpen {
     output_schema: SchemaRef,
     projection: ProjectionExprs,
     predicate: Option<Arc<dyn PhysicalExpr>>,
+    row_predicate: Option<Arc<dyn PhysicalExpr>>,
     /// Per-scan virtual-column state, Arc-cloned from [`ParquetMorselizer`] so
     /// each file shares validated fields, precomputed null replacements, and
     /// the logical-with-virtual schema. `None` when no virtual columns were
@@ -829,11 +831,15 @@ impl ParquetMorselizer {
 
         let mut projection = self.projection.clone();
         let mut predicate = self.predicate.clone();
+        let mut row_predicate = self.row_predicate.clone();
         if !literal_columns.is_empty() {
             projection = projection.try_map_exprs(|expr| {
                 replace_columns_with_literals(Arc::clone(&expr), &literal_columns)
             })?;
             predicate = predicate
+                .map(|p| replace_columns_with_literals(p, &literal_columns))
+                .transpose()?;
+            row_predicate = row_predicate
                 .map(|p| replace_columns_with_literals(p, &literal_columns))
                 .transpose()?;
         }
@@ -880,6 +886,7 @@ impl ParquetMorselizer {
             output_schema,
             projection,
             predicate,
+            row_predicate,
             virtual_state: self.virtual_state.as_ref().map(Arc::clone),
             reorder_predicates: self.reorder_filters,
             pushdown_filters: self.pushdown_filters,
@@ -1101,6 +1108,10 @@ impl MetadataLoadedParquetOpen {
                 .predicate
                 .map(|p| simplifier.simplify(rewriter.rewrite(p)?))
                 .transpose()?;
+            prepared.row_predicate = prepared
+                .row_predicate
+                .map(|p| simplifier.simplify(rewriter.rewrite(p)?))
+                .transpose()?;
             prepared.projection = prepared
                 .projection
                 .try_map_exprs(|p| simplifier.simplify(rewriter.rewrite(p)?))?;
@@ -1133,7 +1144,7 @@ impl MetadataLoadedParquetOpen {
         // column back to strings for the rows that are left.
         if prepared.pushdown_filters
             && prepared.virtual_state.is_none()
-            && let Some(predicate) = prepared.predicate.as_ref()
+            && let Some(predicate) = prepared.row_predicate.as_ref().or(prepared.predicate.as_ref())
         {
             let columns = dictionary_columns(
                 predicate,
@@ -1548,7 +1559,7 @@ impl RowGroupsPrunedParquetOpen {
         let (decoder, rg_plan, has_row_selection) = {
             let pushdown_predicate = prepared
                 .pushdown_filters
-                .then_some(prepared.predicate.as_ref())
+                .then_some(prepared.row_predicate.as_ref().or(prepared.predicate.as_ref()))
                 .flatten();
             // The row filter's expressions are written for strings, also where the reader returns
             // a dictionary.
@@ -2298,6 +2309,7 @@ mod test {
                 limit: self.limit,
                 preserve_order: self.preserve_order,
                 predicate: self.predicate,
+                row_predicate: None,
                 table_schema,
                 metadata_size_hint: self.metadata_size_hint,
                 metrics: self.metrics,

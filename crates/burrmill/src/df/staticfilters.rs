@@ -15,17 +15,10 @@
 //!
 //! - It holds a top-k's dynamic filter, which is not a join's. The operators above the scan
 //!   see only the rows it keeps.
-//! - Every dynamic join filter it holds comes from a small build side, and the scan reads a
-//!   column the predicate does not (a direct join otherwise drops the same rows immediately
-//!   above, and a scan of only the predicate's columns has nothing else to decode). Small is
-//!   [`SMALL_DIRECT`] times under what the scan reads when every such filter comes from a join
-//!   that probes the scan directly, and [`SMALL_THROUGH`] times when one reaches it through
-//!   another join: the joins between would carry the rows. A build side that is a few rows, or
-//!   a `HAVING`'s groups, counts as small whatever it read. One large build's filter among them
-//!   leaves the whole predicate to the filter above: that pass runs on every row.
-//! - It holds a direct join's filter and reads a variable-width column the predicate does not.
-//!   The filter spares that column's decode even when the build side is not smaller than the
-//!   scan, as TPC-H Q10's customers are not smaller than a quarter of orders.
+//! - Small builds can spare decoding other columns. A mixed scan may also use a
+//!   global integer membership test instead of routing rows to partition hash tables.
+//!   The full dynamic predicate remains available to page and row-group pruning.
+//! - A direct probe reading variable-width payload can save that payload's decode.
 //! - It holds an equality or a range on the scan's leading sort column. The file's row-group
 //!   statistics skip the groups outside that range, and the row filter then skips the other
 //!   columns in the groups that overlap it. An equality on a column the scan does not report
@@ -35,6 +28,8 @@
 //! the scan as `Inexact` (`catalog.rs`), so its `FilterExec` stays. What else a scan holds, a
 //! join's or a top-k's filter, is that operator's own to enforce. Row groups and pages are
 //! still pruned from statistics either way.
+
+mod membership;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -85,6 +80,8 @@ const SMALL_THROUGH: u64 = 8;
 /// from, and for each scan a join probes directly ([`probed_scan`]), the ids of the filters
 /// that join gives it.
 struct JoinFilters {
+    compact: HashMap<u64, Arc<membership::Build>>,
+    excluded: HashSet<u64>,
     builds: HashMap<u64, Arc<dyn ExecutionPlan>>,
     direct: HashMap<usize, HashSet<u64>>,
 }
@@ -95,6 +92,8 @@ fn address(p: &Arc<dyn ExecutionPlan>) -> usize {
 }
 
 fn join_filters(plan: &Arc<dyn ExecutionPlan>) -> Result<JoinFilters> {
+    let mut compact = HashMap::new();
+    let mut excluded = HashSet::new();
     let mut builds: HashMap<u64, Arc<dyn ExecutionPlan>> = HashMap::new();
     let mut direct: HashMap<usize, HashSet<u64>> = HashMap::new();
     plan.apply(|node| {
@@ -108,12 +107,33 @@ fn join_filters(plan: &Arc<dyn ExecutionPlan>) -> Result<JoinFilters> {
                 direct.entry(address(scan)).or_default().extend(&produced);
             }
             for id in &produced {
+                if j.null_aware {
+                    excluded.insert(*id);
+                } else if let [(left, right)] = j.on()
+                    && let Some(column) = left.downcast_ref::<Column>()
+                    && let Ok(t) = left.data_type(&j.left().schema())
+                    && let Some(kind) = match t {
+                        DataType::Int32 | DataType::Int64 => Some(membership::Kind::Int),
+                        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
+                            Some(membership::Kind::Bytes)
+                        }
+                        _ => None,
+                    }
+                    && right.data_type(&j.right().schema()).ok() == Some(t)
+                {
+                    compact.insert(*id, membership::Build::new(column.index(), kind));
+                }
                 builds.insert(*id, Arc::clone(j.left()));
             }
         }
         Ok(TreeNodeRecursion::Continue)
     })?;
-    Ok(JoinFilters { builds, direct })
+    Ok(JoinFilters {
+        compact,
+        excluded,
+        builds,
+        direct,
+    })
 }
 
 /// The scan under a join's probe side `p`, where the rows it gives reach the join through filters,
@@ -133,28 +153,6 @@ fn probed_scan(p: &Arc<dyn ExecutionPlan>) -> Option<&Arc<dyn ExecutionPlan>> {
         return probed_scan(p.children().into_iter().next()?);
     }
     None
-}
-
-/// What dynamic filters `predicate` holds: whether it holds any, whether all it holds are joins',
-/// and whether all it holds are from joins that probe the scan directly, whose ids are `direct`.
-fn dynamic(
-    predicate: &Arc<dyn PhysicalExpr>,
-    joins: &HashSet<u64>,
-    direct: Option<&HashSet<u64>>,
-) -> (bool, bool, bool) {
-    let (mut any, mut all_joins, mut all_direct) = (false, true, true);
-    predicate
-        .apply(|e| {
-            if e.is::<DynamicFilterPhysicalExpr>() {
-                any = true;
-                let id = e.expression_id();
-                all_joins &= id.is_some_and(|id| joins.contains(&id));
-                all_direct &= id.is_some_and(|id| direct.is_some_and(|d| d.contains(&id)));
-            }
-            Ok(TreeNodeRecursion::Continue)
-        })
-        .expect("the closure does not fail");
-    (any, all_joins, all_direct)
 }
 
 fn dynamic_ids(predicate: &Arc<dyn PhysicalExpr>) -> Vec<u64> {
@@ -189,54 +187,80 @@ fn range_cmp(conjunct: &Arc<dyn PhysicalExpr>) -> bool {
     })
 }
 
-/// Whether the reader should evaluate `predicate` for `scan`.
-fn prunes_strongly(
+/// Keep the static-only gate (notably Q6) and the direct fixed-width probe gate.
+/// Once any conjunct pays for row decoding, select each join test independently.
+fn reader_predicate(
     predicate: &Arc<dyn PhysicalExpr>,
     scan: &Arc<dyn ExecutionPlan>,
-    at: usize,
     joins: &JoinFilters,
-) -> bool {
-    let join_ids: HashSet<u64> = joins.builds.keys().copied().collect();
-    let (any, all_joins, all_direct) = dynamic(predicate, &join_ids, joins.direct.get(&at));
-    if any && !all_joins {
-        return true;
-    }
-    let schema = scan.schema();
-    let read: Vec<String> = collect_columns(predicate)
-        .into_iter()
-        .map(|c| c.name().to_string())
-        .collect();
-    let unread = || {
-        schema
-            .fields()
-            .iter()
-            .filter(|f| !read.iter().any(|r| r == f.name()))
+    used: &mut HashSet<u64>,
+) -> Option<Arc<dyn PhysicalExpr>> {
+    let ids = dynamic_ids(predicate);
+    let direct = |id: &u64| {
+        joins
+            .direct
+            .get(&address(scan))
+            .is_some_and(|d| d.contains(id))
     };
-    if any && all_joins {
-        let ids = dynamic_ids(predicate);
-        let times = if all_direct {
-            SMALL_DIRECT
-        } else {
-            SMALL_THROUGH
-        };
-        let scan_bytes = bytes_read(scan);
-        let all_small = !ids.is_empty()
-            && ids.iter().all(|id| {
-                joins
-                    .builds
-                    .get(id)
-                    .is_some_and(|build| small_build(build, scan_bytes, joins, times))
-            });
-        // A direct join drops the same rows immediately above, and a scan of only the
-        // predicate's columns has no other column whose decode the filter could spare.
-        if all_small && !(all_direct && unread().next().is_none()) {
-            return true;
+    let read = collect_columns(predicate);
+    let schema = scan.schema();
+    let mut unread = schema
+        .fields()
+        .iter()
+        .filter(|f| !read.iter().any(|c| c.name() == f.name()));
+    let payload = unread.clone().next().is_some();
+    let variable = unread.any(|f| !fixed_width(f.data_type()));
+    let bytes = bytes_read(scan);
+    let mut admitted = on_leading_sort(predicate, scan);
+    let mut rows = Vec::new();
+    for c in split_conjunction(predicate) {
+        let dynamic = dynamic_ids(c);
+        if dynamic.is_empty() {
+            rows.push(c.clone());
+            continue;
         }
-        if all_direct && unread().any(|f| !fixed_width(f.data_type())) {
-            return true;
+        // Never extract a necessary condition from inside OR or NOT.
+        let [id] = dynamic.as_slice() else { continue };
+        if joins.excluded.contains(id) {
+            continue;
+        }
+        let Some(build) = joins.builds.get(id) else {
+            admitted = true;
+            rows.push(c.clone());
+            continue;
+        };
+        if !c.is::<DynamicFilterPhysicalExpr>() {
+            continue;
+        }
+        let small = small_build(
+            build,
+            bytes,
+            joins,
+            if direct(id) {
+                SMALL_DIRECT
+            } else {
+                SMALL_THROUGH
+            },
+        );
+        if direct(id) && !payload {
+            continue;
+        }
+        if small || (direct(id) && variable) {
+            admitted = true
+        }
+        if let Some(keys) = joins.compact.get(id)
+            && let [column] = c.children().as_slice()
+            && column.is::<Column>()
+            && (small || variable || ids.len() > 1 || !direct(id))
+        {
+            admitted = true;
+            rows.push(keys.probe(Arc::clone(column)));
+            used.insert(*id);
+        } else if small && build.properties().output_partitioning().partition_count() == 1 {
+            rows.push(c.clone());
         }
     }
-    on_leading_sort(predicate, scan)
+    (admitted && !rows.is_empty()).then(|| conjunction(rows))
 }
 
 /// `predicate` with the conjuncts of a small build side's dynamic filter first, the rest in their
@@ -379,8 +403,24 @@ impl PhysicalOptimizerRule for StaticRowFilters {
         _config: &ConfigOptions,
     ) -> Result<Arc<dyn ExecutionPlan>> {
         let joins = join_filters(&plan)?;
+        let mut used = HashSet::new();
         Ok(plan
             .transform_up(|p| {
+                if let Some(j) = p.downcast_ref::<HashJoinExec>() {
+                    for expr in p.dynamic_expressions_produced() {
+                        if let Some(id) = expr.expression_id()
+                            && used.contains(&id)
+                        {
+                            let build = joins.compact[&id].wrap(j.left().clone());
+                            return Ok(Transformed::yes(
+                                datafusion_physical_plan::replace_children_if_necessary(
+                                    p.clone(),
+                                    vec![build, j.right().clone()],
+                                )?,
+                            ));
+                        }
+                    }
+                }
                 let Some(scan) = p.downcast_ref::<DataSourceExec>() else {
                     return Ok(Transformed::no(p));
                 };
@@ -393,19 +433,15 @@ impl PhysicalOptimizerRule for StaticRowFilters {
                 let Some(predicate) = source.filter() else {
                     return Ok(Transformed::no(p));
                 };
-                if prunes_strongly(&predicate, &p, address(&p), &joins) {
-                    let first = small_builds_first(&predicate, &joins);
-                    if Arc::ptr_eq(&first, &predicate) {
-                        return Ok(Transformed::no(p));
-                    }
-                    let config = FileScanConfigBuilder::from(config.clone())
-                        .with_source(Arc::new(source.with_predicate(first)))
-                        .build();
-                    return Ok(Transformed::yes(
-                        DataSourceExec::from_data_source(config) as _
-                    ));
+                if !source.pushdown_filters() {
+                    return Ok(Transformed::no(p));
                 }
-                let source = source.clone().with_pushdown_filters(false);
+                let first = small_builds_first(&predicate, &joins);
+                let source = if let Some(rows) = reader_predicate(&first, &p, &joins, &mut used) {
+                    source.with_predicate(first).with_row_predicate(rows)
+                } else {
+                    source.clone().with_pushdown_filters(false)
+                };
                 let config = FileScanConfigBuilder::from(config.clone())
                     .with_source(Arc::new(source))
                     .build();

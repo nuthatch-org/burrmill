@@ -1,0 +1,1 @@
+- Parquet scans can test integer join keys across build partitions while retaining selective conjuncts beside larger joins.
