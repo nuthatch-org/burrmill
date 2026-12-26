@@ -845,6 +845,8 @@ impl MiniSession {
                         // Once the constants are folded, which leaves the timestamp it reads.
                         Arc::new(super::datebounds::DateBounds),
                         Arc::new(super::sharing::PruneShared),
+                        // Once a `LIMIT` is the sort's own fetch.
+                        Arc::new(super::shiftedkeys::ShiftedGroupKeys),
                     ])
                     // Once the subqueries are joins; before the next pass prunes the columns.
                     .chain(other_keys)

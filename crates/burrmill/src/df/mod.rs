@@ -112,6 +112,7 @@ mod sequential;
 mod session;
 mod sharedscan;
 mod sharing;
+mod shiftedkeys;
 mod smallinputs;
 mod spillingjoins;
 mod staticfilters;
