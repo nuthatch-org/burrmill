@@ -757,7 +757,7 @@ Q18 at SF10 went from 2.07x to 2.12x DuckDB 2.0.1 to 1.76x to 1.79x. What is lef
 over `lineitem`, 3.6 s of CPU against DuckDB's 1.76 s, which a change here would have to be a
 faster group-by for. Run it as
 
-    QUERIES=18 DIR=sf10 THREADS=8 RUNS=5 DUCKDB=target/duckdb-2.0.1/duckdb DFCLI=$(which datafusion-cli) cargo run --release -p burrmill-bench -- tpch
+    QUERIES=18 DIR=sf10 THREADS=8 RUNS=5 DUCKDB=target/duckdb-2.0.1/duckdb DFCLI=$(which datafusion-cli) cargo run --locked --profile cli -p burrmill-bench -- tpch
 
 ## Q1: decimal arithmetic and sums without a check per row (#433)
 
@@ -1489,9 +1489,14 @@ SF10 files `tpchgen-cli` writes do not fall back on the columns here.
 
 ## Running it
 
+Build with the shipping CLI profile (fat LTO, one codegen unit). See the
+[profile baseline](tpch-profile-2026-12-26.md) for measurement limits.
+
+    cargo build --locked --profile cli -p burrmill-bench
+
     tpchgen-cli parquet -s 10 --parts 16 --output-dir sf10
-    DIR=sf10 THREADS=8 RUNS=3 DUCKDB=/path/to/duckdb DFCLI=$(which datafusion-cli) cargo run --release -p burrmill-bench -- tpch
-    DIR=sf10 THREADS=8 RUNS=3 QUERIES=21 ENGINE=burrmill SPILL=spill ANALYZE=1 cargo run --release -p burrmill-bench -- tpch
+    DIR=sf10 THREADS=8 RUNS=3 DUCKDB=/path/to/duckdb DFCLI=$(which datafusion-cli) target/cli/burrmill-bench tpch
+    DIR=sf10 THREADS=8 RUNS=3 QUERIES=21 ENGINE=burrmill SPILL=spill ANALYZE=1 target/cli/burrmill-bench tpch
 
 Without `DUCKDB` the bench compares against its bundled DuckDB, which reports v1.5.4. With it,
 DuckDB is that CLI: each answer comes back through a Parquet file it writes (a `HUGEINT` cast to
