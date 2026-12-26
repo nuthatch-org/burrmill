@@ -20,8 +20,20 @@ use crate::exec::contains_bytes;
 
 const NAME: &str = "burrmill_substring_contains";
 
-#[derive(Debug, Default)]
-pub struct SubstringPrefilter;
+#[derive(Debug)]
+pub struct SubstringPrefilter {
+    udf: Arc<ScalarUDF>,
+    udf_negated: Arc<ScalarUDF>,
+}
+
+impl Default for SubstringPrefilter {
+    fn default() -> Self {
+        Self {
+            udf: Arc::new(ScalarUDF::from(ContainsKernel::new(false))),
+            udf_negated: Arc::new(ScalarUDF::from(ContainsKernel::new(true))),
+        }
+    }
+}
 
 impl AnalyzerRule for SubstringPrefilter {
     fn name(&self) -> &str {
@@ -29,24 +41,75 @@ impl AnalyzerRule for SubstringPrefilter {
     }
 
     fn analyze(&self, plan: LogicalPlan, _config: &ConfigOptions) -> Result<LogicalPlan> {
-        plan.transform_up(|p| {
-            p.map_expressions(|e| {
-                e.transform_up(|e| {
-                    if let Some((haystack, needle, negated)) = rewrite_expr(&e)? {
-                        return Ok(Transformed::yes(call(needle, negated, haystack)));
-                    }
-                    Ok(Transformed::no(e))
-                })
-            })
+        super::dag::transform_up(plan, |p, _| {
+            if !super::dag::holds(&p, might_rewrite) {
+                return Ok(Transformed::no(p));
+            }
+            let names_matter = matches!(
+                p,
+                LogicalPlan::Projection(_) | LogicalPlan::Aggregate(_) | LogicalPlan::Window(_)
+            );
+            let t = p.map_expressions(|e| {
+                if !e.exists(|x| Ok(might_rewrite(x)))? {
+                    return Ok(Transformed::no(e));
+                }
+                let was = e.clone();
+                let t = e.transform_up(|e| rewrite_up(self, e))?;
+                if t.transformed && names_matter {
+                    Ok(Transformed::yes(super::dag::alias_back(&was, t.data)))
+                } else {
+                    Ok(t)
+                }
+            })?;
+            if t.transformed {
+                Ok(Transformed::yes(t.data.recompute_schema()?))
+            } else {
+                Ok(t)
+            }
         })
         .map(|t| t.data)
     }
 }
 
-fn call(needle: String, negated: bool, haystack: Expr) -> Expr {
-    let udf = Arc::new(ScalarUDF::from(ContainsKernel::new(negated)));
+fn might_rewrite(e: &Expr) -> bool {
+    match e {
+        Expr::Like(like) => {
+            !like.case_insensitive
+                && like.escape_char.is_none()
+                && literal_utf8(&like.pattern).is_some_and(|p| percent_literal(p).is_some())
+        }
+        Expr::ScalarFunction(f) => {
+            f.func.name() == "contains"
+                && f.args.len() == 2
+                && literal_utf8(&f.args[1]).is_some_and(|s| !s.is_empty())
+        }
+        _ => false,
+    }
+}
+
+fn rewrite_up(rule: &SubstringPrefilter, e: Expr) -> Result<Transformed<Expr>> {
+    if let Some((haystack, needle, negated)) = rewrite_expr(&e)? {
+        return Ok(Transformed::yes(call(
+            &rule.udf,
+            &rule.udf_negated,
+            needle,
+            negated,
+            haystack,
+        )));
+    }
+    Ok(Transformed::no(e))
+}
+
+fn call(
+    udf: &Arc<ScalarUDF>,
+    udf_negated: &Arc<ScalarUDF>,
+    needle: String,
+    negated: bool,
+    haystack: Expr,
+) -> Expr {
+    let f = if negated { udf_negated } else { udf };
     Expr::ScalarFunction(ScalarFunction::new_udf(
-        udf,
+        Arc::clone(f),
         vec![
             haystack,
             Expr::Literal(ScalarValue::Utf8(Some(needle)), None),
@@ -232,8 +295,8 @@ fn eval_utf8(col: ArrayRef, needle: &[u8], negate: bool) -> Result<ArrayRef> {
 }
 
 pub(crate) fn register_udf(scalar: &mut std::collections::HashMap<String, Arc<ScalarUDF>>) {
-    let f = Arc::new(ScalarUDF::from(ContainsKernel::new(false)));
-    scalar.insert(NAME.to_string(), Arc::clone(&f));
+    let rule = SubstringPrefilter::default();
+    scalar.insert(NAME.to_string(), Arc::clone(&rule.udf));
 }
 
 #[cfg(test)]

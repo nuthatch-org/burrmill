@@ -764,7 +764,7 @@ impl MiniSession {
                     Arc::new(super::distinctrows::DistinctRows::default()),
                     Arc::new(super::distinct::DistinctSplit),
                     Arc::new(super::fastcast::FastTextCasts),
-                    Arc::new(super::substringprefilter::SubstringPrefilter),
+                    Arc::new(super::substringprefilter::SubstringPrefilter::default()),
                     // After every rule that rewrites a subquery from outside it, as the checked
                     // sums trace a value to its cast; the rest then see each shared one once.
                     Arc::new(super::sharing::ShareRepeats),
