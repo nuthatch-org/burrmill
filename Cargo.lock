@@ -3118,8 +3118,6 @@ dependencies = [
 [[package]]
 name = "parquet"
 version = "59.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20033034bc38d6bbb14518717e115cceed4bce3f2425232034a6f6be91877425"
 dependencies = [
  "ahash 0.8.12",
  "arrow-array 59.3.3",
