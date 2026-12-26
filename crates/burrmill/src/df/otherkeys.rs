@@ -14,9 +14,9 @@
 //! nulls, so a key whose values are all null matches nothing, as before. Only a semi or anti join
 //! on columns with nothing beside the `<>` in its filter; any other keeps its plan.
 //!
-//! Only where the build side is larger than a hash join may hold: the scans under it read more
-//! than half of the statement pool, by the catalogue's file sizes, and the budget has somewhere
-//! to spill. A smaller one keeps the cheaper join, and an unmeasured one its plan.
+//! For a small lookup table, group even without spill. A plain existence test needs only the
+//! distinct keys. Otherwise a key repeated m and n times makes the hash join visit m*n pairs
+//! before it discards the duplicates. For large inputs keep the streaming, spillable path below.
 
 use std::sync::Arc;
 
@@ -35,6 +35,7 @@ const LARGEST: &str = "__other_largest";
 
 #[derive(Debug)]
 pub struct OtherKeys {
+    pub(super) spill: bool,
     /// Bytes a build side's files may hold and keep their rows: half the statement pool.
     pub(super) build_bytes: u64,
 }
@@ -67,18 +68,40 @@ impl OptimizerRule for OtherKeys {
         {
             return Ok(Transformed::no(plan));
         }
+        let [(_, Expr::Column(key))] = j.on.as_slice() else {
+            return Ok(Transformed::no(plan));
+        };
+        let Some(table) = lookup_table(&j.right) else {
+            return Ok(Transformed::no(plan));
+        };
+        let Some(bytes) = super::smallinputs::table_bytes(&table) else {
+            return Ok(Transformed::no(plan));
+        };
+        // Leave room for decoding, the group states and the join itself. File size is an
+        // estimate only. The statement pool still accounts for the aggregate as it grows.
+        let small = bytes <= self.build_bytes / 32
+            && j.right
+                .schema()
+                .field_from_column(key)?
+                .data_type()
+                .is_integer();
+        let keys = vec![Expr::Column(key.clone())];
+        if small && j.filter.is_none() {
+            let groups = Aggregate::try_new(Arc::clone(&j.right), keys, vec![])?;
+            return Ok(Transformed::yes(LogicalPlan::Join(Join {
+                right: Arc::new(LogicalPlan::Aggregate(groups)),
+                ..j.clone()
+            })));
+        }
         let Some((left, right)) = j.filter.as_ref().and_then(|f| other_value(f, j)) else {
             return Ok(Transformed::no(plan));
         };
-        let mut keys = Vec::with_capacity(j.on.len());
-        for (_, r) in &j.on {
-            let Expr::Column(c) = r else {
-                return Ok(Transformed::no(plan));
-            };
-            keys.push(Expr::Column(c.clone()));
-        }
-        if !matches!(super::joinedgroups::bytes(&j.right), Some(b) if b > self.build_bytes)
-            || !ordered_on_key(&j.right, &j.on)
+        if !small
+            && !(self.spill
+                && bytes > self.build_bytes
+                && table
+                    .downcast_ref::<super::catalog::SegmentTable>()
+                    .is_some_and(|t| super::runninggroups::all_sorted(t.located().1, &key.name)))
         {
             return Ok(Transformed::no(plan));
         }
@@ -157,15 +180,9 @@ fn other_value(f: &Expr, j: &Join) -> Option<(Column, Column)> {
     (lt == rt && orderable).then(|| (l.clone(), r.clone()))
 }
 
-/// Whether the build side is one table's rows, filtered, whose files are ordered on the join's
-/// one key: the groups are then a streaming group-by ([`super::runninggroups`]), which holds one
-/// group, where a hash aggregate would hold all 15M and, past the budget, refuse where the
-/// sort-merge join would have spilled.
-fn ordered_on_key(right: &LogicalPlan, on: &[(Expr, Expr)]) -> bool {
-    let [(_, Expr::Column(key))] = on else {
-        return false;
-    };
-    let mut plan = right;
+/// Only a single scan with row-preserving projections and filters. In particular, stop at
+/// the aggregate we added on a previous optimizer pass.
+fn lookup_table(mut plan: &LogicalPlan) -> Option<Arc<dyn datafusion_catalog::TableProvider>> {
     loop {
         match plan {
             LogicalPlan::Filter(f) => plan = &f.input,
@@ -176,16 +193,10 @@ fn ordered_on_key(right: &LogicalPlan, on: &[(Expr, Expr)]) -> bool {
                 plan = &p.input
             }
             LogicalPlan::TableScan(s) => {
-                let Ok(t) = datafusion_catalog::default_table_source::source_as_provider(&s.source)
-                else {
-                    return false;
-                };
-                let Some(table) = t.downcast_ref::<super::catalog::SegmentTable>() else {
-                    return false;
-                };
-                return super::runninggroups::all_sorted(table.located().1, &key.name);
+                return datafusion_catalog::default_table_source::source_as_provider(&s.source)
+                    .ok();
             }
-            _ => return false,
+            _ => return None,
         }
     }
 }

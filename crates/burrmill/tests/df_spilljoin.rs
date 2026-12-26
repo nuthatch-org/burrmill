@@ -352,3 +352,58 @@ fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_joi
     );
     count(&spilling, sql).unwrap();
 }
+
+#[test]
+fn existence_groups_repeated_keys_without_spill() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("t.parquet");
+    let batch = RecordBatch::try_from_iter([
+        (
+            "k",
+            Arc::new(Int64Array::from(vec![
+                Some(1),
+                Some(1),
+                Some(2),
+                Some(2),
+                None,
+                Some(3),
+            ])) as arrow::array::ArrayRef,
+        ),
+        (
+            "s",
+            Arc::new(Int64Array::from(vec![
+                Some(1),
+                Some(2),
+                Some(5),
+                None,
+                Some(4),
+                None,
+            ])) as arrow::array::ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let mut writer =
+        ArrowWriter::try_new(std::fs::File::create(&file).unwrap(), batch.schema(), None).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let e = engine(&file, 32 << 20, None);
+    for (sql, expected) in [(EXISTS, 2), (NOT_EXISTS, 4)] {
+        assert!(plan(&e, sql).contains("__other_smallest"));
+        assert_eq!(count(&e, sql).unwrap(), expected);
+    }
+    for (sql, expected) in [
+        (
+            "SELECT count(*) FROM t a WHERE EXISTS (SELECT 1 FROM t b WHERE b.k=a.k)",
+            5,
+        ),
+        (
+            "SELECT count(*) FROM t a WHERE NOT EXISTS (SELECT 1 FROM t b WHERE b.k=a.k)",
+            1,
+        ),
+        ("SELECT count(*) FROM t WHERE k IN (SELECT k FROM t)", 5),
+    ] {
+        let p = plan(&e, sql);
+        assert!(p.contains("groupBy=[["), "{p}");
+        assert_eq!(count(&e, sql).unwrap(), expected);
+    }
+}
