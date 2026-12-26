@@ -9,15 +9,19 @@ use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, RecordBatch, RecordBatchOptions, new_null_array};
 use arrow::datatypes::{DataType, Field, Schema};
+use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
-use datafusion_common::{Column, DFSchema, DataFusionError, Result, ScalarValue, plan_err};
+use datafusion_common::{
+    Column, DFSchema, DataFusionError, Result, ScalarValue, internal_err, plan_err,
+};
 use datafusion_expr::execution_props::ExecutionProps;
 use datafusion_expr::expr::{Case, ScalarFunction};
 use datafusion_expr::physical_planning_context::PhysicalPlanningContext;
 use datafusion_expr::{
-    Cast, ColumnarValue, Expr, ExprSchemable, Operator, ScalarFunctionArgs, ScalarUDF,
-    ScalarUDFImpl, Signature, Volatility,
+    Cast, ColumnarValue, EmptyRelation, Expr, ExprSchemable, LogicalPlan, Operator, Projection,
+    ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility,
 };
+use datafusion_optimizer::analyzer::AnalyzerRule;
 
 /// Whether `e` holds a branch that [`TryExpr`] is needed for.
 pub fn branches(e: &Expr) -> bool {
@@ -137,7 +141,7 @@ pub fn try_expr(e: &Expr, schema: &DFSchema) -> Result<Expr> {
             ))))
         })?
         .data;
-    let expr = super::rule::checked_within(expr, &inner)?;
+    let expr = as_planned(super::rule::checked_within(expr, &inner)?, &inner)?;
     let f = ScalarUDF::from(TryExpr {
         sig: Signature::user_defined(Volatility::Immutable),
         expr,
@@ -148,6 +152,23 @@ pub fn try_expr(e: &Expr, schema: &DFSchema) -> Result<Expr> {
         Arc::new(f),
         columns.into_iter().map(Expr::Column).collect(),
     )))
+}
+
+/// `e` with the casts the later rules rewrite, which do not see into a call: text to DECIMAL
+/// ([`super::fastcast`]) and DECIMAL to DOUBLE ([`super::doubles`]) as DuckDB has them.
+fn as_planned(e: Expr, schema: &DFSchema) -> Result<Expr> {
+    let input = LogicalPlan::EmptyRelation(EmptyRelation {
+        produce_one_row: false,
+        schema: Arc::new(schema.clone()),
+    });
+    let plan = LogicalPlan::Projection(Projection::try_new(vec![e], Arc::new(input))?);
+    let options = ConfigOptions::default();
+    let plan = super::fastcast::FastTextCasts.analyze(plan, &options)?;
+    let plan = super::doubles::DuckDoubles::default().analyze(plan, &options)?;
+    match plan.expressions().pop() {
+        Some(e) => Ok(e),
+        None => internal_err!("TRY lost its expression"),
+    }
 }
 
 /// A divisor written as a number that is not zero, `guard_zero`'s `nullif` round it or not.

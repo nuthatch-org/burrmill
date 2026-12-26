@@ -1152,6 +1152,14 @@ fn try_over_a_branch_is_null_only_where_a_row_fails() {
                 "f": null, "g": 2, "h": "z"}),
         ]
     );
+    // The casts inside are read as the casts outside are.
+    assert_eq!(
+        one_row(
+            &engine,
+            "SELECT TRY(coalesce(CAST(s AS HUGEINT), 0))::VARCHAR AS a FROM (VALUES ('1_000')) t(s)"
+        ),
+        vec![serde_json::json!({"a": "1000"})]
+    );
     // A `%` by a value that may be zero is refused rather than left to fall through the branch.
     let err = engine
         .sql("SELECT TRY(coalesce(1 % x, 5)) FROM (VALUES (0)) t(x)")
