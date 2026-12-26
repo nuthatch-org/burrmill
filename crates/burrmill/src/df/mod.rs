@@ -90,6 +90,7 @@ mod joinedpredicates;
 mod joinfilters;
 mod lastnonnull;
 mod lists;
+mod mode;
 mod literalkeys;
 #[cfg(unix)]
 mod localfs;
