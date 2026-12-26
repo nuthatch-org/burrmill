@@ -150,6 +150,8 @@ pub struct Session {
     engine: Engine,
     state: State,
     txn: Option<State>,
+    owner: Option<String>,
+    local_objects: bool,
     labels: HashMap<String, String>,
     ignore: Vec<String>,
     /// A resource limit the file set that the harness does not impose, so that an error DuckDB
@@ -163,6 +165,13 @@ pub struct Outcome {
     pub class: Class,
     pub detail: String,
     pub stop: Option<String>,
+}
+
+fn stop_replay(reason: &str) -> Outcome {
+    Outcome {
+        stop: Some(reason.into()),
+        ..outcome(Class::Skipped, reason)
+    }
 }
 
 fn outcome(class: Class, detail: impl Into<String>) -> Outcome {
@@ -787,6 +796,8 @@ impl Session {
             })?,
             state: State::default(),
             txn: None,
+            owner: None,
+            local_objects: false,
             labels: HashMap::new(),
             ignore: Vec::new(),
             limited: None,
@@ -1672,6 +1683,38 @@ impl Session {
     /// Runs one record and classifies it.
     pub fn record(&mut self, rec: &Record) -> Outcome {
         let pieces = split_statements(&rec.sql);
+        let other = self.owner != rec.connection;
+        if other && self.local_objects {
+            return stop_replay("connection switch with temporary objects");
+        }
+        if other && let Some(committed) = &self.txn {
+            // Only reads can use this snapshot. A second writer would need conflict
+            // detection and a merge at commit, neither of which the harness models.
+            if writes(rec) {
+                return stop_replay("overlapping connection writes");
+            }
+            let Ok(mut reader) = Session::new(self.timeout) else {
+                return stop_replay("could not open snapshot reader");
+            };
+            reader.state = committed.clone();
+            if reader.rebind_all(&State::default()).is_err() {
+                return stop_replay("could not bind committed snapshot");
+            }
+            reader.ignore.clone_from(&self.ignore);
+            std::mem::swap(&mut reader.labels, &mut self.labels);
+            let result = reader.record(rec);
+            self.labels = reader.labels;
+            return result;
+        }
+        if other {
+            self.owner.clone_from(&rec.connection);
+            self.limited = None;
+        }
+        self.local_objects |= pieces.iter().any(|sql| {
+            let w = words(sql, 4);
+            w.first().is_some_and(|s| s == "CREATE")
+                && w.iter().any(|s| matches!(s.as_str(), "TEMP" | "TEMPORARY"))
+        });
         let in_query = matches!(rec.kind, Kind::Query { .. });
         let plans: Vec<Plan> = if pieces.is_empty() {
             vec![Plan::Engine(rec.sql.clone())]
@@ -1753,6 +1796,7 @@ impl Session {
             }
             _ => true,
         };
+        let mapped_ok = failure.is_none() && matches!(rec.kind, Kind::Statement(Expect::Ok));
         let mut out = self.judge(rec, failure, last, engine_used, writes);
         if unapplied && out.stop.is_none() && expect_ok {
             out.stop = Some("a write inside a query, which the harness does not apply".into());
@@ -1812,7 +1856,7 @@ impl Session {
                 stop: Some("ignore_error_messages".into()),
             };
         }
-        if in_txn && out.class != Class::Pass && out.stop.is_none() {
+        if in_txn && !mapped_ok && out.class != Class::Pass && out.stop.is_none() {
             out.stop = Some("a failure inside a transaction".into());
         }
         out
@@ -2130,6 +2174,83 @@ pub fn script_lines(s: &Script) -> &[usize] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn replay(text: &str) -> Vec<Outcome> {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), text).unwrap();
+        let script = crate::parse::parse(file.path(), &HashMap::new()).unwrap();
+        let mut session = Session::new(Duration::from_secs(10)).unwrap();
+        script.items.iter().filter_map(|i| session.item(i)).collect()
+    }
+
+    #[test]
+    fn named_writes_share_only_committed_rows() {
+        let results = replay(
+            "statement ok a
+CREATE TABLE t(i INTEGER)
+
+statement ok a
+INSERT INTO t VALUES (1)
+
+statement ok a
+BEGIN
+
+statement ok a
+INSERT INTO t VALUES (2)
+
+query I a
+SELECT sum(i) FROM t
+----
+3
+
+query I b
+SELECT sum(i) FROM t
+----
+1
+
+statement ok a
+ROLLBACK
+
+query I a
+SELECT sum(i) FROM t
+----
+1
+
+statement ok b
+BEGIN
+
+statement ok b
+INSERT INTO t VALUES (4)
+
+statement ok b
+COMMIT
+
+query I
+SELECT sum(i) FROM t
+----
+5
+",
+        );
+        assert_eq!(results.len(), 12);
+        for result in &results {
+            assert_eq!(result.stop, None, "{}", result.detail);
+        }
+        for i in [1, 3, 4, 5, 7, 9, 11] {
+            assert_eq!(results[i].class, Class::Pass, "{}", results[i].detail);
+        }
+    }
+
+    #[test]
+    fn unsafe_connection_switches_stop_replay() {
+        for setup in ["BEGIN", "CREATE TEMP TABLE t(i INTEGER)"] {
+            let results = replay(&format!(
+                "statement ok a\n{setup}\n\nstatement ok b\nCREATE TABLE x(i INTEGER)\n"
+            ));
+            assert!(results[0].stop.is_none());
+            assert!(results[1].stop.is_some());
+            assert_eq!(results[1].class, Class::Skipped);
+        }
+    }
 
     fn plan_lines(s: &str) -> Vec<String> {
         s.lines().map(str::to_string).collect()

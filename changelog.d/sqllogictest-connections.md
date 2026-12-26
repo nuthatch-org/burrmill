@@ -1,0 +1,1 @@
+- DuckDB sqllogictest now replays named connections against shared tables and keeps uncommitted changes private to the writer (#429).

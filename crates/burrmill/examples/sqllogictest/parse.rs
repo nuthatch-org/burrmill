@@ -38,6 +38,7 @@ pub enum Kind {
 pub struct Record {
     /// 1-based line of the record's `statement` or `query` line: the record's identity.
     pub line: usize,
+    pub connection: Option<String>,
     pub sql: String,
     pub kind: Kind,
 }
@@ -199,6 +200,7 @@ enum Node {
     Record {
         line: usize,
         /// (skip_if, condition text) pairs on loop variables.
+        connection: Option<String>,
         conditions: Vec<(bool, String)>,
         skipped: Option<String>,
         /// The skip is DuckDB's own too (`skipif duckdb`, `mode skip`): the record changes nothing.
@@ -352,12 +354,10 @@ pub fn parse(path: &Path, env: &HashMap<String, String>) -> std::io::Result<Scri
                     skipped.get_or_insert_with(|| "mode skip".into());
                     duckdb_skips = true;
                 }
-                if connection.is_some() {
-                    skipped.get_or_insert_with(|| "a named connection".into());
-                }
                 record_lines.push(line_no);
                 push!(Node::Record {
                     line: line_no,
+                    connection,
                     conditions,
                     skipped,
                     duckdb_skips,
@@ -494,6 +494,7 @@ fn expand(nodes: &[Node], vars: &mut Vec<(String, String)>, out: &mut Vec<Item>)
             Node::Item(item) => out.push(item.clone()),
             Node::Record {
                 line,
+                connection,
                 conditions,
                 skipped,
                 duckdb_skips,
@@ -526,6 +527,7 @@ fn expand(nodes: &[Node], vars: &mut Vec<(String, String)>, out: &mut Vec<Item>)
                 }
                 out.push(Item::Run(Record {
                     line: *line,
+                    connection: connection.as_ref().map(|c| substitute(c, vars)),
                     sql: substitute(sql, vars),
                     kind: kind.clone(),
                 }));
