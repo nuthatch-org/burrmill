@@ -240,6 +240,130 @@ const LOCAL_ROWS: usize = 1 << 26;
 const LOCAL_BITS: u32 = 100;
 const LANES: usize = 4;
 
+/// One lane's per-batch total for one group, and its row count.
+trait Local: Copy + Default {
+    fn add(&mut self, v: i128);
+    fn tick(&mut self);
+    fn sum(self) -> i128;
+    fn rows(self) -> u64;
+}
+
+#[derive(Clone, Copy, Default)]
+struct LocalI64 {
+    sum: i64,
+    count: u32,
+}
+
+impl Local for LocalI64 {
+    #[inline(always)]
+    fn add(&mut self, v: i128) {
+        self.sum = self.sum.wrapping_add(v as i64);
+    }
+    #[inline(always)]
+    fn tick(&mut self) {
+        self.count += 1;
+    }
+    #[inline(always)]
+    fn sum(self) -> i128 {
+        self.sum as i128
+    }
+    #[inline(always)]
+    fn rows(self) -> u64 {
+        self.count as u64
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct LocalI128 {
+    sum: i128,
+    count: u32,
+}
+
+impl Local for LocalI128 {
+    #[inline(always)]
+    fn add(&mut self, v: i128) {
+        self.sum = self.sum.wrapping_add(v);
+    }
+    #[inline(always)]
+    fn tick(&mut self) {
+        self.count += 1;
+    }
+    #[inline(always)]
+    fn sum(self) -> i128 {
+        self.sum
+    }
+    #[inline(always)]
+    fn rows(self) -> u64 {
+        self.count as u64
+    }
+}
+
+/// Adds kept rows into `LANES * n` slots, returning them and the bitwise OR of the kept values'
+/// magnitudes: checking that OR against the row count bounds every slot's total once, per batch.
+fn accumulate<T: Copy + Into<i128>, L: Local>(
+    values: &[T],
+    group_indices: &[usize],
+    keep: Option<&arrow::buffer::BooleanBuffer>,
+    n: usize,
+) -> (Vec<L>, u128) {
+    let mut slots = vec![L::default(); LANES * n];
+    let mut peak = 0u128;
+    let mut run = |vs: &[T], gs: &[usize]| {
+        let (vc, gc) = (vs.chunks_exact(LANES), gs.chunks_exact(LANES));
+        let (vr, gr) = (vc.remainder(), gc.remainder());
+        for (v, g) in vc.zip(gc) {
+            for l in 0..LANES {
+                let v: i128 = v[l].into();
+                peak |= v.unsigned_abs();
+                let slot = &mut slots[l * n + g[l]];
+                slot.add(v);
+                slot.tick();
+            }
+        }
+        for (&v, &g) in vr.iter().zip(gr) {
+            let v: i128 = v.into();
+            peak |= v.unsigned_abs();
+            let slot = &mut slots[g];
+            slot.add(v);
+            slot.tick();
+        }
+    };
+    match keep {
+        Some(k) if k.count_set_bits() != k.len() => {
+            for (start, end) in k.set_slices() {
+                run(&values[start..end], &group_indices[start..end]);
+            }
+        }
+        _ => run(values, group_indices),
+    }
+    (slots, peak)
+}
+
+fn fold_local<const N: usize, L: Local>(
+    sums: &mut [Wide<N>],
+    counts: &mut [u64],
+    slots: &[L],
+    n: usize,
+    name: &'static str,
+) -> Result<()>
+where
+    [u64; N]: Limbs,
+{
+    for (idx, &slot) in slots.iter().enumerate() {
+        let c = slot.rows();
+        if c == 0 {
+            continue;
+        }
+        let g = idx % n;
+        match sums[g].checked_add(Wide::from_i128(slot.sum())) {
+            Some(s) => sums[g] = s,
+            None => return exec_err!("{name}: running total left {} bits", N * 64),
+        }
+        counts[g] += c;
+    }
+    Ok(())
+}
+
 fn exec(msg: String) -> DataFusionError {
     DataFusionError::Execution(msg)
 }
@@ -405,67 +529,27 @@ where
     ) -> Result<()> {
         let (sums, counts) = (&mut self.sums, &mut self.counts);
         // Few groups and values narrow enough that no per-group total of this batch can leave an
-        // `i128`: add into plain `i128` and `u64` slots, then fold each group into its wide total
-        // once. The per-row work is one 128-bit add and one increment, not a multi-limb add with a
-        // sign check and a store of the whole total.
-        let wide = |v: T| -> i128 { v.into() };
+        // `i128`: add into plain slots, then fold each group into its wide total once. Four sets
+        // of slots, rows dealt to them in turn, so consecutive rows of one group add to different
+        // slots and no add waits on the store of the one before it. The magnitude is gathered in
+        // the same pass, once per batch; when it leaves room a 64-bit slot is enough.
         if sums.len() <= LOCAL_GROUPS
             && sums.len() <= values.len()
             && values.len() <= LOCAL_ROWS
-            && values
-                .iter()
-                .fold(0u128, |m, &v| m | wide(v).unsigned_abs())
-                >> LOCAL_BITS
-                == 0
         {
-            // Four sets of slots, rows dealt to them in turn: consecutive rows of one group then
-            // add to different slots, so no add waits on the store of the one before it.
             let n = sums.len();
-            let mut local = vec![0i128; LANES * n];
-            let mut seen = vec![0u64; LANES * n];
-            // Rows are added a run at a time: the whole batch when every row counts, and each
-            // run of kept rows when a filter or a NULL leaves some out, so the lanes stay in use.
-            let mut run = |vs: &[T], gs: &[usize]| {
-                let (vc, gc) = (vs.chunks_exact(LANES), gs.chunks_exact(LANES));
-                let (vr, gr) = (vc.remainder(), gc.remainder());
-                for (v, g) in vc.zip(gc) {
-                    for l in 0..LANES {
-                        let slot = l * n + g[l];
-                        local[slot] += wide(v[l]);
-                        seen[slot] += 1;
-                    }
+            let name = self.spec.name;
+            let rows = values.len() as u128;
+            let (slots, peak) = accumulate::<T, LocalI64>(values, group_indices, keep.as_ref(), n);
+            if peak >> LOCAL_BITS == 0 {
+                self.local_batches += 1;
+                if peak * rows <= i64::MAX as u128 {
+                    return fold_local(sums, counts, &slots, n, name);
                 }
-                for (&v, &g) in vr.iter().zip(gr) {
-                    local[g] += wide(v);
-                    seen[g] += 1;
-                }
-            };
-            match keep {
-                Some(k) if k.count_set_bits() != k.len() => {
-                    for (start, end) in k.set_slices() {
-                        run(&values[start..end], &group_indices[start..end]);
-                    }
-                }
-                _ => run(values, group_indices),
+                let (slots, _) =
+                    accumulate::<T, LocalI128>(values, group_indices, keep.as_ref(), n);
+                return fold_local(sums, counts, &slots, n, name);
             }
-            self.local_batches += 1;
-            for (slot, (&c, &t)) in seen.iter().zip(&local).enumerate() {
-                let g = slot % n;
-                if c > 0 {
-                    match sums[g].checked_add(Wide::from_i128(t)) {
-                        Some(s) => sums[g] = s,
-                        None => {
-                            return exec_err!(
-                                "{}: running total left {} bits",
-                                self.spec.name,
-                                N * 64
-                            );
-                        }
-                    }
-                    counts[g] += c;
-                }
-            }
-            return Ok(());
         }
         let mut add = |g: usize, v: T| match sums[g].checked_add(Wide::from_i128(v.into())) {
             Some(s) => {

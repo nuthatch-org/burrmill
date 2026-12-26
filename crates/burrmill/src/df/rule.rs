@@ -143,6 +143,11 @@ pub struct CheckedArithmetic {
     fresh: AtomicUsize,
 }
 
+fn probe_off(what: &str) -> bool {
+    std::env::var("BURRMILL_PROBE_OFF")
+        .is_ok_and(|v| v.split(',').any(|s| s.trim() == what || s.trim() == "all"))
+}
+
 impl Default for CheckedArithmetic {
     fn default() -> Self {
         Self {
@@ -355,6 +360,13 @@ impl CheckedArithmetic {
             {
                 let lt = left.get_type(schema)?;
                 let rt = right.get_type(schema)?;
+                if probe_off("arith") {
+                    return Ok(Transformed::no(Expr::BinaryExpr(BinaryExpr {
+                        left,
+                        op,
+                        right,
+                    })));
+                }
                 if is_exact(&lt) && is_exact(&rt) {
                     let f = match op {
                         Operator::Plus => &self.add,
@@ -520,6 +532,10 @@ impl CheckedArithmetic {
                 .alias(&name)
             };
             if !sums {
+                exprs.push(if tainted { rebuilt(params) } else { e.clone() });
+                continue;
+            }
+            if probe_off("agg") {
                 exprs.push(if tainted { rebuilt(params) } else { e.clone() });
                 continue;
             }
