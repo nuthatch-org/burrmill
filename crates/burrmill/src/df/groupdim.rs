@@ -17,13 +17,16 @@ use std::sync::Arc;
 use arrow::datatypes::DataType;
 use datafusion_common::tree_node::{TreeNode, TreeNodeRecursion};
 use datafusion_common::{Column, NullEquality, Result, plan_err};
-use datafusion_expr::logical_plan::{Aggregate, Join, JoinConstraint, SubqueryAlias};
+use datafusion_expr::logical_plan::{Aggregate, Join, JoinConstraint, Projection, SubqueryAlias};
 use datafusion_expr::{Expr, JoinType, LogicalPlan};
 use datafusion_optimizer::optimizer::ApplyOrder;
 use datafusion_optimizer::{OptimizerConfig, OptimizerRule};
 
 /// Mark on a rebuilt join tree so later passes do not pull again.
 const MARK: &str = "__group_dim";
+
+/// Stable partial-aggregate join key, so projection pushdown cannot drop the fact boundary column.
+pub(super) const KEY: &str = "__group_dim_key";
 
 /// Fact must read at least this many times what the dimensions it pulls up read together.
 const FACT_LARGER: u64 = 4;
@@ -53,6 +56,9 @@ impl OptimizerRule for GroupDim {
         config: &dyn OptimizerConfig,
     ) -> Result<datafusion_common::tree_node::Transformed<LogicalPlan>> {
         use datafusion_common::tree_node::Transformed;
+        if std::env::var_os("BURRMILL_DISABLE_GROUP_DIM").is_some_and(|v| v == "1") {
+            return Ok(Transformed::no(plan));
+        }
         let LogicalPlan::Aggregate(outer) = &plan else {
             return Ok(Transformed::no(plan));
         };
@@ -264,21 +270,36 @@ fn pull(outer: &Aggregate, config: &dyn OptimizerConfig) -> Result<Option<Logica
         vec![Expr::Column(fact_key.clone())],
         partial_aggr,
     )?);
+    let partial = pin_partial_key(partial)?;
     let mut plan = mark(partial, config)?;
-    plan = attach_dims(&forest, &facts, &dims, plan)?;
+    plan = attach_dims(&forest, &facts, &dims, &fact_key, plan)?;
     let final_aggr = final_aggrs(outer, &partial_map)?;
     let rewritten = Aggregate::try_new(Arc::new(plan), outer.group_expr.clone(), final_aggr)?;
     if rewritten.schema.fields().len() != outer.schema.fields().len()
         || !rewritten
             .schema
-            .fields()
             .iter()
-            .zip(outer.schema.fields())
-            .all(|(a, b)| a.name() == b.name())
+            .zip(outer.schema.iter())
+            .all(|((qa, a), (qb, b))| {
+                qa == qb && a.name() == b.name() && a.data_type() == b.data_type()
+            })
     {
         return Ok(None);
     }
     Ok(Some(LogicalPlan::Aggregate(rewritten)))
+}
+
+/// Keep the fact boundary column and partial aggregate outputs under fixed names.
+fn pin_partial_key(partial: LogicalPlan) -> Result<LogicalPlan> {
+    let schema = partial.schema().clone();
+    let mut exprs = vec![Expr::Column(Column::from(schema.qualified_field(0))).alias(KEY)];
+    for i in 1..schema.fields().len() {
+        exprs.push(Expr::Column(Column::from(schema.qualified_field(i))));
+    }
+    Ok(LogicalPlan::Projection(Projection::try_new(
+        exprs,
+        Arc::new(partial),
+    )?))
 }
 
 struct PartialCol {
@@ -353,7 +374,7 @@ fn final_aggrs(outer: &Aggregate, partial_map: &HashMap<usize, PartialCol>) -> R
         let pc = &partial_map[&i];
         let aggr = match pc.kind {
             PartialKind::Sum => fold_sum(&pc.out, name),
-            PartialKind::Count => fold_sum(&pc.out, name),
+            PartialKind::Count => fold_count(&pc.out, name),
             PartialKind::Min => fold_min(&pc.out, name),
             PartialKind::Max => fold_max(&pc.out, name),
             PartialKind::Avg => fold_avg(&pc.out, e, name),
@@ -365,6 +386,19 @@ fn final_aggrs(outer: &Aggregate, partial_map: &HashMap<usize, PartialCol>) -> R
 
 fn fold_sum(c: &Column, name: String) -> Expr {
     checked_sum(Expr::Column(c.clone())).alias(name)
+}
+
+fn fold_count(c: &Column, name: String) -> Expr {
+    use datafusion_expr::expr::AggregateFunction;
+    Expr::AggregateFunction(AggregateFunction::new_udf(
+        datafusion_functions_aggregate::sum::sum_udaf(),
+        vec![Expr::Column(c.clone())],
+        false,
+        None,
+        vec![],
+        None,
+    ))
+    .alias(name)
 }
 
 fn fold_min(c: &Column, name: String) -> Expr {
@@ -465,6 +499,7 @@ fn attach_dims(
     forest: &JoinForest<'_>,
     facts: &HashSet<usize>,
     dims: &HashSet<usize>,
+    fact_key: &Column,
     mut acc: LogicalPlan,
 ) -> Result<LogicalPlan> {
     let mut attached = HashSet::<usize>::new();
@@ -481,14 +516,12 @@ fn attach_dims(
                 if !other_is_fact {
                     continue;
                 }
+                let acc_col = acc_join_col(fact_col, fact_key, &attached);
                 let dim_plan = forest.leaves[dim_i].clone();
                 acc = LogicalPlan::Join(Join::try_new(
                     Arc::new(dim_plan),
                     Arc::new(acc),
-                    vec![(
-                        Expr::Column(dim_col.clone()),
-                        Expr::Column(fact_col.clone()),
-                    )],
+                    vec![(Expr::Column(dim_col.clone()), Expr::Column(acc_col))],
                     None,
                     JoinType::Inner,
                     JoinConstraint::On,
@@ -504,6 +537,20 @@ fn attach_dims(
         return plan_err!("could not attach every dimension");
     }
     Ok(acc)
+}
+
+fn acc_join_col(fact_col: &Column, fact_key: &Column, attached: &HashSet<usize>) -> Column {
+    if attached.is_empty() || columns_join_same(fact_col, fact_key) {
+        Column::new(None::<String>, KEY)
+    } else {
+        Column::new(None::<String>, fact_col.name())
+    }
+}
+
+fn columns_join_same(a: &Column, b: &Column) -> bool {
+    a.name() == b.name()
+        && a.relation.as_ref().map(|r| r.table().to_string())
+            == b.relation.as_ref().map(|r| r.table().to_string())
 }
 
 fn cost_ok(forest: &JoinForest<'_>, facts: &HashSet<usize>, dims: &HashSet<usize>) -> bool {
@@ -529,12 +576,8 @@ fn cost_ok(forest: &JoinForest<'_>, facts: &HashSet<usize>, dims: &HashSet<usize
             None => dim_measured = false,
         }
     }
-    if fact_measured
-        && dim_measured
-        && dim_bytes > 0
-        && fact_bytes >= dim_bytes.saturating_mul(FACT_LARGER)
-    {
-        return true;
+    if fact_measured && dim_measured {
+        return dim_bytes > 0 && fact_bytes >= dim_bytes.saturating_mul(FACT_LARGER);
     }
     // Catalogue sizes missing: still allow when several facts feed one wide dimension tree.
     facts.len() >= 2 && dims.iter().any(|&d| dimension_has_text(forest.leaves[d]))

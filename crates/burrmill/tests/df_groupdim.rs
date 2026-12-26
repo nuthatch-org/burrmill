@@ -157,6 +157,15 @@ fn answer(e: &Engine, sql: &str) -> Vec<String> {
         .collect()
 }
 
+fn baseline(sql: &str, setup: impl FnOnce(&std::path::Path) -> Engine) -> Vec<String> {
+    let tmp = tempfile::tempdir().unwrap();
+    // SAFETY: tests run single-threaded (`--test-threads=1` for this crate in CI).
+    unsafe { std::env::set_var("BURRMILL_DISABLE_GROUP_DIM", "1") };
+    let out = answer(&setup(tmp.path()), sql);
+    unsafe { std::env::remove_var("BURRMILL_DISABLE_GROUP_DIM") };
+    out
+}
+
 fn plan(e: &Engine, sql: &str) -> String {
     let mut plan = String::new();
     for b in e.sql(&format!("EXPLAIN {sql}")).unwrap() {
@@ -172,13 +181,27 @@ const Q10: &str = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS r
                  WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
                  GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC";
 
-#[test]
-fn a_q10_shaped_aggregate_matches_without_wide_strings_in_the_partial() {
+fn assert_same_sql_with(sql: &str, build: &dyn Fn(&std::path::Path) -> Engine) {
     let tmp = tempfile::tempdir().unwrap();
-    let e = engine(tmp.path());
-    let got = answer(&e, Q10);
-    assert!(!got.is_empty());
-    let p = plan(&e, Q10);
+    let dir = tmp.path();
+    let e = build(dir);
+    let expected = baseline(sql, |d| build(d));
+    let got = answer(&e, sql);
+    assert_eq!(got.len(), expected.len(), "row count for {sql}");
+    assert_eq!(got, expected, "answers for {sql}");
+    let p = plan(&e, sql);
+    if p.contains("__group_dim") {
+        assert!(
+            !p.contains("Cross Join"),
+            "dimension join must stay equi, not cross: {p}"
+        );
+    }
+}
+
+fn assert_rewrite(sql: &str) {
+    assert_same_sql_with(sql, &engine);
+    let tmp = tempfile::tempdir().unwrap();
+    let p = plan(&engine(tmp.path()), sql);
     assert!(
         p.contains("__group_dim") || p.contains("gby=[o_cust@"),
         "expected dimension pull-up in plan: {p}"
@@ -186,15 +209,34 @@ fn a_q10_shaped_aggregate_matches_without_wide_strings_in_the_partial() {
 }
 
 #[test]
-fn duplicate_dimension_keys_and_null_join_keys() {
-    let tmp = tempfile::tempdir().unwrap();
+fn q10_shaped_sum_matches_baseline_and_rewrites() {
+    assert_rewrite(Q10);
+}
+
+#[test]
+fn q10_shaped_min_matches_baseline() {
+    let sql = "SELECT c_name, min(l_price) FROM cust, ords, lines, nat \
+               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+               GROUP BY c_name, c_k, c_nat, n_name, c_note ORDER BY 1";
+    assert_same_sql_with(sql, &engine);
+}
+
+#[test]
+fn q10_shaped_count_matches_baseline() {
+    let sql = "SELECT c_name, count(l_price) FROM cust, ords, lines, nat \
+               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+               GROUP BY c_name, c_k, c_nat, n_name, c_note ORDER BY 1";
+    assert_same_sql_with(sql, &engine);
+}
+
+fn duplicate_key_engine(dir: &std::path::Path) -> Engine {
     let mut e = Engine::open_empty_budgeted(burrmill::Budget {
         memory_bytes: 128 << 20,
         threads: 2,
         spill: None,
     })
     .unwrap();
-    let path = tmp.path().join("cust.parquet");
+    let path = dir.join("cust.parquet");
     let batch = RecordBatch::try_new(
         Arc::new(Schema::new(vec![
             Field::new("c_k", DataType::Int64, true),
@@ -217,7 +259,7 @@ fn duplicate_dimension_keys_and_null_join_keys() {
     let len = std::fs::metadata(&path).unwrap().len();
     e.register_facts("cust", &[], vec![(path, len)], &[], (None, None))
         .unwrap();
-    let line_path = tmp.path().join("lines.parquet");
+    let line_path = dir.join("lines.parquet");
     let batch = RecordBatch::try_new(
         Arc::new(Schema::new(vec![
             Field::new("l_cust", DataType::Int64, true),
@@ -241,6 +283,69 @@ fn duplicate_dimension_keys_and_null_join_keys() {
     e.register_facts("lines", &[], vec![(line_path, len)], &[], (None, None))
         .unwrap();
     e.set_small_statement_bytes(0);
-    let sql = "SELECT c_name, sum(l_v) FROM cust, lines WHERE c_k = l_cust GROUP BY c_name";
-    let _ = answer(&e, sql);
+    e
+}
+
+#[test]
+fn duplicate_dimension_keys_and_null_join_keys() {
+    let sql =
+        "SELECT c_name, sum(l_v) FROM cust, lines WHERE c_k = l_cust GROUP BY c_name ORDER BY 1";
+    assert_same_sql_with(sql, &duplicate_key_engine);
+}
+
+fn filtered_dim_engine(dir: &std::path::Path) -> Engine {
+    let mut e = Engine::open_empty_budgeted(burrmill::Budget {
+        memory_bytes: 128 << 20,
+        threads: 2,
+        spill: None,
+    })
+    .unwrap();
+    let cust = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("c_k", DataType::Int64, false),
+            Field::new("c_name", DataType::Utf8, false),
+        ])),
+        vec![
+            Arc::new(Int64Array::from(vec![1, 2, 99])),
+            Arc::new(StringArray::from(vec!["keep", "drop", "orphan"])),
+        ],
+    )
+    .unwrap();
+    write(&mut e, dir, "cust", cust);
+    let nat = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("n_k", DataType::Int64, false),
+            Field::new("n_name", DataType::Utf8, false),
+        ])),
+        vec![
+            Arc::new(Int64Array::from(vec![1, 1, 2])),
+            Arc::new(StringArray::from(vec!["dup", "dup2", "lone"])),
+        ],
+    )
+    .unwrap();
+    write(&mut e, dir, "nat", nat);
+    let lines = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("l_cust", DataType::Int64, false),
+            Field::new("l_nat", DataType::Int64, false),
+            Field::new("l_v", DataType::Int64, false),
+        ])),
+        vec![
+            Arc::new(Int64Array::from(vec![1, 2, 3])),
+            Arc::new(Int64Array::from(vec![1, 2, 1])),
+            Arc::new(Int64Array::from(vec![10, 100, 5])),
+        ],
+    )
+    .unwrap();
+    write(&mut e, dir, "lines", lines);
+    e.set_small_statement_bytes(0);
+    e
+}
+
+#[test]
+fn filtered_dimension_rows_and_non_matching_keys() {
+    let sql = "SELECT c_name, n_name, sum(l_v) FROM cust, lines, nat \
+               WHERE c_k = l_cust AND l_nat = n_k AND c_name <> 'drop' \
+               GROUP BY c_name, n_name ORDER BY 1, 2";
+    assert_same_sql_with(sql, &filtered_dim_engine);
 }
