@@ -105,12 +105,10 @@ fn contains_like_metachar(s: &str) -> bool {
 
 fn literal_utf8(e: &Expr) -> Option<&str> {
     match e {
-        Expr::Literal(s, _) => match s {
-            ScalarValue::Utf8(Some(s)) | ScalarValue::Utf8View(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
-                Some(s.as_str())
-            }
-            _ => None,
-        },
+        Expr::Literal(
+            ScalarValue::Utf8(Some(s)) | ScalarValue::Utf8View(Some(s)) | ScalarValue::LargeUtf8(Some(s)),
+            _,
+        ) => Some(s.as_str()),
         _ => None,
     }
 }
@@ -178,7 +176,7 @@ impl ScalarUDFImpl for ContainsKernel {
                 }
                 let b = out.as_boolean();
                 let v = b.value(0);
-                ColumnarValue::Scalar(ScalarValue::Boolean(b.is_null(0).then(|| v)))
+                ColumnarValue::Scalar(ScalarValue::Boolean(b.is_null(0).then_some(v)))
             }
             ColumnarValue::Array(_) => ColumnarValue::Array(out),
         })
