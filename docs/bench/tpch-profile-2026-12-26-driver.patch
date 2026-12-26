@@ -1,0 +1,75 @@
+diff --git a/crates/burrmill-bench/src/tpch.rs b/crates/burrmill-bench/src/tpch.rs
+index a56c4a4..9aa5559 100644
+--- a/crates/burrmill-bench/src/tpch.rs
++++ b/crates/burrmill-bench/src/tpch.rs
+@@ -206,6 +206,7 @@ pub fn run() -> anyhow::Result<()> {
+         e => anyhow::bail!("ENGINE={e}: both, burrmill or duckdb"),
+     };
+     let analyze = crate::env_flag("ANALYZE");
++    let strict = crate::env_flag("STRICT");
+     let explain = if std::env::var("ANALYZE").as_deref() == Ok("plan") {
+         "EXPLAIN"
+     } else {
+@@ -292,6 +293,8 @@ pub fn run() -> anyhow::Result<()> {
+         }
+         let e2 = std::sync::Arc::clone(&engine);
+         let q = sql.clone();
++        #[cfg(feature = "alloc-stats")]
++        let allocs_before = crate::heap::allocs();
+         reset_peak_rss();
+         let base_rss = peak_rss_mib();
+         engine.take_memory_peak();
+@@ -301,6 +304,11 @@ pub fn run() -> anyhow::Result<()> {
+                 .expect("engine thread")
+         });
+         let burr_rss = peak_rss_mib();
++        #[cfg(feature = "alloc-stats")]
++        eprintln!(
++            "Q{n}: allocations {}",
++            crate::heap::allocs().wrapping_sub(allocs_before)
++        );
+         eprintln!(
+             "Q{n}: Burrmill's pool held at most {} MiB; the process held {base_rss} MiB before",
+             engine.take_memory_peak() >> 20
+@@ -347,7 +355,11 @@ pub fn run() -> anyhow::Result<()> {
+                     }
+                     (None, true) => {
+                         let ordered = sql.to_lowercase().contains("order by");
+-                        Some(crate::fuzz::float_close(&want, &g, ordered))
++                        if strict {
++                            Some(exact_rows(&want, &g, ordered))
++                        } else {
++                            Some(crate::fuzz::float_close(&want, &g, ordered))
++                        }
+                     }
+                     (None, false) => None,
+                 };
+@@ -396,3 +408,28 @@ pub fn run() -> anyhow::Result<()> {
+     anyhow::ensure!(differ == 0, "{differ} answers differ from DuckDB's");
+     Ok(())
+ }
++
++
++/// Bit-for-bit comparison of the encoded rows: exact strings, ordered when the query has ORDER BY
++/// and as a multiset otherwise.
++fn exact_rows(w: &[String], g: &[String], ordered: bool) -> bool {
++    if w.len() != g.len() {
++        eprintln!("row count {} vs {}", w.len(), g.len());
++        return false;
++    }
++    if ordered {
++        return w == g;
++    }
++    let (mut a, mut b) = (w.to_vec(), g.to_vec());
++    a.sort();
++    b.sort();
++    if a != b {
++        for (x, y) in a.iter().zip(&b) {
++            if x != y {
++                eprintln!("want {x}\n got {y}");
++                break;
++            }
++        }
++    }
++    a == b
++}
