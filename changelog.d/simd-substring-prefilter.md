@@ -1,1 +1,1 @@
-- Add a SIMD first/last-byte substring prefilter for case-sensitive `LIKE '%literal%'` and `contains`, with a scalar fallback and runtime dispatch on x86_64 and aarch64 (#).
+- Add a SIMD first/last-byte substring prefilter for case-sensitive `LIKE '%literal%'` and `contains`, with a scalar fallback and runtime dispatch on x86_64 and aarch64 (#733).
