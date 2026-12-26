@@ -5,7 +5,11 @@
 //! final narrowing to the output type can fail, and that is an error naming the exact value, never
 //! NULL and never a wrapped number.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use datafusion_physical_expr::PhysicalExpr;
+use datafusion_physical_expr::aggregate::AggregateFunctionExpr;
 
 use arrow::array::{
     Array, ArrayRef, AsArray, BooleanArray, Decimal128Array, Decimal128Builder, Decimal256Builder,
@@ -717,6 +721,82 @@ where
 
     fn size(&self) -> usize {
         self.sums.capacity() * std::mem::size_of::<Wide<N>>() + self.counts.capacity() * 8
+    }
+}
+
+fn same_checked_arg(
+    aggrs: &[Arc<AggregateFunctionExpr>],
+    filters: &[Option<Arc<dyn PhysicalExpr>>],
+    i: usize,
+    j: usize,
+) -> bool {
+    let a_exprs = aggrs[i].expressions();
+    let b_exprs = aggrs[j].expressions();
+    let (Some(ai), Some(bi)) = (a_exprs.first(), b_exprs.first()) else {
+        return false;
+    };
+    Arc::ptr_eq(ai, bi)
+        && filters
+            .get(i)
+            .zip(filters.get(j))
+            .is_some_and(|(fi, fj)| match (fi, fj) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            })
+}
+
+/// Indexes `(checked_sum, checked_avg)` pairs with the same input column and FILTER.
+pub(crate) fn sum_avg_share_pairs(
+    aggrs: &[Arc<AggregateFunctionExpr>],
+    filters: &[Option<Arc<dyn PhysicalExpr>>],
+) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    let mut used_avg = vec![false; aggrs.len()];
+    for (i, a) in aggrs.iter().enumerate() {
+        if a.name() != "checked_sum" {
+            continue;
+        }
+        for (j, b) in aggrs.iter().enumerate() {
+            if j <= i
+                || used_avg[j]
+                || b.name() != "checked_avg"
+                || !same_checked_arg(aggrs, filters, i, j)
+            {
+                continue;
+            }
+            pairs.push((i, j));
+            used_avg[j] = true;
+            break;
+        }
+    }
+    pairs
+}
+
+/// Which grouped `checked_sum` / `checked_avg` accumulators share one update loop.
+pub(crate) struct SumAvgShare {
+    /// `checked_avg` index to its paired `checked_sum` index.
+    pub avg_to_sum: HashMap<usize, usize>,
+    /// `checked_avg` indices: `update_batch` is a no-op.
+    pub skip_update: Vec<bool>,
+}
+
+impl SumAvgShare {
+    pub fn new(
+        aggrs: &[Arc<AggregateFunctionExpr>],
+        filters: &[Option<Arc<dyn PhysicalExpr>>],
+    ) -> Self {
+        let pairs = sum_avg_share_pairs(aggrs, filters);
+        let mut avg_to_sum = HashMap::with_capacity(pairs.len());
+        let mut skip_update = vec![false; aggrs.len()];
+        for (sum_i, avg_i) in pairs {
+            avg_to_sum.insert(avg_i, sum_i);
+            skip_update[avg_i] = true;
+        }
+        Self {
+            avg_to_sum,
+            skip_update,
+        }
     }
 }
 
