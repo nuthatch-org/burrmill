@@ -2008,6 +2008,21 @@ fn rename_function(f: &mut sq::Function) {
         typeof_literal(f);
         return;
     }
+    // `sum(NULL)` is a NULL HUGEINT in DuckDB; DataFusion's sum has no return type for Null.
+    if lower == "sum"
+        && let sq::FunctionArguments::List(l) = &mut f.args
+        && let [sq::FunctionArg::Unnamed(sq::FunctionArgExpr::Expr(a))] = l.args.as_mut_slice()
+        && matches!(a, SqlExpr::Value(v) if matches!(v.value, sq::Value::Null))
+    {
+        *a = SqlExpr::Cast {
+            kind: sq::CastKind::Cast,
+            expr: Box::new(a.clone()),
+            data_type: SqlType::BigInt(None),
+            array: false,
+            format: None,
+        };
+        return;
+    }
     if lower == "struct_pack" {
         struct_pack(f);
         return;
@@ -6343,6 +6358,16 @@ fn compare_inner(
             _ => Ok(false),
         }
     };
+    // `sum(NULL)` is a NULL HUGEINT; DataFusion has no sum of the NULL type.
+    let sum_of_null = |args: &mut Vec<Expr>| -> DFResult<bool> {
+        match args.as_mut_slice() {
+            [a] if a.get_type(schema)? == DataType::Null => {
+                *a = Expr::Cast(Cast::new(Box::new(a.clone()), DataType::Int64));
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    };
     let e = match e {
         Expr::AggregateFunction(mut f) if f.func.name() == "avg" => {
             if exact_avg(&mut f.params.args)? {
@@ -6350,9 +6375,22 @@ fn compare_inner(
             }
             Expr::AggregateFunction(f)
         }
+        Expr::AggregateFunction(mut f) if f.func.name() == "sum" => {
+            if sum_of_null(&mut f.params.args)? {
+                return Ok(Transformed::yes(Expr::AggregateFunction(f)));
+            }
+            Expr::AggregateFunction(f)
+        }
         Expr::WindowFunction(mut w) if matches!(&w.fun, datafusion_expr::expr::WindowFunctionDefinition::AggregateUDF(f) if f.name() == "avg") =>
         {
             if exact_avg(&mut w.params.args)? {
+                return Ok(Transformed::yes(Expr::WindowFunction(w)));
+            }
+            Expr::WindowFunction(w)
+        }
+        Expr::WindowFunction(mut w) if matches!(&w.fun, datafusion_expr::expr::WindowFunctionDefinition::AggregateUDF(f) if f.name() == "sum") =>
+        {
+            if sum_of_null(&mut w.params.args)? {
                 return Ok(Transformed::yes(Expr::WindowFunction(w)));
             }
             Expr::WindowFunction(w)

@@ -1,0 +1,1 @@
+- Integer `SUM` widens as DuckDB's does: `typeof` names it HUGEINT, `sum(NULL)` answers NULL, and narrowing a sum past BIGINT refuses with DuckDB's Conversion Error (#421).
