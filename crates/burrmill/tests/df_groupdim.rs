@@ -32,7 +32,14 @@ fn decimals(v: impl Iterator<Item = i128>) -> ArrayRef {
     )
 }
 
-fn engine(dir: &std::path::Path) -> Engine {
+#[derive(Clone, Copy)]
+enum Edge {
+    DuplicateNation,
+    NullJoinKeys,
+    FilteredCustomer,
+}
+
+fn q10_engine(dir: &std::path::Path, edge: Option<Edge>) -> Engine {
     let mut e = Engine::open_empty_budgeted(burrmill::Budget {
         memory_bytes: 256 << 20,
         threads: 4,
@@ -65,46 +72,58 @@ fn engine(dir: &std::path::Path) -> Engine {
             }
         }
     }
-    let cust_bytes = write(
-        &mut e,
-        dir,
-        "cust",
-        RecordBatch::try_new(
-            Arc::new(Schema::new(vec![
-                Field::new("c_k", DataType::Int64, false),
-                Field::new("c_name", DataType::Utf8, false),
-                Field::new("c_nat", DataType::Int64, false),
-                Field::new("c_note", DataType::Utf8, false),
-            ])),
-            vec![
-                Arc::new(Int64Array::from_iter_values(0..custs)),
-                Arc::new(StringArray::from_iter_values(names.iter())),
-                Arc::new(Int64Array::from_iter_values((0..custs).map(|i| i % 25))),
-                Arc::new(StringArray::from_iter_values(
-                    names.iter().map(|s| format!("{s}-addr")),
-                )),
-            ],
-        )
-        .unwrap(),
-    );
-    let ord_bytes = write(
-        &mut e,
-        dir,
-        "ords",
-        RecordBatch::try_new(
-            Arc::new(Schema::new(vec![
-                Field::new("o_k", DataType::Int64, false),
-                Field::new("o_cust", DataType::Int64, false),
-                Field::new("o_day", DataType::Int64, false),
-            ])),
-            vec![
-                Arc::new(Int64Array::from_iter_values(orders.iter().map(|o| o.0))),
-                Arc::new(Int64Array::from_iter_values(orders.iter().map(|o| o.1))),
-                Arc::new(Int64Array::from_iter_values(orders.iter().map(|o| o.2))),
-            ],
-        )
-        .unwrap(),
-    );
+    if matches!(edge, Some(Edge::NullJoinKeys)) {
+        orders.push((999_999, -1, 50));
+        lines.push((999_999, 1234, 0));
+    }
+    let mut c_k_vals: Vec<Option<i64>> = (0..custs).map(Some).collect();
+    let mut c_name_vals: Vec<String> = names.clone();
+    let mut c_nat_vals: Vec<i64> = (0..custs).map(|i| i % 25).collect();
+    let mut c_note_vals: Vec<String> = names.iter().map(|s| format!("{s}-addr")).collect();
+    if matches!(edge, Some(Edge::NullJoinKeys)) {
+        c_k_vals.push(None);
+        c_name_vals.push("null_cust".into());
+        c_nat_vals.push(0);
+        c_note_vals.push("null-note".into());
+    }
+    let cust_nullable = matches!(edge, Some(Edge::NullJoinKeys));
+    let cust_batch = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("c_k", DataType::Int64, cust_nullable),
+            Field::new("c_name", DataType::Utf8, false),
+            Field::new("c_nat", DataType::Int64, false),
+            Field::new("c_note", DataType::Utf8, false),
+        ])),
+        vec![
+            Arc::new(Int64Array::from(c_k_vals)) as ArrayRef,
+            Arc::new(StringArray::from_iter_values(c_name_vals.iter())) as ArrayRef,
+            Arc::new(Int64Array::from_iter_values(c_nat_vals)) as ArrayRef,
+            Arc::new(StringArray::from_iter_values(c_note_vals.iter())) as ArrayRef,
+        ],
+    )
+    .unwrap();
+    let cust_bytes = write(&mut e, dir, "cust", cust_batch);
+    let o_k_vals: Vec<i64> = orders.iter().map(|o| o.0).collect();
+    let mut o_cust_vals: Vec<Option<i64>> = orders.iter().map(|o| Some(o.1)).collect();
+    let o_day_vals: Vec<i64> = orders.iter().map(|o| o.2).collect();
+    if matches!(edge, Some(Edge::NullJoinKeys)) {
+        o_cust_vals.last_mut().unwrap().take();
+    }
+    let ord_nullable = matches!(edge, Some(Edge::NullJoinKeys));
+    let ord_batch = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("o_k", DataType::Int64, false),
+            Field::new("o_cust", DataType::Int64, ord_nullable),
+            Field::new("o_day", DataType::Int64, false),
+        ])),
+        vec![
+            Arc::new(Int64Array::from_iter_values(o_k_vals)) as ArrayRef,
+            Arc::new(Int64Array::from(o_cust_vals)) as ArrayRef,
+            Arc::new(Int64Array::from_iter_values(o_day_vals)) as ArrayRef,
+        ],
+    )
+    .unwrap();
+    let ord_bytes = write(&mut e, dir, "ords", ord_batch);
     let line_bytes = write(
         &mut e,
         dir,
@@ -125,10 +144,23 @@ fn engine(dir: &std::path::Path) -> Engine {
         )
         .unwrap(),
     );
-    let _ = write(
-        &mut e,
-        dir,
-        "nat",
+    let nat_batch = if matches!(edge, Some(Edge::DuplicateNation)) {
+        RecordBatch::try_new(
+            Arc::new(Schema::new(vec![
+                Field::new("n_k", DataType::Int64, false),
+                Field::new("n_name", DataType::Utf8, false),
+            ])),
+            vec![
+                Arc::new(Int64Array::from_iter_values((0..25).chain([0]))),
+                Arc::new(StringArray::from_iter_values(
+                    (0..25)
+                        .map(|i| format!("Nation{i}"))
+                        .chain(["Nation0_dup".to_string()]),
+                )),
+            ],
+        )
+        .unwrap()
+    } else {
         RecordBatch::try_new(
             Arc::new(Schema::new(vec![
                 Field::new("n_k", DataType::Int64, false),
@@ -141,11 +173,17 @@ fn engine(dir: &std::path::Path) -> Engine {
                 )),
             ],
         )
-        .unwrap(),
-    );
+        .unwrap()
+    };
+    let _ = write(&mut e, dir, "nat", nat_batch);
+    assert!(line_bytes > ord_bytes + cust_bytes);
     assert!(line_bytes > ord_bytes + cust_bytes);
     e.set_small_statement_bytes(0);
     e
+}
+
+fn engine(dir: &std::path::Path) -> Engine {
+    q10_engine(dir, None)
 }
 
 fn answer(e: &Engine, sql: &str) -> Vec<String> {
@@ -182,13 +220,31 @@ const Q10: &str = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS r
                  GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC";
 
 fn assert_same_sql_with(sql: &str, build: &dyn Fn(&std::path::Path) -> Engine) {
+    assert_same_sql_with_cmp(sql, build, |a, b| a == b);
+}
+
+fn assert_same_multiset(sql: &str, build: &dyn Fn(&std::path::Path) -> Engine) {
+    assert_same_sql_with_cmp(sql, build, |a, b| {
+        let mut x = a.to_vec();
+        let mut y = b.to_vec();
+        x.sort();
+        y.sort();
+        x == y
+    });
+}
+
+fn assert_same_sql_with_cmp(
+    sql: &str,
+    build: &dyn Fn(&std::path::Path) -> Engine,
+    same: impl Fn(&[String], &[String]) -> bool,
+) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let e = build(dir);
     let expected = baseline(sql, |d| build(d));
     let got = answer(&e, sql);
     assert_eq!(got.len(), expected.len(), "row count for {sql}");
-    assert_eq!(got, expected, "answers for {sql}");
+    assert!(same(&got, &expected), "answers for {sql}\nleft: {got:?}\nright: {expected:?}");
     let p = plan(&e, sql);
     if p.contains("__group_dim") {
         assert!(
@@ -199,12 +255,16 @@ fn assert_same_sql_with(sql: &str, build: &dyn Fn(&std::path::Path) -> Engine) {
 }
 
 fn assert_rewrite(sql: &str) {
-    assert_same_sql_with(sql, &engine);
+    assert_rewrite_parity(sql, &engine);
+}
+
+fn assert_rewrite_parity(sql: &str, build: &dyn Fn(&std::path::Path) -> Engine) {
+    assert_same_sql_with(sql, build);
     let tmp = tempfile::tempdir().unwrap();
-    let p = plan(&engine(tmp.path()), sql);
+    let p = plan(&build(tmp.path()), sql);
     assert!(
-        p.contains("__group_dim") || p.contains("gby=[o_cust@"),
-        "expected dimension pull-up in plan: {p}"
+        p.contains("__group_dim"),
+        "expected group_dim rewrite in plan: {p}"
     );
 }
 
@@ -229,123 +289,34 @@ fn q10_shaped_count_matches_baseline() {
     assert_same_sql_with(sql, &engine);
 }
 
-fn duplicate_key_engine(dir: &std::path::Path) -> Engine {
-    let mut e = Engine::open_empty_budgeted(burrmill::Budget {
-        memory_bytes: 128 << 20,
-        threads: 2,
-        spill: None,
-    })
-    .unwrap();
-    let path = dir.join("cust.parquet");
-    let batch = RecordBatch::try_new(
-        Arc::new(Schema::new(vec![
-            Field::new("c_k", DataType::Int64, true),
-            Field::new("c_name", DataType::Utf8, false),
-        ])),
-        vec![
-            Arc::new(Int64Array::from(vec![Some(1), Some(1), None])),
-            Arc::new(StringArray::from(vec!["a", "b", "c"])),
-        ],
-    )
-    .unwrap();
-    let mut w = parquet::arrow::ArrowWriter::try_new(
-        std::fs::File::create(&path).unwrap(),
-        batch.schema(),
-        None,
-    )
-    .unwrap();
-    w.write(&batch).unwrap();
-    w.close().unwrap();
-    let len = std::fs::metadata(&path).unwrap().len();
-    e.register_facts("cust", &[], vec![(path, len)], &[], (None, None))
-        .unwrap();
-    let line_path = dir.join("lines.parquet");
-    let batch = RecordBatch::try_new(
-        Arc::new(Schema::new(vec![
-            Field::new("l_cust", DataType::Int64, true),
-            Field::new("l_v", DataType::Int64, false),
-        ])),
-        vec![
-            Arc::new(Int64Array::from(vec![Some(1), None])),
-            Arc::new(Int64Array::from(vec![10, 20])),
-        ],
-    )
-    .unwrap();
-    let mut w = parquet::arrow::ArrowWriter::try_new(
-        std::fs::File::create(&line_path).unwrap(),
-        batch.schema(),
-        None,
-    )
-    .unwrap();
-    w.write(&batch).unwrap();
-    w.close().unwrap();
-    let len = std::fs::metadata(&line_path).unwrap().len();
-    e.register_facts("lines", &[], vec![(line_path, len)], &[], (None, None))
-        .unwrap();
-    e.set_small_statement_bytes(0);
-    e
+#[test]
+fn duplicate_nation_keys_on_q10_shape() {
+    let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
+               FROM cust, ords, lines, nat \
+               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+               GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC";
+    let build = &|dir: &std::path::Path| q10_engine(dir, Some(Edge::DuplicateNation));
+    assert_same_multiset(sql, build);
+    let p = plan(&build(tempfile::tempdir().unwrap().path()), sql);
+    assert!(p.contains("__group_dim"), "expected rewrite: {p}");
+    assert!(!p.contains("Cross Join"), "must not cross join: {p}");
 }
 
 #[test]
-fn duplicate_dimension_keys_and_null_join_keys() {
-    let sql =
-        "SELECT c_name, sum(l_v) FROM cust, lines WHERE c_k = l_cust GROUP BY c_name ORDER BY 1";
-    assert_same_sql_with(sql, &duplicate_key_engine);
-}
-
-fn filtered_dim_engine(dir: &std::path::Path) -> Engine {
-    let mut e = Engine::open_empty_budgeted(burrmill::Budget {
-        memory_bytes: 128 << 20,
-        threads: 2,
-        spill: None,
-    })
-    .unwrap();
-    let cust = RecordBatch::try_new(
-        Arc::new(Schema::new(vec![
-            Field::new("c_k", DataType::Int64, false),
-            Field::new("c_name", DataType::Utf8, false),
-        ])),
-        vec![
-            Arc::new(Int64Array::from(vec![1, 2, 99])),
-            Arc::new(StringArray::from(vec!["keep", "drop", "orphan"])),
-        ],
-    )
-    .unwrap();
-    write(&mut e, dir, "cust", cust);
-    let nat = RecordBatch::try_new(
-        Arc::new(Schema::new(vec![
-            Field::new("n_k", DataType::Int64, false),
-            Field::new("n_name", DataType::Utf8, false),
-        ])),
-        vec![
-            Arc::new(Int64Array::from(vec![1, 1, 2])),
-            Arc::new(StringArray::from(vec!["dup", "dup2", "lone"])),
-        ],
-    )
-    .unwrap();
-    write(&mut e, dir, "nat", nat);
-    let lines = RecordBatch::try_new(
-        Arc::new(Schema::new(vec![
-            Field::new("l_cust", DataType::Int64, false),
-            Field::new("l_nat", DataType::Int64, false),
-            Field::new("l_v", DataType::Int64, false),
-        ])),
-        vec![
-            Arc::new(Int64Array::from(vec![1, 2, 3])),
-            Arc::new(Int64Array::from(vec![1, 2, 1])),
-            Arc::new(Int64Array::from(vec![10, 100, 5])),
-        ],
-    )
-    .unwrap();
-    write(&mut e, dir, "lines", lines);
-    e.set_small_statement_bytes(0);
-    e
+fn null_customer_and_order_keys_on_q10_shape() {
+    let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
+               FROM cust, ords, lines, nat \
+               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+               GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC, c_name";
+    assert_rewrite_parity(sql, &|dir| q10_engine(dir, Some(Edge::NullJoinKeys)));
 }
 
 #[test]
-fn filtered_dimension_rows_and_non_matching_keys() {
-    let sql = "SELECT c_name, n_name, sum(l_v) FROM cust, lines, nat \
-               WHERE c_k = l_cust AND l_nat = n_k AND c_name <> 'drop' \
-               GROUP BY c_name, n_name ORDER BY 1, 2";
-    assert_same_sql_with(sql, &filtered_dim_engine);
+fn filtered_customer_on_q10_shape() {
+    let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
+               FROM cust, ords, lines, nat \
+               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+               AND c_name <> 'Customer#000042' \
+               GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC, c_name, n_name";
+    assert_rewrite_parity(sql, &|dir| q10_engine(dir, Some(Edge::FilteredCustomer)));
 }
