@@ -47,6 +47,7 @@ pub fn all() -> Vec<Arc<ScalarUDF>> {
         udf(TryMark(Signature::user_defined(Volatility::Immutable))),
         udf(FromJson(Signature::user_defined(Volatility::Immutable))),
         udf(Len(Signature::user_defined(Volatility::Immutable))),
+        udf(Strlen(Signature::user_defined(Volatility::Immutable))),
         udf(Cardinality(Signature::any(1, Volatility::Immutable))),
         udf(Substr(Signature::user_defined(Volatility::Immutable))),
         udf(ConcatWs(Signature::user_defined(Volatility::Immutable))),
@@ -746,6 +747,40 @@ impl ScalarUDFImpl for Len {
             }
         }
         scalar_out(scalar, Arc::new(b.finish()))
+    }
+}
+
+/// DuckDB's `strlen`: a string's length in UTF-8 bytes, as BIGINT. It takes text only.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Strlen(Signature);
+
+impl ScalarUDFImpl for Strlen {
+    fn name(&self) -> &str {
+        "strlen"
+    }
+    fn signature(&self) -> &Signature {
+        &self.0
+    }
+    fn coerce_types(&self, args: &[DataType]) -> Result<Vec<DataType>> {
+        match args {
+            [DataType::Null] => Ok(vec![DataType::Utf8]),
+            [DataType::Dictionary(_, v)] if is_text(v) => Ok(args.to_vec()),
+            [t] if is_text(t) => Ok(args.to_vec()),
+            _ => plan_err!("Binder Error: strlen takes a VARCHAR"),
+        }
+    }
+    fn return_type(&self, _args: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Int64)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let scalar = matches!(args.args[0], ColumnarValue::Scalar(_));
+        let a = ColumnarValue::values_to_arrays(&args.args)?.remove(0);
+        // The kernel reads offsets or views, not the bytes, and keeps a dictionary a dictionary.
+        let out = cast(
+            &arrow::compute::kernels::length::length(&a)?,
+            &DataType::Int64,
+        )?;
+        scalar_out(scalar, out)
     }
 }
 

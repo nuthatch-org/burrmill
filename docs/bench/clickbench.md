@@ -57,6 +57,24 @@ The 1792 MB figure is the budget in its error message.
 | Q1 | 50.30 | 104.13 | 0.48× | match |
 | Q8 | 96.45 | 204.85 | 0.47× | match |
 
+## Q28 and Q29 with `strlen`
+
+Measured on 2026-12-26, on the same file and with the same settings and
+timing rule as below, after adding `strlen`. Burrmill was a release build of
+that change on `d725a7a`; DuckDB was the same CLI 2.0.1. Both queries ran
+without a further refusal, and both answers matched (25 rows for Q28; the check
+is the one under Answer checks). The table above is left as measured on
+2026-12-21.
+
+| Query | Burrmill ms | DuckDB ms | B/D | Answer |
+|---|---:|---:|---:|---|
+| Q28 | 6766.70 | 2815.10 | 2.40× | match |
+| Q29 | 24759.50 | 19147.60 | 1.29× | match |
+
+One-minute load ranged from 19 to 48 on 32 logical CPUs, well above the
+2026-12-21 run, so **do not compare these times** with the table above, and read
+the ratios as rough: Burrmill's Q29 trials ran from 24.8 s to 60.7 s.
+
 ## Answer checks
 
 Measured by comparing the fastest warm CSV from each engine in row order,
