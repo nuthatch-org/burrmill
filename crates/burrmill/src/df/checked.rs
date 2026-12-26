@@ -5,7 +5,13 @@
 //! final narrowing to the output type can fail, and that is an error naming the exact value, never
 //! NULL and never a wrapped number.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use datafusion_physical_expr::PhysicalExpr;
+use datafusion_physical_expr::aggregate::AggregateFunctionExpr;
+use datafusion_physical_expr::expressions::CastExpr;
+use datafusion_physical_expr::physical_exprs_equal;
 
 use arrow::array::{
     Array, ArrayRef, AsArray, BooleanArray, Decimal128Array, Decimal128Builder, Decimal256Builder,
@@ -16,7 +22,7 @@ use arrow::compute::kernels::numeric;
 use arrow::compute::{CastOptions, cast_with_options};
 use arrow::datatypes::{
     ArrowNativeTypeOp, ArrowPrimitiveType, DataType, Decimal128Type, Decimal256Type, DecimalType,
-    Field, FieldRef, Int8Type, Int16Type, Int32Type, Int64Type, UInt64Type, i256,
+    Field, FieldRef, Int8Type, Int16Type, Int32Type, Int64Type, Schema, UInt64Type, i256,
 };
 use datafusion_common::{DataFusionError, Result, ScalarValue, exec_err, plan_err};
 use datafusion_expr::binary::BinaryTypeCoercer;
@@ -717,6 +723,124 @@ where
 
     fn size(&self) -> usize {
         self.sums.capacity() * std::mem::size_of::<Wide<N>>() + self.counts.capacity() * 8
+    }
+}
+
+/// Integer `sum(x)` is accumulated after a widening cast to `Decimal128(38, 0)`; `avg(x)` may keep
+/// the raw column. Peel that cast when comparing inputs.
+fn peel_integer_sum_decimal_cast(expr: &Arc<dyn PhysicalExpr>) -> Arc<dyn PhysicalExpr> {
+    use std::any::Any;
+    if let Some(c) = (&**expr as &dyn Any).downcast_ref::<CastExpr>()
+        && matches!(c.cast_type(), DataType::Decimal128(38, 0))
+    {
+        return Arc::clone(c.expr());
+    }
+    Arc::clone(expr)
+}
+
+fn checked_agg_inputs_equal(a: &Arc<dyn PhysicalExpr>, b: &Arc<dyn PhysicalExpr>) -> bool {
+    if physical_exprs_equal(&[Arc::clone(a)], &[Arc::clone(b)]) {
+        return true;
+    }
+    physical_exprs_equal(
+        &[peel_integer_sum_decimal_cast(a)],
+        &[peel_integer_sum_decimal_cast(b)],
+    )
+}
+
+fn same_checked_filter(filters: &[Option<Arc<dyn PhysicalExpr>>], i: usize, j: usize) -> bool {
+    match (filters.get(i), filters.get(j)) {
+        (Some(None), Some(None)) => true,
+        (Some(Some(a)), Some(Some(b))) => physical_exprs_equal(&[Arc::clone(a)], &[Arc::clone(b)]),
+        _ => false,
+    }
+}
+
+fn accumulator_width(aggr: &AggregateFunctionExpr, schema: &Schema) -> Option<usize> {
+    let exprs = aggr.expressions();
+    let e = exprs.first()?;
+    Some(width_for(&e.data_type(schema).ok()?))
+}
+
+fn same_checked_arg(
+    aggrs: &[Arc<AggregateFunctionExpr>],
+    filters: &[Option<Arc<dyn PhysicalExpr>>],
+    schema: &Schema,
+    i: usize,
+    j: usize,
+) -> bool {
+    let a_exprs = aggrs[i].expressions();
+    let b_exprs = aggrs[j].expressions();
+    let (Some(ai), Some(bi)) = (a_exprs.first(), b_exprs.first()) else {
+        return false;
+    };
+    checked_agg_inputs_equal(ai, bi)
+        && same_checked_filter(filters, i, j)
+        && accumulator_width(&aggrs[i], schema).is_some()
+        && accumulator_width(&aggrs[i], schema) == accumulator_width(&aggrs[j], schema)
+}
+
+/// Indexes `(checked_sum, checked_avg)` pairs with the same input column and FILTER.
+pub(crate) fn sum_avg_share_pairs(
+    aggrs: &[Arc<AggregateFunctionExpr>],
+    filters: &[Option<Arc<dyn PhysicalExpr>>],
+    schema: &Schema,
+) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    let mut used_avg = vec![false; aggrs.len()];
+    for (i, a) in aggrs.iter().enumerate() {
+        if a.fun().name() != "checked_sum" {
+            continue;
+        }
+        for (j, b) in aggrs.iter().enumerate() {
+            if j <= i
+                || used_avg[j]
+                || b.fun().name() != "checked_avg"
+                || !same_checked_arg(aggrs, filters, schema, i, j)
+            {
+                continue;
+            }
+            pairs.push((i, j));
+            used_avg[j] = true;
+            break;
+        }
+    }
+    pairs
+}
+
+/// Which grouped `checked_sum` / `checked_avg` accumulators share one update loop.
+pub(crate) struct SumAvgShare {
+    /// `checked_avg` index to its paired `checked_sum` index.
+    pub avg_to_sum: HashMap<usize, usize>,
+    /// `checked_avg` indices: `update_batch` is a no-op.
+    pub skip_update: Vec<bool>,
+}
+
+impl SumAvgShare {
+    pub fn new(
+        aggrs: &[Arc<AggregateFunctionExpr>],
+        filters: &[Option<Arc<dyn PhysicalExpr>>],
+        schema: &Schema,
+    ) -> Self {
+        let pairs = sum_avg_share_pairs(aggrs, filters, schema);
+        let mut avg_to_sum = HashMap::with_capacity(pairs.len());
+        let mut skip_update = vec![false; aggrs.len()];
+        for (sum_i, avg_i) in pairs {
+            avg_to_sum.insert(avg_i, sum_i);
+            skip_update[avg_i] = true;
+        }
+        Self {
+            avg_to_sum,
+            skip_update,
+        }
+    }
+
+    /// Every accumulator keeps its own `update_batch` loop (for parity baselines).
+    pub fn disabled(n: usize) -> Self {
+        Self {
+            avg_to_sum: HashMap::new(),
+            skip_update: vec![false; n],
+        }
     }
 }
 
@@ -1825,5 +1949,80 @@ mod tests {
         for [l, r] in &answers {
             assert!(least_modulo_minus_one(l, r).is_ok(), "{}", l.data_type());
         }
+    }
+
+    #[test]
+    fn sum_avg_share_pairs_match_q1_shaped_sum_and_avg_on_one_column() {
+        use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+        use datafusion_physical_expr::PhysicalExpr;
+        use datafusion_physical_expr::aggregate::{AggregateExprBuilder, AggregateFunctionExpr};
+        use datafusion_physical_expr::expressions::{CastExpr, Column};
+        use std::sync::Arc;
+
+        fn checked_aggr(
+            mode: Mode,
+            out: Option<DataType>,
+            col: Arc<dyn PhysicalExpr>,
+            schema: SchemaRef,
+            alias: &str,
+        ) -> Arc<AggregateFunctionExpr> {
+            Arc::new(
+                AggregateExprBuilder::new(CheckedAgg::udaf(mode, out), vec![col])
+                    .schema(schema)
+                    .alias(alias)
+                    .build()
+                    .unwrap(),
+            )
+        }
+
+        let dec = DataType::Decimal128(38, 0);
+        let schema = Arc::new(Schema::new(vec![Field::new("d", dec.clone(), true)]));
+        let col_a = Arc::new(Column::new("d", 0)) as Arc<dyn PhysicalExpr>;
+        let col_b = Arc::new(Column::new("d", 0)) as Arc<dyn PhysicalExpr>;
+
+        let sum_ty = sum_type(&dec);
+        let aggrs = vec![
+            checked_aggr(
+                Mode::Sum,
+                sum_ty,
+                Arc::clone(&col_a),
+                Arc::clone(&schema),
+                "checked_sum",
+            ),
+            checked_aggr(
+                Mode::Avg,
+                Some(DataType::Float64),
+                col_b,
+                Arc::clone(&schema),
+                "checked_avg",
+            ),
+        ];
+        let filters = vec![None, None];
+        assert_eq!(
+            sum_avg_share_pairs(&aggrs, &filters, schema.as_ref()),
+            vec![(0, 1)]
+        );
+
+        let int_schema = Arc::new(Schema::new(vec![Field::new("x", DataType::Int64, true)]));
+        let x = Arc::new(Column::new("x", 0)) as Arc<dyn PhysicalExpr>;
+        let sum_input = Arc::new(CastExpr::new(Arc::clone(&x), dec, None)) as Arc<dyn PhysicalExpr>;
+        let aggrs = vec![
+            checked_aggr(
+                Mode::Sum,
+                sum_type(&DataType::Int64),
+                sum_input,
+                Arc::clone(&int_schema),
+                "checked_sum",
+            ),
+            checked_aggr(
+                Mode::Avg,
+                Some(DataType::Float64),
+                x,
+                Arc::clone(&int_schema),
+                "checked_avg",
+            ),
+        ];
+        // Same column, but sum's widening cast uses a wider accumulator than avg's.
+        assert!(sum_avg_share_pairs(&aggrs, &filters, int_schema.as_ref()).is_empty());
     }
 }

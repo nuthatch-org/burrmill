@@ -21,7 +21,7 @@
 //! charged for them; when it refuses, the groups so far are emitted as a partial state and the
 //! table starts again, as the hash aggregate does.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -280,11 +280,22 @@ impl ExecutionPlan for FusedPartialExec {
         let reservation = MemoryConsumer::new(format!("FusedPartialExec[{partition}]"))
             .register(context.memory_pool());
         let counter = |name| MetricBuilder::new(&self.metrics).counter(name, partition);
+        let sum_avg = if std::env::var_os("BURRMILL_DISABLE_SUM_AVG_SHARE").is_some() {
+            super::checked::SumAvgShare::disabled(shape.aggr_expr.len())
+        } else {
+            super::checked::SumAvgShare::new(
+                &shape.aggr_expr,
+                &shape.filter_expr,
+                shape.out_schema.as_ref(),
+            )
+        };
         let stream = FusedStream {
             input,
             values: new_group_values(Arc::clone(&shape.key_schema), &GroupOrdering::None)?,
             shape: Arc::clone(&shape),
             accs,
+            sum_avg,
+            partial_state: HashMap::new(),
             ids: Vec::new(),
             coalescer: BatchCoalescer::new(
                 Arc::clone(&shape.view_schema),
@@ -319,6 +330,8 @@ struct FusedStream {
     shape: Arc<Shape>,
     values: Box<dyn GroupValues>,
     accs: Vec<Box<dyn GroupsAccumulator>>,
+    sum_avg: super::checked::SumAvgShare,
+    partial_state: HashMap<usize, Vec<ArrayRef>>,
     ids: Vec<usize>,
     /// What the filter kept of the batches it was applied to first.
     coalescer: BatchCoalescer,
@@ -498,7 +511,15 @@ impl FusedStream {
             }
         }
         let total = self.values.len() + 1;
-        for (acc, (arg, f)) in self.accs.iter_mut().zip(e.args.iter().zip(&e.filters)) {
+        for (i, (acc, (arg, f))) in self
+            .accs
+            .iter_mut()
+            .zip(e.args.iter().zip(&e.filters))
+            .enumerate()
+        {
+            if self.sum_avg.skip_update.get(i).is_some_and(|s| *s) {
+                continue;
+            }
             acc.update_batch(arg, &self.ids, f.as_ref(), total)?;
         }
         self.charge()
@@ -526,9 +547,27 @@ impl FusedStream {
             return Ok(());
         }
         let mut columns = self.values.emit(EmitTo::All)?;
-        for acc in &mut self.accs {
+        self.partial_state.clear();
+        for (i, acc) in self.accs.iter_mut().enumerate() {
+            if self.sum_avg.skip_update.get(i).is_some_and(|s| *s) {
+                continue;
+            }
+            self.partial_state.insert(i, acc.state(EmitTo::All)?);
+        }
+        for (i, acc) in self.accs.iter_mut().enumerate() {
+            let states = if let Some(&leader) = self.sum_avg.avg_to_sum.get(&i) {
+                self.partial_state.get(&leader).cloned().ok_or_else(|| {
+                    DataFusionError::Internal(format!(
+                        "paired checked_avg has no checked_sum state at index {leader}"
+                    ))
+                })?
+            } else if let Some(s) = self.partial_state.get(&i) {
+                s.clone()
+            } else {
+                acc.state(EmitTo::All)?
+            };
             // Past group 0, the dropped rows'.
-            for state in acc.state(EmitTo::All)? {
+            for state in states {
                 columns.push(state.slice(1, state.len() - 1));
             }
         }

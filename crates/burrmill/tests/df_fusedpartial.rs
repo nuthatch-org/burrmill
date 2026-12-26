@@ -117,6 +117,8 @@ fn plain(rows: usize, f: impl Fn(usize) -> (i64, i64, i64, i64, i128)) -> Cols {
 
 const SUMS: &str = "SELECT g, sum(x * y), sum(d), avg(x), count(*) FROM t WHERE flag <= 5 \
                     GROUP BY g ORDER BY g";
+const SUM_AND_AVG: &str = "SELECT g, sum(d), avg(d), sum(x), avg(x) FROM t WHERE flag <= 5 \
+                             GROUP BY g ORDER BY g";
 
 /// Group `g` of a row, whether it is kept and the values it adds, for a table of three
 /// partitions: one mixed, one kept whole and one the filter empties.
@@ -163,6 +165,65 @@ fn a_selection_answers_what_the_filter_first_answers() {
         // avg(x) is a double: the exact quotient of the exact sum.
         let avg: f64 = got[g][3].parse().unwrap();
         assert!((avg - s.2 as f64 / s.3 as f64).abs() < 1e-9, "{got:?}");
+    }
+}
+
+fn rows_with_sum_avg_sharing(sql: &str, disabled: bool) -> Vec<Vec<String>> {
+    let t = tables();
+    let (_tmp, e) = engine(&t);
+    assert!(fused(&e, sql));
+    if disabled {
+        // SAFETY: single-threaded test; unset before return.
+        unsafe {
+            std::env::set_var("BURRMILL_DISABLE_SUM_AVG_SHARE", "1");
+        }
+    }
+    let got = rows(&e, sql);
+    if disabled {
+        unsafe {
+            std::env::remove_var("BURRMILL_DISABLE_SUM_AVG_SHARE");
+        }
+    }
+    got
+}
+
+#[test]
+fn sum_and_avg_sharing_matches_answers_with_sharing_disabled() {
+    let shared = rows_with_sum_avg_sharing(SUM_AND_AVG, false);
+    let baseline = rows_with_sum_avg_sharing(SUM_AND_AVG, true);
+    assert_eq!(shared, baseline, "sharing on must match baseline");
+    assert_eq!(shared.len(), 3);
+    for row in &shared {
+        assert_eq!(row.len(), 5);
+    }
+}
+
+#[test]
+fn sum_and_avg_on_the_same_column_share_one_accumulator_update() {
+    let t = tables();
+    let mut sums = [(0i128, 0i128, 0u64); 3];
+    for c in &t {
+        for i in 0..c.g.len() {
+            if c.flag[i] <= 5 {
+                let s = &mut sums[c.g[i] as usize];
+                s.0 += c.d[i];
+                s.1 += i128::from(c.x[i]);
+                s.2 += 1;
+            }
+        }
+    }
+    let (_tmp, e) = engine(&t);
+    assert!(fused(&e, SUM_AND_AVG));
+    let got = rows(&e, SUM_AND_AVG);
+    assert_eq!(got.len(), 3);
+    for (g, s) in sums.iter().enumerate() {
+        assert_eq!(got[g][0], g.to_string());
+        assert_eq!(got[g][1], s.0.to_string());
+        let avg_d: f64 = got[g][2].parse().unwrap();
+        assert!((avg_d - s.0 as f64 / s.2 as f64).abs() < 1e-6, "{got:?}");
+        assert_eq!(got[g][3], s.1.to_string());
+        let avg_x: f64 = got[g][4].parse().unwrap();
+        assert!((avg_x - s.1 as f64 / s.2 as f64).abs() < 1e-6, "{got:?}");
     }
 }
 

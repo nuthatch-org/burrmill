@@ -1,0 +1,1 @@
+- Grouped `checked_sum` and `checked_avg` on the same column share one wide accumulator update in fused partial aggregation (#433).
