@@ -397,8 +397,19 @@ impl AggregateUDFImpl for ExactDoubles {
     fn signature(&self) -> &Signature {
         self.inner.signature()
     }
+    /// An exact `sum` is typed as the checked rewrite will make it (#421), and `avg` of an exact
+    /// value is DOUBLE, as DuckDB's is and as the checked rewrite returns it. Typed from
+    /// DataFusion's own rules, coercion cast `avg(v) = max(v)` to DECIMAL(38,15) and kept the cast
+    /// when the average became DOUBLE, comparing the rounded decimal against the exact value.
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
-        self.inner.return_type(arg_types)
+        match arg_types {
+            [t] if self.avg() && super::checked::is_exact(t) => Ok(DataType::Float64),
+            [t] if !self.avg() => match super::checked::sum_type(t) {
+                Some(out) => Ok(out),
+                None => self.inner.return_type(arg_types),
+            },
+            _ => self.inner.return_type(arg_types),
+        }
     }
     fn is_nullable(&self) -> bool {
         self.inner.is_nullable()

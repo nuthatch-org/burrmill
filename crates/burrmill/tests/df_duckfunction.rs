@@ -260,3 +260,31 @@ fn list_concat_skips_null_lists_but_pipes_propagate_them() {
         vec![json!({"a":true,"b":true,"c":true,"d":"INTEGER[]","e":"INTEGER[]","f":"BIGINT[]"})]
     );
 }
+
+/// `list_concat` of lists that are all NULL in a row is an empty list, as DuckDB's is;
+/// DataFusion's is NULL. Untyped all-NULL calls stay NULL, and `||` still propagates NULL.
+#[test]
+fn list_concat_of_all_null_lists_is_empty() {
+    let e = Engine::open_empty().unwrap();
+    let got = rows(
+        &e,
+        "SELECT list_concat(NULL::INTEGER[], NULL::INTEGER[]) IS NULL AS a, \
+         len(list_concat(NULL::INTEGER[], NULL::INTEGER[])) AS b, \
+         len(list_concat(NULL::INTEGER[])) AS c, \
+         len(array_concat(NULL::VARCHAR[], NULL::VARCHAR[])) AS d, \
+         len(list_concat(NULL::INTEGER[], NULL)) AS e, \
+         list_concat(NULL, NULL) IS NULL AS f, \
+         list_concat([1]::INTEGER[], NULL::INTEGER[])::VARCHAR AS g, \
+         ([1]::INTEGER[] || NULL::INTEGER[]) IS NULL AS h",
+    );
+    assert_eq!(
+        got,
+        vec![json!({"a": false, "b": 0, "c": 0, "d": 0, "e": 0, "f": true, "g": "[1]", "h": true})]
+    );
+    let got = rows(
+        &e,
+        "SELECT count(*) AS n FROM (VALUES (NULL::INTEGER[], NULL::INTEGER[]), ([1], NULL)) \
+         t(a, b) WHERE list_concat(a, b) IS NULL",
+    );
+    assert_eq!(got, vec![json!({"n": 0})]);
+}
