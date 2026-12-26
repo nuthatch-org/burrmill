@@ -96,20 +96,38 @@ fn rows(e: &Engine, sql: &str) -> Vec<Vec<String>> {
     out
 }
 
+/// Queries shaped so `DistinctSplit` does not apply (FILTER on distinct and/or multiple
+/// distinct counts), exercising the partitioned grouped/scalar accumulators directly.
 const QUERIES: &[&str] = &[
-    "SELECT count(DISTINCT k) FROM t",
-    "SELECT g, count(DISTINCT k) AS n FROM t GROUP BY g ORDER BY g",
-    "SELECT g, count(DISTINCT s) AS n FROM t GROUP BY g ORDER BY g",
-    "SELECT count(DISTINCT k) FILTER (WHERE g % 2 = 0), count(*) FROM t",
+    "SELECT count(DISTINCT k) FILTER (WHERE k IS NOT NULL), count(*) FROM t",
+    "SELECT g, count(DISTINCT k) FILTER (WHERE k > -50), count(*) AS c FROM t GROUP BY g ORDER BY g",
+    "SELECT g, count(DISTINCT s) FILTER (WHERE s IS NOT NULL), count(*) AS c FROM t GROUP BY g ORDER BY g",
+    "SELECT count(DISTINCT k) FILTER (WHERE g % 2 = 0), count(DISTINCT s) FILTER (WHERE s IS NOT NULL AND s <> '') FROM t",
 ];
+
+fn plan(e: &Engine, sql: &str) -> String {
+    let batches = e.sql(&format!("EXPLAIN {sql}")).expect(sql);
+    arrow::util::pretty::pretty_format_batches(&batches)
+        .unwrap()
+        .to_string()
+}
+
+fn assert_partitioned_distinct_path(e: &Engine, sql: &str) {
+    let p = plan(e, sql);
+    assert!(
+        !p.contains("__distinct"),
+        "DistinctSplit should not apply for partitioned distinct differential:\n{p}"
+    );
+}
 
 /// Hand timing for the brief: cold single query, debug profile; treat as relative only.
 #[test]
 fn microbench_grouped_count_distinct() {
     let tmp = tempfile::tempdir().unwrap();
     let file = build_file(tmp.path());
-    let sql =
-        "SELECT g, count(DISTINCT k) AS n, count(DISTINCT s) AS t FROM t GROUP BY g ORDER BY g";
+    let sql = "SELECT g, count(DISTINCT k) FILTER (WHERE k IS NOT NULL) AS n, \
+               count(DISTINCT s) FILTER (WHERE s IS NOT NULL) AS t, count(*) AS c \
+               FROM t GROUP BY g ORDER BY g";
     for (name, on) in [("stock", false), ("partitioned", true)] {
         let e = engine(8, file.clone(), on);
         let start = std::time::Instant::now();
@@ -131,6 +149,7 @@ fn partitioned_distinct_matches_stock_accumulator() {
         let stock = engine(threads, file.clone(), false);
         let part = engine(threads, file.clone(), true);
         for sql in QUERIES {
+            assert_partitioned_distinct_path(&part, sql);
             assert_eq!(
                 rows(&stock, sql),
                 rows(&part, sql),

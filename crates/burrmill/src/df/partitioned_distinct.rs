@@ -348,6 +348,23 @@ where
             self.counts[group] += 1;
         }
     }
+    fn insert_without_count(&mut self, group: usize, value: T::Native) {
+        let p = partition_of_hash(hash_usize_group_value(group, &value));
+        self.parts[p].insert((group, value));
+    }
+    fn retain_after_first(&mut self, n: usize) {
+        let mut retained = Vec::new();
+        for part in &mut self.parts {
+            for (g, v) in part.drain() {
+                if g >= n {
+                    retained.push((g - n, v));
+                }
+            }
+        }
+        for (g, v) in retained {
+            self.insert_without_count(g, v);
+        }
+    }
     fn drain_emit(&mut self, emit_to: EmitTo) {
         match emit_to {
             EmitTo::All => {
@@ -355,17 +372,7 @@ where
                     part.clear();
                 }
             }
-            EmitTo::First(n) => {
-                for part in &mut self.parts {
-                    let mut keep = HashSet::default();
-                    for (g, v) in part.drain() {
-                        if g >= n {
-                            keep.insert((g - n, v));
-                        }
-                    }
-                    *part = keep;
-                }
-            }
+            EmitTo::First(n) => self.retain_after_first(n),
         }
     }
 }
@@ -422,18 +429,20 @@ where
             }
             self.counts.clear();
         } else {
+            let mut retained = Vec::new();
             for part in &mut self.parts {
-                let mut keep = HashSet::default();
                 for (group_idx, value) in part.drain() {
                     if group_idx < num_emitted {
                         let pos = cursors[group_idx] as usize;
                         all_values[pos] = value;
                         cursors[group_idx] += 1;
                     } else {
-                        keep.insert((group_idx - num_emitted, value));
+                        retained.push((group_idx - num_emitted, value));
                     }
                 }
-                *part = keep;
+            }
+            for (g, v) in retained {
+                self.insert_without_count(g, v);
             }
             let _ = emit_to.take_needed(&mut self.counts);
         }
@@ -720,9 +729,33 @@ impl GroupedBytesPartitioned {
             self.counts[group] += 1;
         }
     }
+    fn insert_without_count(&mut self, group: usize, bytes: &[u8]) {
+        let h = hash_usize_group_value(group, &bytes);
+        let p = partition_of_hash(h);
+        self.parts[p].insert(h, group, bytes);
+    }
+    fn retain_after_first(&mut self, n: usize) {
+        let mut retained = Vec::new();
+        for part in &mut self.parts {
+            for entry in part.table.iter() {
+                let entry = *entry;
+                let g = entry.group as usize;
+                let v = part.arena[entry.off as usize..entry.off as usize + entry.len as usize]
+                    .to_vec();
+                if g >= n {
+                    retained.push((g - n, v));
+                }
+            }
+            part.table.clear();
+            part.arena.clear();
+        }
+        for (g, v) in retained {
+            self.insert_without_count(g, &v);
+        }
+    }
     fn take_rows(&mut self, num_emitted: usize, shift: usize) -> Vec<(usize, Vec<u8>)> {
         let mut rows = Vec::new();
-        let mut retain = Vec::new();
+        let mut retained = Vec::new();
         for part in &mut self.parts {
             for entry in part.table.iter() {
                 let entry = *entry;
@@ -732,14 +765,14 @@ impl GroupedBytesPartitioned {
                 if g < num_emitted {
                     rows.push((g, v));
                 } else {
-                    retain.push((g - shift, v));
+                    retained.push((g - shift, v));
                 }
             }
             part.table.clear();
             part.arena.clear();
         }
-        for (g, v) in retain {
-            self.note(g, &v);
+        for (g, v) in retained {
+            self.insert_without_count(g, &v);
         }
         rows
     }
@@ -792,11 +825,14 @@ impl GroupsAccumulator for GroupedBytesPartitioned {
     }
     fn evaluate(&mut self, emit_to: EmitTo) -> Result<ArrayRef> {
         let counts = emit_to.take_needed(&mut self.counts);
-        if matches!(emit_to, EmitTo::All) {
-            for part in &mut self.parts {
-                part.table.clear();
-                part.arena.clear();
+        match emit_to {
+            EmitTo::All => {
+                for part in &mut self.parts {
+                    part.table.clear();
+                    part.arena.clear();
+                }
             }
+            EmitTo::First(n) => self.retain_after_first(n),
         }
         Ok(Arc::new(Int64Array::from(counts)))
     }
@@ -973,7 +1009,109 @@ impl GroupsAccumulator for GroupedBytesPartitioned {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arrow::array::StringArray;
     use arrow::datatypes::Int32Type;
+
+    fn i64_values(a: &ArrayRef) -> Vec<i64> {
+        a.as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap()
+            .values()
+            .to_vec()
+    }
+
+    fn assert_i64_eq(got: &ArrayRef, expect: &[i64]) {
+        assert_eq!(i64_values(got), expect);
+    }
+
+    #[test]
+    fn primitive_grouped_emit_first_matches_stock() -> Result<()> {
+        let values = Arc::new(arrow::array::Int32Array::from(vec![
+            1, 2, 3, 1, 1, 2, 1, 2, 3,
+        ])) as ArrayRef;
+        let group_indices = vec![0usize, 0, 0, 1, 2, 2, 3, 3, 3];
+
+        let mut part = GroupedPrimitivePartitioned::<Int32Type>::new();
+        let mut stock = PrimitiveDistinctCountGroupsAccumulator::<Int32Type>::new();
+        part.update_batch(std::slice::from_ref(&values), &group_indices, None, 4)?;
+        stock.update_batch(std::slice::from_ref(&values), &group_indices, None, 4)?;
+
+        let first_part = part.evaluate(EmitTo::First(2))?;
+        let first_stock = stock.evaluate(EmitTo::First(2))?;
+        assert_i64_eq(&first_part, &i64_values(&first_stock));
+
+        let tail_values = Arc::new(arrow::array::Int32Array::from(vec![3, 2, 7])) as ArrayRef;
+        let tail_groups = vec![0usize, 1, 1];
+        part.update_batch(std::slice::from_ref(&tail_values), &tail_groups, None, 2)?;
+        stock.update_batch(std::slice::from_ref(&tail_values), &tail_groups, None, 2)?;
+
+        let rest_part = part.evaluate(EmitTo::All)?;
+        let rest_stock = stock.evaluate(EmitTo::All)?;
+        assert_i64_eq(&rest_part, &i64_values(&rest_stock));
+
+        part.update_batch(std::slice::from_ref(&values), &group_indices, None, 4)?;
+        stock.update_batch(std::slice::from_ref(&values), &group_indices, None, 4)?;
+        let state_part = part.state(EmitTo::First(2))?;
+        let state_stock = stock.state(EmitTo::First(2))?;
+        assert_eq!(state_part[0].len(), state_stock[0].len());
+
+        part.merge_batch(&state_stock, &[0, 1], 2)?;
+        stock.merge_batch(&state_stock, &[0, 1], 2)?;
+        assert_i64_eq(
+            &part.evaluate(EmitTo::All)?,
+            &i64_values(&stock.evaluate(EmitTo::All)?),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bytes_grouped_emit_first_matches_stock_via_int_strings() -> Result<()> {
+        let values = Arc::new(StringArray::from(vec![
+            "1", "2", "3", "1", "1", "2", "1", "2", "3",
+        ])) as ArrayRef;
+        let group_indices = vec![0usize, 0, 0, 1, 2, 2, 3, 3, 3];
+
+        let mut bytes = GroupedBytesPartitioned::new(BytesKind::Utf8);
+        let mut stock = PrimitiveDistinctCountGroupsAccumulator::<Int32Type>::new();
+        let int_values = Arc::new(arrow::array::Int32Array::from(vec![
+            1, 2, 3, 1, 1, 2, 1, 2, 3,
+        ])) as ArrayRef;
+
+        bytes.update_batch(std::slice::from_ref(&values), &group_indices, None, 4)?;
+        stock.update_batch(std::slice::from_ref(&int_values), &group_indices, None, 4)?;
+
+        assert_i64_eq(
+            &bytes.evaluate(EmitTo::First(2))?,
+            &i64_values(&stock.evaluate(EmitTo::First(2))?),
+        );
+
+        let tail_str = Arc::new(StringArray::from(vec!["3", "2", "7"])) as ArrayRef;
+        let tail_int = Arc::new(arrow::array::Int32Array::from(vec![3, 2, 7])) as ArrayRef;
+        let tail_groups = vec![0usize, 1, 1];
+        bytes.update_batch(std::slice::from_ref(&tail_str), &tail_groups, None, 2)?;
+        stock.update_batch(std::slice::from_ref(&tail_int), &tail_groups, None, 2)?;
+        assert_i64_eq(
+            &bytes.evaluate(EmitTo::All)?,
+            &i64_values(&stock.evaluate(EmitTo::All)?),
+        );
+
+        let mut bytes_merge = GroupedBytesPartitioned::new(BytesKind::Utf8);
+        let mut stock_merge = PrimitiveDistinctCountGroupsAccumulator::<Int32Type>::new();
+        bytes_merge.update_batch(std::slice::from_ref(&values), &group_indices, None, 4)?;
+        stock_merge.update_batch(std::slice::from_ref(&int_values), &group_indices, None, 4)?;
+        let state_bytes = bytes_merge.state(EmitTo::First(2))?;
+        let state_stock = stock_merge.state(EmitTo::First(2))?;
+
+        let mut bytes_tail = GroupedBytesPartitioned::new(BytesKind::Utf8);
+        let mut stock_tail = PrimitiveDistinctCountGroupsAccumulator::<Int32Type>::new();
+        bytes_tail.merge_batch(&state_bytes, &[0, 1], 2)?;
+        stock_tail.merge_batch(&state_stock, &[0, 1], 2)?;
+        assert_i64_eq(
+            &bytes_tail.evaluate(EmitTo::All)?,
+            &i64_values(&stock_tail.evaluate(EmitTo::All)?),
+        );
+        Ok(())
+    }
 
     #[test]
     fn primitive_grouped_matches_stock_accumulator() -> Result<()> {
