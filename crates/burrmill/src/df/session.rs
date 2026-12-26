@@ -824,6 +824,10 @@ impl MiniSession {
                     .map(|r| match r.name() {
                         "eliminate_group_by_constant" => {
                             Arc::new(super::literalkeys::LiteralGroupKeys)
+                                as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
+                        }
+                        "rewrite_set_comparison" => {
+                            super::setcomparison::SetComparisonNames::around(super::gate::gated(r))
                         }
                         _ => super::gate::gated(r),
                     })
