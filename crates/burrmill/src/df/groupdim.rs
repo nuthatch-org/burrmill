@@ -273,11 +273,10 @@ fn pull(outer: &Aggregate, config: &dyn OptimizerConfig) -> Result<Option<Logica
     let partial = pin_partial_key(partial)?;
     let mut plan = mark(partial, config)?;
     plan = attach_dims(&forest, &facts, &dims, &fact_key, plan)?;
-    let final_aggr = final_aggrs(outer, &partial_map)?;
-    let rewritten = Aggregate::try_new(Arc::new(plan), outer.group_expr.clone(), final_aggr)?;
-    if rewritten.schema.fields().len() != outer.schema.fields().len()
+    let rewritten = finalize_outer(outer, plan, &partial_map)?;
+    if rewritten.schema().fields().len() != outer.schema.fields().len()
         || !rewritten
-            .schema
+            .schema()
             .iter()
             .zip(outer.schema.iter())
             .all(|((qa, a), (qb, b))| {
@@ -286,7 +285,42 @@ fn pull(outer: &Aggregate, config: &dyn OptimizerConfig) -> Result<Option<Logica
     {
         return Ok(None);
     }
-    Ok(Some(LogicalPlan::Aggregate(rewritten)))
+    Ok(Some(rewritten))
+}
+
+/// After partial aggregation by the fact key, each surviving row maps to one output group, so a
+/// wide-key final hash aggregate only re-hashes strings. Project partial outputs instead; averages
+/// still need a compensating aggregate today.
+fn finalize_outer(
+    outer: &Aggregate,
+    input: LogicalPlan,
+    partial_map: &HashMap<usize, PartialCol>,
+) -> Result<LogicalPlan> {
+    if partial_map
+        .values()
+        .any(|p| matches!(p.kind, PartialKind::Avg))
+    {
+        let final_aggr = final_aggrs(outer, partial_map)?;
+        return Ok(LogicalPlan::Aggregate(Aggregate::try_new(
+            Arc::new(input),
+            outer.group_expr.clone(),
+            final_aggr,
+        )?));
+    }
+    let mut exprs = outer.group_expr.clone();
+    for (i, _) in outer.aggr_expr.iter().enumerate() {
+        let name = outer
+            .schema
+            .field(outer.group_expr.len() + i)
+            .name()
+            .clone();
+        let col = &partial_map[&i].out;
+        exprs.push(Expr::Column(col.clone()).alias(name));
+    }
+    Ok(LogicalPlan::Projection(Projection::try_new(
+        exprs,
+        Arc::new(input),
+    )?))
 }
 
 /// Keep the fact boundary column and partial aggregate outputs under fixed names.
