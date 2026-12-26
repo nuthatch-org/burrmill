@@ -1,0 +1,1 @@
+- Keep decimal payloads with up to 18 digits at 64 bits through Parquet dictionary filters and restore their original width for the surviving rows (#433).

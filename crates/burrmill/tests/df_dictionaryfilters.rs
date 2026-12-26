@@ -168,3 +168,53 @@ fn a_filter_that_only_compares_the_column_reads_it_as_a_dictionary() {
     );
     assert!(!read.contains("dictionary("), "{read}");
 }
+
+#[test]
+fn dictionary_filter_restores_decimal_payloads() {
+    use arrow::array::Decimal128Array;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = engine(dir.path());
+    let values = [Some(-999_999_999_999_999_i128), None, Some(123), Some(42)];
+    let prices = Decimal128Array::from_iter(values)
+        .with_precision_and_scale(15, 2)
+        .unwrap();
+    let batch = RecordBatch::try_from_iter(vec![
+        (
+            "flag",
+            Arc::new(StringArray::from(vec!["R", "R", "N", "R"])) as arrow::array::ArrayRef,
+        ),
+        ("price", Arc::new(prices)),
+        ("id", Arc::new(Int64Array::from(vec![1, 2, 3, 4]))),
+    ])
+    .unwrap();
+    let path = dir.path().join("prices.parquet");
+    let mut writer = parquet::arrow::ArrowWriter::try_new(
+        std::fs::File::create(&path).unwrap(),
+        batch.schema(),
+        None,
+    )
+    .unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let len = std::fs::metadata(&path).unwrap().len();
+    e.register_facts("prices", &[], vec![(path, len)], &[], (None, None))
+        .unwrap();
+    let sql = "SELECT price FROM prices WHERE flag = 'R' ORDER BY id";
+    let explain = plan(&e, sql);
+    assert!(explain.contains("dictionary(flag@"), "{explain}");
+    assert!(explain.contains("CAST(price@"), "{explain}");
+    let batches = e.sql(sql).unwrap();
+    let mut actual = Vec::new();
+    for b in batches {
+        assert_eq!(b.column(0).data_type(), &DataType::Decimal128(15, 2));
+        actual.extend(
+            b.column(0)
+                .as_any()
+                .downcast_ref::<Decimal128Array>()
+                .unwrap()
+                .iter(),
+        );
+    }
+    assert_eq!(actual, [values[0], None, values[3]]);
+}
