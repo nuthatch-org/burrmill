@@ -472,6 +472,24 @@ impl MiniSession {
             // Set under every budget; only a repartition that spills reads it.
             config.options_mut().execution.max_spill_file_size_bytes =
                 datafusion_common::config::ConfigNonZeroUsize::try_new(1).expect("one");
+            // Under a budget, a partial aggregate on keys that barely repeat holds a second copy of
+            // the groups: the partial table and the final table after the exchange. DataFusion
+            // probes the ratio after 100,000 rows and skips partial aggregation above 0.8; at 0.2
+            // a high-cardinality group-by streams its rows to the final aggregate instead of
+            // holding both tables, which halves its group memory (ClickBench Q18 needs 4 GiB at
+            // the default; see docs/bench/clickbench-memory-q18.md).
+            config
+                .options_mut()
+                .execution
+                .skip_partial_aggregation_probe_ratio_threshold = 0.2;
+            // Each Utf8View group key is a 16-byte view where an offset is 4 bytes: at 24
+            // million groups that is 288 MB of the pool. Read strings as offsets under a budget,
+            // where the pool charges for them.
+            config
+                .options_mut()
+                .execution
+                .parquet
+                .schema_force_view_types = false;
             // A projection is not a pool consumer, so a batch exists whole before the caller
             // caps the answer (#1650). 8,192 is DataFusion's own batch; 2,048 was DuckDB's
             // vector and is no longer the aim. A scan cuts its own batch below this to fit the
