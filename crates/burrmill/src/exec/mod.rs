@@ -3,6 +3,8 @@
 pub mod agg;
 pub mod checked;
 pub mod signed_fold;
+pub mod substring;
 
 pub use checked::{CheckedSumI128, checked_add, checked_neg};
+pub use substring::contains_bytes;
 pub use signed_fold::{CancelToken, FoldMetrics, Seam, SignedFoldExec, to_record_batch};

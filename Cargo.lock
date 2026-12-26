@@ -795,6 +795,7 @@ dependencies = [
  "itertools 0.15.0",
  "libc",
  "log",
+ "memchr",
  "object_store",
  "parquet",
  "proptest",

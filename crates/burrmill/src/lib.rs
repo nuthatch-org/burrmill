@@ -82,7 +82,7 @@ pub use df::{
     Budget, Engine, EngineBuilder, Param, QueryMetrics, Receipt, SharedPool, Stop, engine_version,
 };
 pub use exec::agg::Rows;
-pub use exec::{CancelToken, FoldMetrics};
+pub use exec::{CancelToken, FoldMetrics, contains_bytes};
 pub use gate::Gate;
 pub use limits::Limits;
 pub use plan::{Plan, SignedFold};

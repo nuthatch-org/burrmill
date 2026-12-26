@@ -116,6 +116,7 @@ mod smallinputs;
 mod spillingjoins;
 mod staticfilters;
 mod strict;
+mod substringprefilter;
 mod tables;
 mod temporal;
 mod textfiles;

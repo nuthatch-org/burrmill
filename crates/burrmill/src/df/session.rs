@@ -579,6 +579,7 @@ impl MiniSession {
         }
         let to_json = super::tojson::ToJson::udf();
         scalar.insert(to_json.name().to_string(), to_json);
+        super::substringprefilter::register_udf(&mut scalar);
         for f in datafusion_functions_nested::all_default_nested_functions() {
             let f = match f.name() {
                 "array_prepend" => super::lists::ElementAndList::udf(f, true),
@@ -763,6 +764,7 @@ impl MiniSession {
                     Arc::new(super::distinctrows::DistinctRows::default()),
                     Arc::new(super::distinct::DistinctSplit),
                     Arc::new(super::fastcast::FastTextCasts),
+                    Arc::new(super::substringprefilter::SubstringPrefilter),
                     // After every rule that rewrites a subquery from outside it, as the checked
                     // sums trace a value to its cast; the rest then see each shared one once.
                     Arc::new(super::sharing::ShareRepeats),

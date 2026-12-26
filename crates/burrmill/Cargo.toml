@@ -69,6 +69,7 @@ arrow.workspace = true
 parquet.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true
+memchr = "2.8"
 rayon.workspace = true
 # `visitor` for `inspect`, the AST walk that answers what a statement reaches (roadmap 6.7).
 sqlparser = { workspace = true, features = ["visitor"] }
