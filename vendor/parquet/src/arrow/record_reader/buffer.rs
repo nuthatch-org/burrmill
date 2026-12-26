@@ -19,7 +19,28 @@ use arrow_buffer::bit_util::get_bit;
 
 use crate::arrow::buffer::bit_util::iter_set_bits_rev;
 use crate::errors::Result;
-use crate::util::uninit_vec::extend_uninit;
+
+fn valid_mask_len_bits(valid_mask: &[u8]) -> usize {
+    valid_mask.len().saturating_mul(8)
+}
+
+fn level_valid_bit(valid_mask: &[u8], index: usize, end: usize) -> Result<bool> {
+    if index >= end {
+        return Err(general_err!(
+            "corrupt level data: valid_mask index {} is out of range (end={})",
+            index,
+            end
+        ));
+    }
+    if index >= valid_mask_len_bits(valid_mask) {
+        return Err(general_err!(
+            "corrupt level data: valid_mask too short for {} level slots (have {} bits)",
+            end,
+            valid_mask_len_bits(valid_mask)
+        ));
+    }
+    Ok(get_bit(valid_mask, index))
+}
 
 /// A buffer that supports padding with nulls
 pub trait ValuesBuffer {
@@ -74,15 +95,31 @@ impl<T: Copy + Default> ValuesBuffer for Vec<T> {
         valid_mask: &[u8],
     ) -> Result<()> {
         let end = read_offset + levels_read;
-        self.reserve(end.saturating_sub(self.len()));
-        debug_assert!(self.len() >= read_offset + values_read);
-        // SAFETY: shuffle only reads initialized value slots, then null slots are default-filled.
-        unsafe {
-            extend_uninit(self, end.saturating_sub(self.len()));
+        if end > valid_mask_len_bits(valid_mask) {
+            return Err(general_err!(
+                "corrupt level data: valid_mask too short for {} level slots (have {} bits)",
+                end,
+                valid_mask_len_bits(valid_mask)
+            ));
         }
+        if self.len() < read_offset + values_read {
+            return Err(general_err!(
+                "corrupt level data: value buffer shorter than values_read"
+            ));
+        }
+
+        self.reserve(end.saturating_sub(self.len()));
+        self.resize(end, T::default());
 
         let values_range = read_offset..read_offset + values_read;
         for (value_pos, level_pos) in values_range.rev().zip(iter_set_bits_rev(valid_mask)) {
+            if level_pos >= end {
+                return Err(general_err!(
+                    "corrupt level data: level index {} is out of range (end={})",
+                    level_pos,
+                    end
+                ));
+            }
             debug_assert!(level_pos >= value_pos);
             if level_pos <= value_pos {
                 break;
@@ -91,10 +128,35 @@ impl<T: Copy + Default> ValuesBuffer for Vec<T> {
         }
 
         for i in read_offset..end {
-            if !get_bit(valid_mask, i) {
+            if !level_valid_bit(valid_mask, i, end)? {
                 self[i] = T::default();
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow_buffer::Buffer;
+
+    #[test]
+    fn pad_nulls_short_mask_returns_err() {
+        let mut values: Vec<i32> = vec![10, 20];
+        let mask: &[u8] = &[];
+        let err = values.pad_nulls(0, 2, 4, mask).unwrap_err();
+        assert!(
+            err.to_string().contains("valid_mask too short"),
+            "unexpected: {err}"
+        );
+    }
+
+    #[test]
+    fn pad_nulls_leaves_null_defaults() {
+        let mut values: Vec<i32> = vec![7];
+        let mask = Buffer::from_iter([true, false, true]);
+        values.pad_nulls(0, 1, 3, mask.as_slice()).unwrap();
+        assert_eq!(values, vec![7, 0, 7]);
     }
 }

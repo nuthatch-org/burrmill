@@ -231,13 +231,26 @@ mod snappy_codec {
                 None => decompress_len(input_buf)?,
             };
             let offset = output_buf.len();
-            // SAFETY: snappy writes exactly `len` bytes on success.
+            output_buf.reserve(len);
+            // SAFETY: u8 has no Drop; truncated back to `offset` on error.
             unsafe {
-                crate::util::uninit_vec::extend_uninit(output_buf, len);
+                crate::util::uninit_vec::extend_uninit_copy(output_buf, len);
             }
-            self.decoder
-                .decompress(input_buf, &mut output_buf[offset..])
-                .map_err(|e| e.into())
+            match self.decoder.decompress(input_buf, &mut output_buf[offset..]) {
+                Ok(written) if written == len => Ok(written),
+                Ok(written) => {
+                    output_buf.truncate(offset);
+                    Err(general_err!(
+                        "snappy decompressed size mismatch (expected {}, got {})",
+                        len,
+                        written
+                    ))
+                }
+                Err(e) => {
+                    output_buf.truncate(offset);
+                    Err(e.into())
+                }
+            }
         }
 
         fn compress(&mut self, input_buf: &[u8], output_buf: &mut Vec<u8>) -> Result<()> {
@@ -909,6 +922,43 @@ mod tests {
     fn test_codec_snappy() {
         test_codec_with_size(CodecType::SNAPPY);
         test_codec_without_size(CodecType::SNAPPY);
+    }
+
+    #[test]
+    fn snappy_decompress_error_does_not_extend_output_len() {
+        use super::snappy_codec::SnappyCodec;
+        use crate::compression::Codec;
+
+        let mut codec = SnappyCodec::new();
+        let mut out = vec![0xAA, 0xBB, 0xCC];
+        let len_before = out.len();
+        let err = codec
+            .decompress(&[0xFF, 0xFF, 0xFF, 0xFF], &mut out, Some(8))
+            .unwrap_err();
+        assert!(!err.to_string().is_empty());
+        assert_eq!(out.len(), len_before);
+        assert_eq!(&out[..], &[0xAA, 0xBB, 0xCC]);
+    }
+
+    #[test]
+    fn snappy_decompress_rejects_short_output() {
+        use super::snappy_codec::SnappyCodec;
+        use crate::compression::Codec;
+
+        let data = random_bytes(64);
+        let mut enc = SnappyCodec::new();
+        let mut compressed = Vec::new();
+        enc.compress(&data, &mut compressed).unwrap();
+
+        let mut codec = SnappyCodec::new();
+        let mut out = Vec::new();
+        let expected = data.len();
+        let written = codec
+            .decompress(&compressed, &mut out, Some(expected))
+            .expect("decompress");
+        assert_eq!(written, expected);
+        assert_eq!(out.len(), expected);
+        assert_eq!(out, data);
     }
 
     #[test]

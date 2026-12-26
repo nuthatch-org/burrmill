@@ -26,7 +26,7 @@ use crate::encodings::{
 use crate::errors::{ParquetError, Result};
 use crate::schema::types::ColumnDescPtr;
 use crate::util::bit_util::{BitReader, num_required_bits};
-use crate::util::uninit_vec::extend_uninit;
+use crate::util::uninit_vec::{DecodeIntoVec, decode_into_copy};
 
 /// Decodes level data
 pub trait ColumnLevelDecoder {
@@ -238,14 +238,7 @@ impl<T: DataType> ColumnValueDecoder for ColumnValueDecoderImpl<T> {
             .as_mut()
             .unwrap_or_else(|| panic!("decoder for encoding {encoding} should be set"));
 
-        let start = out.len();
-        // SAFETY: `get` writes every element it returns; truncate retains only those slots.
-        unsafe {
-            extend_uninit(out, num_values);
-        }
-        let read = current_decoder.get(&mut out[start..])?;
-        out.truncate(start + read);
-        Ok(read)
+        T::T::decode_into_vec(out, num_values, |slice| current_decoder.get(slice))
     }
 
     fn skip_values(&mut self, num_values: usize) -> Result<usize> {
@@ -328,12 +321,9 @@ impl DefinitionLevelDecoder for DefinitionLevelDecoderImpl {
         num_levels: usize,
     ) -> Result<(usize, usize)> {
         let start = out.len();
-        // SAFETY: `read` writes every level it returns; truncate retains only those slots.
-        unsafe {
-            extend_uninit(out, num_levels);
-        }
-        let levels_read = self.decoder.as_mut().unwrap().read(&mut out[start..])?;
-        out.truncate(start + levels_read);
+        let levels_read = decode_into_copy(out, num_levels, |slice| {
+            self.decoder.as_mut().unwrap().read(slice)
+        })?;
 
         let iter = out.iter().skip(start);
         let values_read = iter.filter(|x| **x == self.max_level).count();

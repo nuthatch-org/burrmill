@@ -703,6 +703,7 @@ pub(crate) mod private {
         + HeapSize
         + crate::encodings::decoding::private::GetDecoder
         + crate::file::statistics::private::MakeStatistics
+        + crate::util::uninit_vec::DecodeIntoVec
     {
         const PHYSICAL_TYPE: Type;
 

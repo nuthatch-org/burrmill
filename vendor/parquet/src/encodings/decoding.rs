@@ -32,6 +32,7 @@ use crate::encodings::decoding::byte_stream_split_decoder::{
 use crate::errors::{ParquetError, Result};
 use crate::schema::types::ColumnDescPtr;
 use crate::util::bit_util::{self, BitReader, FromBitpacked};
+use crate::util::uninit_vec::DecodeIntoVec;
 
 mod byte_stream_split_decoder;
 
@@ -372,14 +373,7 @@ impl<T: DataType> DictDecoder<T> {
     pub fn set_dict(&mut self, mut decoder: Box<dyn Decoder<T>>) -> Result<()> {
         let num_values = decoder.values_left();
         self.dictionary.clear();
-        // SAFETY: `get` writes returned entries; any tail is default-filled below.
-        unsafe {
-            crate::util::uninit_vec::extend_uninit(&mut self.dictionary, num_values);
-        }
-        let read = decoder.get(&mut self.dictionary)?;
-        if read < num_values {
-            self.dictionary[read..num_values].fill(T::T::default());
-        }
+        T::T::decode_into_vec(&mut self.dictionary, num_values, |buf| decoder.get(buf))?;
         self.has_dictionary = true;
         Ok(())
     }
