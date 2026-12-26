@@ -17,7 +17,7 @@ pub(crate) fn contains(haystack: &[u8], needle: &[u8]) -> Option<bool> {
             // SAFETY: SSE2 was detected before calling `contains_sse2`.
             return Some(unsafe { contains_sse2(haystack, needle) });
         }
-        return None;
+        None
     }
     #[cfg(target_arch = "aarch64")]
     {
