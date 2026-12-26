@@ -1,0 +1,1 @@
+- `GROUP BY x, x - 1` under an `ORDER BY ... LIMIT` groups by `x` alone and computes `x - 1` from the groups. ClickBench Q36 went from 626 to 426 ms median and 1,403 to 1,058 MiB peak at eight threads on an 18-core Mac (#433).
