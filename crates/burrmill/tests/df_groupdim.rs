@@ -1,7 +1,10 @@
 //! TPC-H Q10's shape: an aggregate by wide dimension columns over a join to facts grouped on the
 //! dimension key first (`df/groupdim.rs`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+/// `BURRMILL_DISABLE_GROUP_DIM` is process-wide; CI runs this test binary with many threads.
+static GROUP_DIM_LOCK: Mutex<()> = Mutex::new(());
 
 use arrow::array::{ArrayRef, Decimal128Array, Int64Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
@@ -197,7 +200,7 @@ fn answer(e: &Engine, sql: &str) -> Vec<String> {
 
 fn baseline(sql: &str, setup: impl FnOnce(&std::path::Path) -> Engine) -> Vec<String> {
     let tmp = tempfile::tempdir().unwrap();
-    // SAFETY: tests run single-threaded (`--test-threads=1` for this crate in CI).
+    // SAFETY: serialized through `GROUP_DIM_LOCK` so no other test reads the var.
     unsafe { std::env::set_var("BURRMILL_DISABLE_GROUP_DIM", "1") };
     let out = answer(&setup(tmp.path()), sql);
     unsafe { std::env::remove_var("BURRMILL_DISABLE_GROUP_DIM") };
@@ -244,7 +247,10 @@ fn assert_same_sql_with_cmp(
     let expected = baseline(sql, |d| build(d));
     let got = answer(&e, sql);
     assert_eq!(got.len(), expected.len(), "row count for {sql}");
-    assert!(same(&got, &expected), "answers for {sql}\nleft: {got:?}\nright: {expected:?}");
+    assert!(
+        same(&got, &expected),
+        "answers for {sql}\nleft: {got:?}\nright: {expected:?}"
+    );
     let p = plan(&e, sql);
     if p.contains("__group_dim") {
         assert!(
@@ -268,55 +274,70 @@ fn assert_rewrite_parity(sql: &str, build: &dyn Fn(&std::path::Path) -> Engine) 
     );
 }
 
+fn locked(test: impl FnOnce()) {
+    let _guard = GROUP_DIM_LOCK.lock().unwrap();
+    test();
+}
+
 #[test]
 fn q10_shaped_sum_matches_baseline_and_rewrites() {
-    assert_rewrite(Q10);
+    locked(|| assert_rewrite(Q10));
 }
 
 #[test]
 fn q10_shaped_min_matches_baseline() {
-    let sql = "SELECT c_name, min(l_price) FROM cust, ords, lines, nat \
-               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
-               GROUP BY c_name, c_k, c_nat, n_name, c_note ORDER BY 1";
-    assert_same_sql_with(sql, &engine);
+    locked(|| {
+        let sql = "SELECT c_name, min(l_price) FROM cust, ords, lines, nat \
+                   WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+                   GROUP BY c_name, c_k, c_nat, n_name, c_note ORDER BY 1";
+        assert_same_sql_with(sql, &engine);
+    });
 }
 
 #[test]
 fn q10_shaped_count_matches_baseline() {
-    let sql = "SELECT c_name, count(l_price) FROM cust, ords, lines, nat \
-               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
-               GROUP BY c_name, c_k, c_nat, n_name, c_note ORDER BY 1";
-    assert_same_sql_with(sql, &engine);
+    locked(|| {
+        let sql = "SELECT c_name, count(l_price) FROM cust, ords, lines, nat \
+                   WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+                   GROUP BY c_name, c_k, c_nat, n_name, c_note ORDER BY 1";
+        assert_same_sql_with(sql, &engine);
+    });
 }
 
 #[test]
 fn duplicate_nation_keys_on_q10_shape() {
-    let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
-               FROM cust, ords, lines, nat \
-               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
-               GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC";
-    let build = &|dir: &std::path::Path| q10_engine(dir, Some(Edge::DuplicateNation));
-    assert_same_multiset(sql, build);
-    let p = plan(&build(tempfile::tempdir().unwrap().path()), sql);
-    assert!(p.contains("__group_dim"), "expected rewrite: {p}");
-    assert!(!p.contains("Cross Join"), "must not cross join: {p}");
+    locked(|| {
+        let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
+                   FROM cust, ords, lines, nat \
+                   WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+                   GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC";
+        let build = &|dir: &std::path::Path| q10_engine(dir, Some(Edge::DuplicateNation));
+        assert_same_multiset(sql, build);
+        let p = plan(&build(tempfile::tempdir().unwrap().path()), sql);
+        assert!(p.contains("__group_dim"), "expected rewrite: {p}");
+        assert!(!p.contains("Cross Join"), "must not cross join: {p}");
+    });
 }
 
 #[test]
 fn null_customer_and_order_keys_on_q10_shape() {
-    let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
-               FROM cust, ords, lines, nat \
-               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
-               GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC, c_name";
-    assert_rewrite_parity(sql, &|dir| q10_engine(dir, Some(Edge::NullJoinKeys)));
+    locked(|| {
+        let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
+                   FROM cust, ords, lines, nat \
+                   WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+                   GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC, c_name";
+        assert_rewrite_parity(sql, &|dir| q10_engine(dir, Some(Edge::NullJoinKeys)));
+    });
 }
 
 #[test]
 fn filtered_customer_on_q10_shape() {
-    let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
-               FROM cust, ords, lines, nat \
-               WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
-               AND c_name <> 'Customer#000042' \
-               GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC, c_name, n_name";
-    assert_rewrite_parity(sql, &|dir| q10_engine(dir, Some(Edge::FilteredCustomer)));
+    locked(|| {
+        let sql = "SELECT c_name, c_k, n_name, CAST(sum(l_price) AS BIGINT) AS rev \
+                   FROM cust, ords, lines, nat \
+                   WHERE c_k = o_cust AND l_ord = o_k AND c_nat = n_k AND o_day >= 20 AND o_day < 80 AND l_flag = 'R' \
+                   AND c_name <> 'Customer#000042' \
+                   GROUP BY c_k, c_name, c_nat, n_name, c_note ORDER BY rev DESC, c_name, n_name";
+        assert_rewrite_parity(sql, &|dir| q10_engine(dir, Some(Edge::FilteredCustomer)));
+    });
 }
