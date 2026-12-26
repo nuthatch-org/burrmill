@@ -1,0 +1,1 @@
+- `burrmill q --out FILE` no longer destroys `FILE` when the write fails: the answer is written to a temporary file beside it and renamed over it once whole, keeping its permissions and any symlink to it; pipes, devices and `/dev/stdout` are written as before. (#343)

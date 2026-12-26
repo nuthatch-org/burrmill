@@ -25,6 +25,7 @@ use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, Engine, EngineBuilder, Receipt};
 
 mod http;
+mod out;
 mod shell;
 
 const USAGE: &str = "usage:
@@ -427,11 +428,9 @@ fn run(a: &Args) -> Result<(), String> {
         None => e.sql(&a.first).map_err(explain)?,
     };
     match &a.out {
-        Some(path) => {
-            let f = std::fs::File::create(path).map_err(|x| format!("{}: {x}", path.display()))?;
-            write(a.format, &batches, &mut std::io::BufWriter::new(f))
-                .map_err(|x| explain_write(&x, a.format))
-        }
+        Some(path) => out::write(path, |w| {
+            write(a.format, &batches, w).map_err(|x| explain_write(&x, a.format))
+        }),
         None => {
             let mut out = std::io::BufWriter::new(std::io::stdout());
             write(a.format, &batches, &mut out).map_err(|x| explain_write(&x, a.format))?;
