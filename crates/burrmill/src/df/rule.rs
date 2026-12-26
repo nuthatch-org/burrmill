@@ -44,6 +44,8 @@ const SAFE_SCALARS: &[&str] = &[
     "least",
     "character_length",
     "octet_length",
+    // `duckfns::Strlen`: a count of bytes.
+    "strlen",
     "bit_length",
     "strpos",
     "ascii",
