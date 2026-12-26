@@ -526,7 +526,7 @@ mod tests {
         let build = Build::new(0, Kind::Int);
         let mut keys = Keys::new();
         keys.insert(1);
-        build.ready.set(keys).ok().expect("empty once lock");
+        build.ready.set(keys).expect("empty once lock");
         let probe = build.probe(Arc::new(
             datafusion_physical_expr::expressions::Column::new("k", 0),
         ));
@@ -563,7 +563,7 @@ mod tests {
         let build = Build::new(0, Kind::Bytes);
         let mut keys = Keys::new_bytes();
         keys.insert_bytes(b"a");
-        build.ready.set(keys).ok().expect("empty once lock");
+        build.ready.set(keys).expect("empty once lock");
         let probe = build.probe(Arc::new(
             datafusion_physical_expr::expressions::Column::new("k", 0),
         ));
