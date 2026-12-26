@@ -1,0 +1,1 @@
+- Fix correlated `EXISTS` ignoring `OFFSET`, ungrouped-aggregate `EXISTS` dropping outer rows (including NULL keys and `HAVING`), and correlated `NOT IN` returning wrong rows when the correlation binds a NULL key (#435)
