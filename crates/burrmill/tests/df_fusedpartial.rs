@@ -281,7 +281,8 @@ fn string_group_keys_with_nulls_empty_long_and_dropped_groups_answer_the_filter_
                 _ => Some("F".to_string()),
             };
             // Group ("Z", "F") only appears on dropped rows.
-            let flag = if i % 50 == 7 { 10 } else { 1 };
+            let drop_row = f.as_deref() == Some("Z") || i % 50 == 7;
+            let flag = if drop_row { 10 } else { 1 };
             (f, s, i, flag)
         })
         .collect();
