@@ -670,6 +670,47 @@ fn refusals_say_what_to_do_instead() {
 }
 
 #[test]
+fn csv_round_trips_through_a_bare_parquet_filename() {
+    let t = tempfile::tempdir().unwrap();
+    let csv = b"id,name\n1,A\n2,B\n";
+    std::fs::write(t.path().join("i.csv"), csv).unwrap();
+    let query = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_burrmill"))
+            .current_dir(t.path())
+            .arg("q")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let export = query(&[
+        "SELECT * FROM i",
+        "i=i.csv",
+        "--format",
+        "parquet",
+        "--out",
+        "o.parquet",
+    ]);
+    assert!(
+        export.status.success(),
+        "{}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    for table in ["o=o.parquet", "o=./o.parquet"] {
+        let out = query(&["SELECT * FROM o ORDER BY id", table]);
+        assert!(
+            out.status.success(),
+            "{table}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, csv, "{table}");
+    }
+    let missing = query(&["SELECT * FROM o", "o=missing.parquet"]);
+    assert!(!missing.status.success());
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(err.contains("nothing at missing.parquet"), "{err}");
+}
+
+#[test]
 fn a_parquet_path_without_a_directory_part_opens() {
     let t = tempfile::tempdir().unwrap();
     write(&t.path().join("o.parquet"), 0, 3);
