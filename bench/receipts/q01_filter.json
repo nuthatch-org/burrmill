@@ -1,0 +1,186 @@
+{
+  "commit": "7d00fa9188343aae01ddadcf2414c3442b6c6706",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0",
+    "load_average_at_start": "3.52 4.97 8.36 2/1691 4052071"
+  },
+  "engine": {
+    "name": "burrmill",
+    "version": "burrmill 0.5.11, datafusion 55.3.0"
+  },
+  "rival": {
+    "name": "DuckDB",
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90"
+  },
+  "query_id": "q01_filter",
+  "sql": "SELECT count(*) AS n, CAST(sum(amount) AS BIGINT) AS total, min(amount) AS low, max(amount) AS high\nFROM events WHERE day BETWEEN 50 AND 249 AND amount > 1000",
+  "inputs": {
+    "corpus": "generated",
+    "sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c"
+  },
+  "answer_sha256": "5a99e534805c90e18007cc7687946244e72f2c1dbd1ffbb90eb3f0f0dc0a482a",
+  "method": {
+    "build": "release",
+    "runs": 10,
+    "threads": 8,
+    "cold": "a fresh process: wall time from spawn to exit, files in the page cache",
+    "warm": "repeats in one process after a first; DuckDB's .timer resolves 1 ms",
+    "counts": "one thread, less the same process stopped before the query; callgrind instructions, DHAT allocations",
+    "duckdb_heap": "DHAT sees malloc only, not what DuckDB takes from its statically linked jemalloc"
+  },
+  "burrmill": {
+    "cold": {
+      "runs_ms": [
+        16.101,
+        18.066,
+        16.979,
+        16.767,
+        15.748,
+        19.891,
+        16.427,
+        15.592,
+        36.446,
+        30.275
+      ],
+      "median_ms": 16.873,
+      "without_outliers": {
+        "label": "Without 2 Outliers",
+        "median_ms": 16.597,
+        "dropped": [
+          {
+            "run": 9,
+            "ms": 36.446,
+            "why": "above Q3 + 1.5 IQR = 24.312 ms"
+          },
+          {
+            "run": 10,
+            "ms": 30.275,
+            "why": "above Q3 + 1.5 IQR = 24.312 ms"
+          }
+        ]
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        3.499,
+        3.474,
+        3.469,
+        3.461,
+        3.772,
+        3.391,
+        3.322,
+        3.397,
+        3.217,
+        3.586
+      ],
+      "median_ms": 3.465,
+      "without_outliers": {
+        "label": "Without 2 Outliers",
+        "median_ms": 3.465,
+        "dropped": [
+          {
+            "run": 5,
+            "ms": 3.772,
+            "why": "above Q3 + 1.5 IQR = 3.643 ms"
+          },
+          {
+            "run": 9,
+            "ms": 3.217,
+            "why": "below Q1 - 1.5 IQR = 3.242 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 72654,
+    "instructions": 33272229,
+    "instruction_runs": [
+      33277540,
+      33272229,
+      33262251
+    ],
+    "heap": {
+      "allocations": 20375,
+      "allocated_bytes": 10373941,
+      "process_peak_bytes": 807579,
+      "gate_allocations": 20347,
+      "gate_peak_bytes": 618862
+    }
+  },
+  "duckdb": {
+    "cold": {
+      "runs_ms": [
+        59.468,
+        60.046,
+        62.65,
+        54.183,
+        57.454,
+        61.422,
+        46.445,
+        56.379,
+        56.389,
+        52.459
+      ],
+      "median_ms": 56.922,
+      "without_outliers": {
+        "label": "Without 1 Outliers",
+        "median_ms": 57.454,
+        "dropped": [
+          {
+            "run": 7,
+            "ms": 46.445,
+            "why": "below Q1 - 1.5 IQR = 46.979 ms"
+          }
+        ]
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        6.0,
+        3.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0
+      ],
+      "median_ms": 2.0,
+      "without_outliers": {
+        "label": "Without 2 Outliers",
+        "median_ms": 2.0,
+        "dropped": [
+          {
+            "run": 1,
+            "ms": 6.0,
+            "why": "above Q3 + 1.5 IQR = 2.000 ms"
+          },
+          {
+            "run": 2,
+            "ms": 3.0,
+            "why": "above Q3 + 1.5 IQR = 2.000 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 130072,
+    "instructions": 39386687,
+    "instruction_runs": [
+      39386687,
+      39384028,
+      39463249
+    ],
+    "heap": {
+      "allocations": 23149,
+      "allocated_bytes": 2428204,
+      "process_peak_bytes": 7363655
+    }
+  }
+}

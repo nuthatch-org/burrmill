@@ -19,6 +19,7 @@ members = [
     "crates/burrmill-arith",
     "crates/burrmill-bench",
     "crates/burrmill-cli",
+    "crates/burrmill-gate",
     "crates/burrmill-ingest",
     "crates/burrmill-size",
     "crates/burrmill-wasm",

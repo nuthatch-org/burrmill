@@ -1,7 +1,8 @@
 # yatr - https://github.com/cargopete/yatr
 #
 # One task per step of .github/workflows/ci.yml, which calls them by name; ci is every job but
-# demo, whose browser tests need wasm-bindgen, node and Playwright's chromium.
+# demo, whose browser tests need wasm-bindgen, node and Playwright's chromium, and cli-musl and
+# perf-gate, which need musl-gcc and valgrind.
 
 [env]
 CARGO_TERM_COLOR = "always"
@@ -192,6 +193,30 @@ run = [
 ]
 sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "vendor/**", "docs/bench/sqllogictest.sh", "docs/bench/sqllogictest-baseline.tsv", "docs/bench/sqllogictest-passes.tsv", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
+# #661. The gate counts instructions under valgrind, so it is not part of ci, as cli-musl is not;
+# gate-lint is, and holds the committed answers to the reference without it.
+[tasks.gate-lint]
+desc = "Clippy and tests on burrmill-gate, among them every fixed query's answer against bench/reference.json"
+run = [
+    "cargo clippy --locked -p burrmill-gate --all-targets -- -D warnings",
+    "cargo test --locked -p burrmill-gate",
+]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-gate/**", "bench/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+
+[tasks.perf-gate]
+desc = "Fail if a fixed query's instructions rise over 3% or its allocations rise over bench/baseline.json, or its answer is wrong (Linux, needs valgrind)"
+run = [
+    "cargo run --locked --release -p burrmill-gate -- check",
+    "if BURRMILL_GATE_INJECT=1 cargo run --locked --release -p burrmill-gate -- check --measured target/gate/injected.json; then echo 'a doubled statement passed the gate'; exit 1; else echo 'the gate failed the deliberate regression, as it must'; fi",
+]
+shell = true
+no_cache = true
+
+[tasks.receipts]
+desc = "Write bench/receipts against the pinned DuckDB CLI, `yatr run receipts -- --duckdb PATH [--corpus DIR]`"
+run = ["cargo run --locked --release -p burrmill-gate -- receipt"]
+no_cache = true
+
 [tasks.agents-check]
 desc = "Fail if the task table in AGENTS.md has drifted from this file"
 run = ["yatr agents --check"]
@@ -241,6 +266,6 @@ run = ["scripts/changelog-fold.sh"]
 no_cache = true
 
 [tasks.ci]
-desc = "Every CI job but demo"
-depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "dist-test", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
+desc = "Every CI job but demo, cli-musl and perf-gate"
+depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "dist-test", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest", "gate-lint"]
 run = []

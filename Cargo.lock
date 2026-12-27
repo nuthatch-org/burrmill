@@ -864,6 +864,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "burrmill-gate"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "arrow 59.3.3",
+ "burrmill",
+ "libc",
+ "parquet",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "burrmill-ingest"
 version = "0.0.1"
 dependencies = [

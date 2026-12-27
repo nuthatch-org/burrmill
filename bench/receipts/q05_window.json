@@ -1,0 +1,165 @@
+{
+  "commit": "7d00fa9188343aae01ddadcf2414c3442b6c6706",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0",
+    "load_average_at_start": "3.52 4.97 8.36 2/1691 4052071"
+  },
+  "engine": {
+    "name": "burrmill",
+    "version": "burrmill 0.5.11, datafusion 55.3.0"
+  },
+  "rival": {
+    "name": "DuckDB",
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90"
+  },
+  "query_id": "q05_window",
+  "sql": "SELECT account, id, running FROM (\n  SELECT account, id,\n         CAST(sum(amount) OVER (PARTITION BY account ORDER BY id) AS BIGINT) AS running\n  FROM events) t\nORDER BY running DESC, id LIMIT 50",
+  "inputs": {
+    "corpus": "generated",
+    "sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c"
+  },
+  "answer_sha256": "f7203c5699c1fcaa119aaa9f57a5f814ea94fb58325d0f376516670196ea57b9",
+  "method": {
+    "build": "release",
+    "runs": 10,
+    "threads": 8,
+    "cold": "a fresh process: wall time from spawn to exit, files in the page cache",
+    "warm": "repeats in one process after a first; DuckDB's .timer resolves 1 ms",
+    "counts": "one thread, less the same process stopped before the query; callgrind instructions, DHAT allocations",
+    "duckdb_heap": "DHAT sees malloc only, not what DuckDB takes from its statically linked jemalloc"
+  },
+  "burrmill": {
+    "cold": {
+      "runs_ms": [
+        159.853,
+        171.26,
+        171.465,
+        158.869,
+        190.047,
+        176.866,
+        170.17,
+        163.725,
+        165.293,
+        168.648
+      ],
+      "median_ms": 169.409,
+      "without_outliers": {
+        "label": "Without 1 Outliers",
+        "median_ms": 168.648,
+        "dropped": [
+          {
+            "run": 5,
+            "ms": 190.047,
+            "why": "above Q3 + 1.5 IQR = 182.359 ms"
+          }
+        ]
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        143.759,
+        146.01,
+        156.021,
+        144.686,
+        144.969,
+        143.745,
+        144.556,
+        154.8,
+        174.935,
+        155.861
+      ],
+      "median_ms": 145.49,
+      "without_outliers": {
+        "label": "Without 1 Outliers",
+        "median_ms": 144.969,
+        "dropped": [
+          {
+            "run": 9,
+            "ms": 174.935,
+            "why": "above Q3 + 1.5 IQR = 172.106 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 78070,
+    "instructions": 1215427296,
+    "instruction_runs": [
+      1215402947,
+      1215427296,
+      1215574707
+    ],
+    "heap": {
+      "allocations": 1590594,
+      "allocated_bytes": 277248067,
+      "process_peak_bytes": 6007851,
+      "gate_allocations": 1590566,
+      "gate_peak_bytes": 5819096
+    }
+  },
+  "duckdb": {
+    "cold": {
+      "runs_ms": [
+        67.766,
+        64.708,
+        66.904,
+        64.727,
+        66.622,
+        60.838,
+        69.253,
+        58.233,
+        57.261,
+        57.082
+      ],
+      "median_ms": 64.718,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 64.718,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        15.0,
+        17.0,
+        14.0,
+        14.0,
+        14.0,
+        13.0,
+        13.0,
+        12.0,
+        13.0,
+        14.0
+      ],
+      "median_ms": 14.0,
+      "without_outliers": {
+        "label": "Without 1 Outliers",
+        "median_ms": 14.0,
+        "dropped": [
+          {
+            "run": 2,
+            "ms": 17.0,
+            "why": "above Q3 + 1.5 IQR = 15.500 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 173668,
+    "instructions": 348451931,
+    "instruction_runs": [
+      348469397,
+      348451931,
+      348451459
+    ],
+    "heap": {
+      "allocations": 57106,
+      "allocated_bytes": 17765243,
+      "process_peak_bytes": 7357187
+    }
+  }
+}

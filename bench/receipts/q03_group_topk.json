@@ -1,0 +1,164 @@
+{
+  "commit": "7d00fa9188343aae01ddadcf2414c3442b6c6706",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0",
+    "load_average_at_start": "3.52 4.97 8.36 2/1691 4052071"
+  },
+  "engine": {
+    "name": "burrmill",
+    "version": "burrmill 0.5.11, datafusion 55.3.0"
+  },
+  "rival": {
+    "name": "DuckDB",
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90"
+  },
+  "query_id": "q03_group_topk",
+  "sql": "SELECT account, count(*) AS n, CAST(sum(amount) AS BIGINT) AS total\nFROM events GROUP BY account ORDER BY total DESC, account LIMIT 100",
+  "inputs": {
+    "corpus": "generated",
+    "sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c"
+  },
+  "answer_sha256": "7ae4934c466dbaa2708fda38f22a0a7711a38e489b8b6ad51ddcbd1362e542bb",
+  "method": {
+    "build": "release",
+    "runs": 10,
+    "threads": 8,
+    "cold": "a fresh process: wall time from spawn to exit, files in the page cache",
+    "warm": "repeats in one process after a first; DuckDB's .timer resolves 1 ms",
+    "counts": "one thread, less the same process stopped before the query; callgrind instructions, DHAT allocations",
+    "duckdb_heap": "DHAT sees malloc only, not what DuckDB takes from its statically linked jemalloc"
+  },
+  "burrmill": {
+    "cold": {
+      "runs_ms": [
+        33.444,
+        32.232,
+        33.403,
+        33.542,
+        31.621,
+        33.393,
+        34.639,
+        33.063,
+        29.283,
+        29.665
+      ],
+      "median_ms": 33.228,
+      "without_outliers": {
+        "label": "Without 1 Outliers",
+        "median_ms": 33.393,
+        "dropped": [
+          {
+            "run": 9,
+            "ms": 29.283,
+            "why": "below Q1 - 1.5 IQR = 29.283 ms"
+          }
+        ]
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        7.158,
+        6.975,
+        7.155,
+        6.924,
+        7.062,
+        6.798,
+        6.664,
+        6.509,
+        6.306,
+        6.324
+      ],
+      "median_ms": 6.861,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 6.861,
+        "dropped": []
+      }
+    },
+    "peak_rss_kib": 71276,
+    "instructions": 49168053,
+    "instruction_runs": [
+      49168473,
+      49167515,
+      49168053
+    ],
+    "heap": {
+      "allocations": 11292,
+      "allocated_bytes": 13746465,
+      "process_peak_bytes": 1403319,
+      "gate_allocations": 11264,
+      "gate_peak_bytes": 1214617
+    }
+  },
+  "duckdb": {
+    "cold": {
+      "runs_ms": [
+        42.556,
+        54.812,
+        52.38,
+        52.788,
+        53.468,
+        47.876,
+        43.341,
+        39.867,
+        42.772,
+        55.827
+      ],
+      "median_ms": 50.128,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 50.128,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        5.0,
+        3.0,
+        3.0,
+        3.0,
+        3.0,
+        3.0,
+        4.0,
+        3.0,
+        3.0,
+        3.0
+      ],
+      "median_ms": 3.0,
+      "without_outliers": {
+        "label": "Without 2 Outliers",
+        "median_ms": 3.0,
+        "dropped": [
+          {
+            "run": 1,
+            "ms": 5.0,
+            "why": "above Q3 + 1.5 IQR = 3.000 ms"
+          },
+          {
+            "run": 7,
+            "ms": 4.0,
+            "why": "above Q3 + 1.5 IQR = 3.000 ms"
+          }
+        ]
+      }
+    },
+    "peak_rss_kib": 140028,
+    "instructions": 53992633,
+    "instruction_runs": [
+      53987295,
+      53992633,
+      53996860
+    ],
+    "heap": {
+      "allocations": 20088,
+      "allocated_bytes": 2464974,
+      "process_peak_bytes": 7353653
+    }
+  }
+}

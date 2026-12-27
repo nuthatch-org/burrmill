@@ -1,0 +1,21 @@
+[package]
+name = "burrmill-gate"
+version = "0.0.1"
+description = "The performance gate and the benchmark receipts in bench/ (#661)."
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Its own crate so the gate builds neither the bench's bundled DuckDB nor its umbrella DataFusion:
+# DuckDB is met only as the pinned CLI, and only to write references and receipts.
+[dependencies]
+burrmill = { path = "../burrmill", features = ["datafusion"] }
+arrow.workspace = true
+parquet.workspace = true
+anyhow = "1"
+libc = "0.2"
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"

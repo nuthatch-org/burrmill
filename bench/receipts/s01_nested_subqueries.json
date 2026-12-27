@@ -1,0 +1,147 @@
+{
+  "commit": "7d00fa9188343aae01ddadcf2414c3442b6c6706",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+    "logical_cpus": 8,
+    "memory_gib": 62,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.12.94+deb13-amd64",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "valgrind": "valgrind-3.24.0",
+    "load_average_at_start": "3.52 4.97 8.36 2/1691 4052071"
+  },
+  "engine": {
+    "name": "burrmill",
+    "version": "burrmill 0.5.11, datafusion 55.3.0"
+  },
+  "rival": {
+    "name": "DuckDB",
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90"
+  },
+  "query_id": "s01_nested_subqueries",
+  "sql": "SELECT count(*) AS n, CAST(sum(amount) AS BIGINT) AS total FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount + 1 AS amount, id FROM (\nSELECT account, amount, id FROM events\n) t0 WHERE (amount + 0) % 97 <> 0\n) t1 WHERE (amount + 1) % 97 <> 0\n) t2 WHERE (amount + 2) % 97 <> 0\n) t3 WHERE (amount + 3) % 97 <> 0\n) t4 WHERE (amount + 4) % 97 <> 0\n) t5 WHERE (amount + 5) % 97 <> 0\n) t6 WHERE (amount + 6) % 97 <> 0\n) t7 WHERE (amount + 7) % 97 <> 0\n) t8 WHERE (amount + 8) % 97 <> 0\n) t9 WHERE (amount + 9) % 97 <> 0\n) t10 WHERE (amount + 10) % 97 <> 0\n) t11 WHERE (amount + 11) % 97 <> 0\n) t12 WHERE (amount + 12) % 97 <> 0\n) t13 WHERE (amount + 13) % 97 <> 0\n) t14 WHERE (amount + 14) % 97 <> 0\n) t15 WHERE (amount + 15) % 97 <> 0\n) t16 WHERE (amount + 16) % 97 <> 0\n) t17 WHERE (amount + 17) % 97 <> 0\n) t18 WHERE (amount + 18) % 97 <> 0\n) t19 WHERE (amount + 19) % 97 <> 0\n) deepest",
+  "inputs": {
+    "corpus": "generated",
+    "sha256": "360ca716526756416f379959a53ed618e59b72b16addf98ca8d7189000d6c81c"
+  },
+  "answer_sha256": "d8fa5b459fea7cabac8b56b757258c54705796d48745ca11e65f8e7e0adc4272",
+  "method": {
+    "build": "release",
+    "runs": 10,
+    "threads": 8,
+    "cold": "a fresh process: wall time from spawn to exit, files in the page cache",
+    "warm": "repeats in one process after a first; DuckDB's .timer resolves 1 ms",
+    "counts": "one thread, less the same process stopped before the query; callgrind instructions, DHAT allocations",
+    "duckdb_heap": "DHAT sees malloc only, not what DuckDB takes from its statically linked jemalloc"
+  },
+  "burrmill": {
+    "cold": {
+      "runs_ms": [
+        124.211,
+        135.26,
+        112.481,
+        110.544,
+        107.934,
+        140.051,
+        157.61,
+        129.824,
+        169.769,
+        134.249
+      ],
+      "median_ms": 132.037,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 132.037,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        130.465,
+        134.914,
+        123.195,
+        125.195,
+        106.067,
+        112.488,
+        125.451,
+        102.208,
+        102.177,
+        101.601
+      ],
+      "median_ms": 117.842,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 117.842,
+        "dropped": []
+      }
+    },
+    "peak_rss_kib": 74452,
+    "instructions": 802038443,
+    "instruction_runs": [
+      802038443,
+      802072016,
+      801978849
+    ],
+    "heap": {
+      "allocations": 243385,
+      "allocated_bytes": 660451792,
+      "process_peak_bytes": 1789501,
+      "gate_allocations": 243357,
+      "gate_peak_bytes": 1599146
+    }
+  },
+  "duckdb": {
+    "cold": {
+      "runs_ms": [
+        48.961,
+        43.816,
+        47.396,
+        41.256,
+        43.711,
+        52.332,
+        53.88,
+        63.286,
+        59.817,
+        43.731
+      ],
+      "median_ms": 48.179,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 48.179,
+        "dropped": []
+      }
+    },
+    "warm": {
+      "runs_ms": [
+        8.0,
+        8.0,
+        7.0,
+        8.0,
+        8.0,
+        8.0,
+        10.0,
+        10.0,
+        10.0,
+        9.0
+      ],
+      "median_ms": 8.0,
+      "without_outliers": {
+        "label": "Without 0 Outliers",
+        "median_ms": 8.0,
+        "dropped": []
+      }
+    },
+    "peak_rss_kib": 130550,
+    "instructions": 285669005,
+    "instruction_runs": [
+      285669005,
+      285632023,
+      285677483
+    ],
+    "heap": {
+      "allocations": 55757,
+      "allocated_bytes": 5503497,
+      "process_peak_bytes": 7612404
+    }
+  }
+}
