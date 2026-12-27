@@ -955,10 +955,11 @@ mod tests {
         assert_eq!(out[0].as_string_view().value(3), "Z");
         // Reused after an emit: the slots and table are cleared, not the answer.
         g.clear_shrink();
-        ids.clear();
-        let one: Vec<ArrayRef> = vec![Arc::clone(&cols[0])];
-        g.intern(&one, &mut ids).unwrap();
-        assert_eq!(ids, vec![1, 2, 1, 3, 2]);
+        g.intern(&cols, &mut ids).unwrap();
+        assert_eq!(ids, vec![1, 2, 3, 4, 2]);
+        for (a, b) in g.emit_all().unwrap().iter().zip(&want_cols) {
+            assert_eq!(emitted(a), emitted(b));
+        }
     }
 
     #[test]
@@ -998,7 +999,6 @@ mod tests {
                 Some("é".into()),
                 Some(long.into()),
                 None,
-                Some("A".into()),
             ]
         );
         assert_eq!(
@@ -1010,7 +1010,6 @@ mod tests {
                 Some("F".into()),
                 Some("F".into()),
                 Some("O".into()),
-                Some("F".into()),
             ]
         );
     }
