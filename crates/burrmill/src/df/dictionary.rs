@@ -476,9 +476,10 @@ fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPla
             Some(_) => replace_children_if_necessary(Arc::clone(filter.input()), vec![scan])?,
             None => scan,
         };
-        return Ok(Transformed::yes(
-            Arc::clone(&p).with_new_children(vec![input])?,
-        ));
+        return Ok(Transformed::yes(replace_children_if_necessary(
+            Arc::clone(&p),
+            vec![input],
+        )?));
     }
     let columns = dictionary_columns(&schema, &conjuncts, &held, source.pushdown_filters());
     if columns.is_empty() {
