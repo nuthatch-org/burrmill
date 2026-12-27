@@ -27,6 +27,7 @@ use datafusion_physical_optimizer::ensure_requirements::enforce_sorting::{
     PlanWithCorrespondingCoalescePartitions, PlanWithCorrespondingSort, ensure_sorting,
     parallelize_sorts, replace_with_partial_sort,
 };
+use datafusion_physical_plan::sorts::sort::SortExec;
 use datafusion_physical_plan::{ExecutionPlan, ExecutionPlanProperties};
 
 #[derive(Debug, Default)]
@@ -53,7 +54,7 @@ impl PhysicalOptimizerRule for Requirements {
             // No merges, coalesces, repartitions or windows here. Without a sort to
             // move or an input order to satisfy, all five sorting walks are idle.
             if !plan.exists(|p| {
-                Ok(p.name() == "SortExec"
+                Ok(p.is::<SortExec>()
                     || p.required_input_ordering().iter().any(Option::is_some))
             })? {
                 #[cfg(debug_assertions)]
