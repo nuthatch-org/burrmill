@@ -168,3 +168,94 @@ fn a_filter_that_only_compares_the_column_reads_it_as_a_dictionary() {
     );
     assert!(!read.contains("dictionary("), "{read}");
 }
+
+#[test]
+fn primitive_dictionary_filters_match_plain_across_row_groups() {
+    use arrow::array::{Date32Array, Decimal128Array};
+    use parquet::file::properties::WriterProperties;
+
+    for dictionary in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("facts-{:064x}.parquet", 0));
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("k", DataType::Int64, true),
+            Field::new("d", DataType::Date32, true),
+            Field::new("price", DataType::Decimal128(12, 2), true),
+            Field::new("payload", DataType::Int64, false),
+        ]));
+        let props = WriterProperties::builder()
+            .set_dictionary_enabled(dictionary)
+            .build();
+        let mut writer = parquet::arrow::ArrowWriter::try_new(
+            std::fs::File::create(&path).unwrap(),
+            schema.clone(),
+            Some(props),
+        )
+        .unwrap();
+        for group in 0..2 {
+            let keys = [
+                Some(i64::MIN),
+                Some(7),
+                None,
+                Some(7),
+                Some(i64::MAX),
+                Some(7),
+            ];
+            let days = [Some(1), Some(1), Some(2), None, Some(3), Some(2)];
+            let prices = [
+                Some(-999999999999),
+                Some(500),
+                Some(501),
+                Some(500),
+                Some(999999999999),
+                None,
+            ];
+            let idx = |i: usize| (i + group) % keys.len();
+            let batch = RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(Int64Array::from_iter((0..600).map(|i| keys[idx(i)]))),
+                    Arc::new(Date32Array::from_iter((0..600).map(|i| days[idx(i)]))),
+                    Arc::new(
+                        Decimal128Array::from_iter((0..600).map(|i| prices[idx(i)]))
+                            .with_precision_and_scale(12, 2)
+                            .unwrap(),
+                    ),
+                    Arc::new(Int64Array::from_iter_values(
+                        (0..600).map(|i| idx(i) as i64),
+                    )),
+                ],
+            )
+            .unwrap();
+            writer.write(&batch).unwrap();
+            writer.flush().unwrap();
+        }
+        writer.close().unwrap();
+        let mut e = Engine::open_empty_budgeted(burrmill::Budget {
+            memory_bytes: 256 << 20,
+            threads: 1,
+            spill: None,
+        })
+        .unwrap();
+        let len = std::fs::metadata(&path).unwrap().len();
+        e.register_facts("facts", &[], vec![(path, len)], &[], (None, None))
+            .unwrap();
+        for (predicate, expected) in [
+            (
+                "k = 7 and d >= date '1970-01-02' and price = cast(5 as decimal(12,2))",
+                200,
+            ),
+            ("k is null or k = 9223372036854775807", 1200),
+            ("price is null", 1000),
+            ("d is null", 600),
+            ("price > cast(5 as decimal(12,2))", 1200),
+        ] {
+            let sql = format!("select sum(payload)::bigint as s from facts where {predicate}");
+            assert_eq!(
+                answer(&e, &sql),
+                vec![format!("{{\"s\":{expected}}}")],
+                "{sql}"
+            );
+        }
+    }
+}

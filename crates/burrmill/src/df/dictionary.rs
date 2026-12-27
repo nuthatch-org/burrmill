@@ -440,6 +440,47 @@ fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPla
         .as_ref()
         .map(split_conjunction)
         .unwrap_or_default();
+    // Keep the original predicate above the scan as the exact residual. The
+    // reader checks encoding statistics separately for each file.
+    if !source.pushdown_filters()
+        && !held.is_empty()
+        && held.iter().all(|expr| {
+            let columns = collect_columns(expr);
+            let Some(column) = columns.iter().next().filter(|_| columns.len() == 1) else {
+                return false;
+            };
+            let Ok(field) = schema.field_with_name(column.name()) else {
+                return false;
+            };
+            let ty = field.data_type();
+            matches!(
+                ty,
+                DataType::Int32 | DataType::Int64 | DataType::Date32 | DataType::Decimal128(_, _)
+            ) && per_entry(expr)
+                && !expr
+                    .exists(|node| {
+                        Ok(node
+                            .downcast_ref::<Literal>()
+                            .is_some_and(|lit| lit.value().data_type() != *ty))
+                    })
+                    .unwrap_or(true)
+                && reassign_expr_columns(Arc::clone(expr), &schema)
+                    .is_ok_and(|local| conjuncts.iter().any(|c| PartialEq::eq(*c, &local)))
+        })
+    {
+        let config = FileScanConfigBuilder::from(config.clone())
+            .with_source(Arc::new(source.clone().with_pushdown_filters(true)))
+            .build();
+        let scan: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(config);
+        let input = match wrapper {
+            Some(_) => replace_children_if_necessary(Arc::clone(filter.input()), vec![scan])?,
+            None => scan,
+        };
+        return Ok(Transformed::yes(replace_children_if_necessary(
+            Arc::clone(&p),
+            vec![input],
+        )?));
+    }
     let columns = dictionary_columns(&schema, &conjuncts, &held, source.pushdown_filters());
     if columns.is_empty() {
         return no(p);
