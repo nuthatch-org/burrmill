@@ -628,14 +628,10 @@ fn report(args: &[String]) -> i32 {
 
 /// A skip's reason, without the record-specific part, for the doc's breakdown.
 fn reason(detail: &str) -> String {
-    let d = detail.strip_prefix("after ").unwrap_or(detail);
-    let d = d.split(':').next().unwrap_or(d);
-    let words: Vec<&str> = d.split_whitespace().take(4).collect();
-    if detail.starts_with("after ") {
-        format!("after {}", words.join(" "))
-    } else {
-        words.join(" ")
-    }
+    detail
+        .split_once(':')
+        .map_or(detail, |(reason, _)| reason)
+        .to_string()
 }
 
 fn write_doc(
@@ -729,6 +725,8 @@ fn write_doc(
          failed setup write, a write the engine is handed inside a query (`INSERT ... RETURNING`, a DML\n\
          CTE), `EXPLAIN ANALYZE`, and a write on a named connection, so no answer is compared against\n\
          state DuckDB never had.\n\
+         An initial `load {TEST_DIR}/filename` followed by `CREATE TABLE` uses the file's empty\n\
+         private database. Reloads, external paths and storage options still stop execution.\n\
          Each file runs in its own process on one thread, each statement under a 30-second deadline.\n\n",
     );
     s.push_str("## Per directory\n\n| directory | pass | refused | wrong | error | skipped | pass of run |\n|---|---:|---:|---:|---:|---:|---:|\n");
@@ -750,7 +748,7 @@ fn write_doc(
     }
     let mut reasons: Vec<(String, u64)> = reasons.into_iter().collect();
     reasons.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    s.push_str("\n## Why records were skipped\n\nThe 25 commonest reasons.\n\n| reason | records |\n|---|---:|\n");
+    s.push_str("\n## Why records were skipped\n\nThe 25 commonest reasons. Each `after` count belongs to the first statement or directive that stopped the file. The blocking record itself counts under its own outcome.\n\n| reason | records |\n|---|---:|\n");
     for (r, n) in reasons.iter().take(25) {
         s.push_str(&format!("| {} | {n} |\n", r.replace('|', "\\|")));
     }
@@ -773,4 +771,47 @@ fn write_doc(
          > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n",
     );
     std::fs::write(path, s).expect("write doc");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_write_after_load_still_blocks_the_default_connection() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            file.path(),
+            "load {TEST_DIR}/fresh.db\n\nstatement ok\nCREATE TABLE t(i INTEGER)\n\n\
+             statement ok con1\nINSERT INTO t VALUES (42)\n\nquery I\nSELECT i FROM t\n----\n42\n",
+        )
+        .unwrap();
+        let script = parse::parse(file.path(), &HashMap::new()).unwrap();
+        let mut session = run::Session::new(Duration::from_secs(5)).unwrap();
+        assert_eq!(session.item(&script.items[0]).unwrap().class, Class::Pass);
+        let write = session.item(&script.items[1]).unwrap();
+        assert_eq!(write.class, Class::Skipped);
+        assert!(write.stop.is_some());
+    }
+
+    #[test]
+    fn fresh_load_keeps_writes_local_and_stops_before_reload() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            file.path(),
+            "load {TEST_DIR}/fresh.db\n\nstatement ok\nCREATE TABLE t(i INTEGER)\n\n\
+             statement ok\nINSERT INTO t VALUES (42)\n\nquery I\nSELECT i FROM t\n----\n42\n\n\
+             load {TEST_DIR}/fresh.db\n\nquery I\nSELECT i FROM t\n----\n42\n",
+        )
+        .unwrap();
+        let script = parse::parse(file.path(), &HashMap::new()).unwrap();
+        let mut session = run::Session::new(Duration::from_secs(5)).unwrap();
+        let mut other = run::Session::new(Duration::from_secs(5)).unwrap();
+        for item in &script.items[..3] {
+            let result = session.item(item).unwrap();
+            assert_eq!(result.class, Class::Pass, "{}", result.detail);
+        }
+        assert_ne!(other.item(&script.items[2]).unwrap().class, Class::Pass);
+        assert!(session.item(&script.items[3]).unwrap().stop.is_some());
+    }
 }

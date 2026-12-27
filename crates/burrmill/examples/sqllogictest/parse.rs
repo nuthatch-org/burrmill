@@ -234,6 +234,7 @@ pub fn parse(path: &Path, env: &HashMap<String, String>) -> std::io::Result<Scri
     let mut record_lines = Vec::new();
     let mut stack: Vec<(String, Option<Vec<String>>, Vec<Node>)> = Vec::new();
     let mut top: Vec<Node> = Vec::new();
+    let mut initial_load = false;
     let mut skip_level = 0usize;
     let mut i = 0usize;
 
@@ -384,6 +385,14 @@ pub fn parse(path: &Path, env: &HashMap<String, String>) -> std::io::Result<Scri
                 _ => {}
             },
             "hash-threshold" | "tags" | "sleep" | "reconnect" => {}
+            "load" => {
+                if top.is_empty() && stack.is_empty() {
+                    initial_load = matches!(params.as_slice(), [path] if fresh_database(path));
+                }
+                push!(Node::Item(Item::SkipRest {
+                    why: "`load` in the test file".into(),
+                }));
+            }
             "halt" => push!(Node::Item(Item::Halt)),
             "loop" | "concurrentloop" => {
                 let a = params.get(1).and_then(|v| v.parse::<i64>().ok());
@@ -463,11 +472,40 @@ pub fn parse(path: &Path, env: &HashMap<String, String>) -> std::io::Result<Scri
         push!(Node::Loop { var, values, body });
     }
     let mut items = Vec::new();
-    expand(&top, &mut Vec::new(), &mut items);
+    // Only bootstrap a table in the file's private empty session. Leave loads
+    // inside loops, reopens and storage configuration to a persistent backend.
+    let mut nodes = top.as_slice();
+    if initial_load
+        && let Some(Node::Record {
+            kind: Kind::Statement(Expect::Ok),
+            sql,
+            skipped: None,
+            conditions,
+            ..
+        }) = nodes.get(1)
+        && conditions.is_empty()
+        && sql
+            .split_whitespace()
+            .take(2)
+            .map(str::to_ascii_uppercase)
+            .eq(["CREATE", "TABLE"])
+    {
+        nodes = &nodes[1..];
+    }
+    expand(nodes, &mut Vec::new(), &mut items);
     Ok(Script {
         items,
         skip_file,
         record_lines,
+    })
+}
+
+fn fresh_database(path: &str) -> bool {
+    path.strip_prefix("{TEST_DIR}/").is_some_and(|name| {
+        !matches!(name, "" | "." | "..")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     })
 }
 

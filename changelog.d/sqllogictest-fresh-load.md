@@ -1,0 +1,1 @@
+- The sqllogictest runner now runs records when a fresh database load leads directly to CREATE TABLE, with a private catalog per file (#429).
