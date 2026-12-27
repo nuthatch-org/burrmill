@@ -1,5 +1,5 @@
 //! DataFusion's `EnsureRequirements`, `datafusion-physical-optimizer` 55.2.0, phase for phase
-//! through its public pieces, less the distribution pass where it cannot change the plan.
+//! through its public pieces, skipping distribution and sorting when they cannot change the plan.
 //!
 //! A small statement is planned at one target partition (`OnePartition`). There, over a plan
 //! whose every node has one partition, with nothing that moves partitions and no window to
@@ -27,6 +27,7 @@ use datafusion_physical_optimizer::ensure_requirements::enforce_sorting::{
     PlanWithCorrespondingCoalescePartitions, PlanWithCorrespondingSort, ensure_sorting,
     parallelize_sorts, replace_with_partial_sort,
 };
+use datafusion_physical_plan::sorts::sort::SortExec;
 use datafusion_physical_plan::{ExecutionPlan, ExecutionPlanProperties};
 
 #[derive(Debug, Default)]
@@ -50,6 +51,23 @@ impl PhysicalOptimizerRule for Requirements {
         let plan = if one_partition_throughout(&plan, config) {
             #[cfg(debug_assertions)]
             assert_unchanged_by_distribution(&plan, config)?;
+            // No merges, coalesces, repartitions or windows here. Without a sort to
+            // move or an input order to satisfy, all five sorting walks are idle.
+            if !plan.exists(|p| {
+                Ok(p.is::<SortExec>() || p.required_input_ordering().iter().any(Option::is_some))
+            })? {
+                #[cfg(debug_assertions)]
+                {
+                    use datafusion_physical_plan::displayable;
+                    let after = sorting(Arc::clone(&plan), config)?;
+                    assert_eq!(
+                        displayable(plan.as_ref()).indent(true).to_string(),
+                        displayable(after.as_ref()).indent(true).to_string(),
+                        "the sorting passes changed a plan without ordering requirements"
+                    );
+                }
+                return Ok(plan);
+            }
             plan
         } else {
             DistributionContext::new_default(plan)
@@ -57,28 +75,7 @@ impl PhysicalOptimizerRule for Requirements {
                 .data()?
                 .plan
         };
-        let plan = PlanWithCorrespondingSort::new_default(plan)
-            .transform_up(ensure_sorting)?
-            .data
-            .plan;
-        let plan = if config.optimizer.repartition_sorts {
-            PlanWithCorrespondingCoalescePartitions::new_default(plan)
-                .transform_up(parallelize_sorts)
-                .data()?
-                .plan
-        } else {
-            plan
-        };
-        let plan = OrderPreservationContext::new_default(plan)
-            .transform_up(|c| replace_with_order_preserving_variants(c, false, true, config))
-            .data()?
-            .plan;
-        let mut pushdown = SortPushDown::new_default(plan);
-        assign_initial_requirements(&mut pushdown);
-        pushdown_sorts(pushdown)?
-            .plan
-            .transform_up(|p| Ok(Transformed::yes(replace_with_partial_sort(p)?)))
-            .data()
+        sorting(plan, config)
     }
 
     fn name(&self) -> &str {
@@ -88,6 +85,31 @@ impl PhysicalOptimizerRule for Requirements {
     fn schema_check(&self) -> bool {
         true
     }
+}
+
+fn sorting(plan: Arc<dyn ExecutionPlan>, config: &ConfigOptions) -> Result<Arc<dyn ExecutionPlan>> {
+    let plan = PlanWithCorrespondingSort::new_default(plan)
+        .transform_up(ensure_sorting)?
+        .data
+        .plan;
+    let plan = if config.optimizer.repartition_sorts {
+        PlanWithCorrespondingCoalescePartitions::new_default(plan)
+            .transform_up(parallelize_sorts)
+            .data()?
+            .plan
+    } else {
+        plan
+    };
+    let plan = OrderPreservationContext::new_default(plan)
+        .transform_up(|c| replace_with_order_preserving_variants(c, false, true, config))
+        .data()?
+        .plan;
+    let mut pushdown = SortPushDown::new_default(plan);
+    assign_initial_requirements(&mut pushdown);
+    pushdown_sorts(pushdown)?
+        .plan
+        .transform_up(|p| Ok(Transformed::yes(replace_with_partial_sort(p)?)))
+        .data()
 }
 
 /// One target partition, every node one partition, none of the nodes the distribution pass
