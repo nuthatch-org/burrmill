@@ -31,6 +31,12 @@ The change:
   struct, sharing the partition's counters.
 - `src/source.rs`: `create_morselizer` sets `partition_metrics`.
 
+Also added, for a narrower row filter (`src/source.rs`, `src/opener/mod.rs`):
+`ParquetSource::with_row_predicate` overrides only the predicate the row decoder evaluates, while
+`predicate` still feeds row-group and page pruning. The opener rewrites and validates both, and
+dictionary-column detection sees the row predicate. A DataFusion bump must carry this over or
+drop it.
+
 Also changed, for dictionary-encoded strings (`src/row_filter.rs`, `src/opener/mod.rs`,
 `src/metrics.rs`): when the scan's reader evaluates row filters and every conjunct that reads a
 string column reads nothing else, and every column chunk of the file is dictionary-encoded, the

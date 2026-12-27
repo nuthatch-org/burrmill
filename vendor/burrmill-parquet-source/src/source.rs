@@ -297,6 +297,7 @@ pub struct ParquetSource {
     pub(crate) table_schema: TableSchema,
     /// Optional predicate for row filtering during parquet scan
     pub(crate) predicate: Option<Arc<dyn PhysicalExpr>>,
+    row_predicate: Option<Arc<dyn PhysicalExpr>>,
     /// Optional user defined parquet file reader factory
     pub(crate) parquet_file_reader_factory: Option<Arc<dyn ParquetFileReaderFactory>>,
     /// Batch size configuration
@@ -335,6 +336,7 @@ impl ParquetSource {
             table_parquet_options: TableParquetOptions::default(),
             metrics: ExecutionPlanMetricsSet::new(),
             predicate: None,
+            row_predicate: None,
             parquet_file_reader_factory: None,
             batch_size: None,
             metadata_size_hint: None,
@@ -383,6 +385,12 @@ impl ParquetSource {
         let mut conf = self.clone();
         conf.predicate = Some(Arc::clone(&predicate));
         conf
+    }
+
+    /// Override only the row decoder's predicate. Statistics still see the full predicate.
+    pub fn with_row_predicate(mut self, predicate: Arc<dyn PhysicalExpr>) -> Self {
+        self.row_predicate = Some(predicate);
+        self
     }
 
     /// Reads the named `Utf8View` or `Utf8` file columns as `Dictionary(Int32, Utf8)`, so a
@@ -695,6 +703,7 @@ impl FileSource for ParquetSource {
             limit: base_config.limit,
             preserve_order: base_config.preserve_order,
             predicate: self.predicate.clone(),
+            row_predicate: self.row_predicate.clone(),
             table_schema: self.table_schema.clone(),
             metadata_size_hint: self.metadata_size_hint,
             partition_metrics: crate::opener::PartitionMetrics::new(
