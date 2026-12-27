@@ -1,0 +1,1 @@
+- Evaluate eligible numeric and date comparisons on Parquet dictionary entries before reading payload rows (#433).

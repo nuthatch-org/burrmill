@@ -493,6 +493,23 @@ impl<'a> ArrayReaderBuilder<'a> {
             return Ok(Some(reader));
         }
 
+        // Flat primitive dictionaries can retain the page indices directly.
+        if field.rep_level == 0 && field.def_level <= 1 && padding_threshold.is_none()
+            && matches!(&field.arrow_type, DataType::Dictionary(k, v)
+                if **k == DataType::Int32 && matches!(**v, DataType::Int32 | DataType::Int64 | DataType::Date32 | DataType::Decimal128(_, _)))
+        {
+            use super::primitive_dictionary::make;
+            match physical_type {
+                PhysicalType::INT32 => return Ok(Some(make::<Int32Type, arrow_array::types::Int32Type>(
+                    page_iterator, column_desc, field.arrow_type.clone(), self.batch_size,
+                ))),
+                PhysicalType::INT64 => return Ok(Some(make::<Int64Type, arrow_array::types::Int64Type>(
+                    page_iterator, column_desc, field.arrow_type.clone(), self.batch_size,
+                ))),
+                _ => {}
+            }
+        }
+
         let reader = match physical_type {
             PhysicalType::BOOLEAN => Box::new(PrimitiveArrayReader::<BoolType>::new(
                 page_iterator,

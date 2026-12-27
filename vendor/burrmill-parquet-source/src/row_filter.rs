@@ -208,6 +208,7 @@ pub(crate) fn dictionary_columns(
             matches!(
                 f.data_type(),
                 DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8
+                    | DataType::Int32 | DataType::Int64 | DataType::Date32 | DataType::Decimal128(_, _)
             )
         })
         .filter(|f| {

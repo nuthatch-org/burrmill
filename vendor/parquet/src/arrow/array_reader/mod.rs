@@ -43,6 +43,7 @@ mod list_view_array;
 mod map_array;
 mod null_array;
 mod primitive_array;
+mod primitive_dictionary;
 mod row_group_cache;
 mod row_group_index;
 mod row_number;

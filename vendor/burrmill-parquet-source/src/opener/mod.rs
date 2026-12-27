@@ -1151,7 +1151,10 @@ impl MetadataLoadedParquetOpen {
                                     f.name(),
                                     DataType::Dictionary(
                                         Box::new(DataType::Int32),
-                                        Box::new(DataType::Utf8),
+                                        Box::new(match f.data_type() {
+                                            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => DataType::Utf8,
+                                            ty => ty.clone(),
+                                        }),
                                     ),
                                     f.is_nullable(),
                                 )
