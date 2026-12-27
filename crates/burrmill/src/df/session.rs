@@ -579,7 +579,7 @@ impl MiniSession {
         }
         let to_json = super::tojson::ToJson::udf();
         scalar.insert(to_json.name().to_string(), to_json);
-        super::substringprefilter::register_udf(&mut scalar);
+        super::substringprefilter::register_udfs(&mut scalar);
         for f in datafusion_functions_nested::all_default_nested_functions() {
             let f = match f.name() {
                 "array_prepend" => super::lists::ElementAndList::udf(f, true),
@@ -615,6 +615,9 @@ impl MiniSession {
                 .or_insert_with(|| super::bound::wrap(Arc::clone(f), &limits));
             *f = Arc::clone(b);
         }
+        let substring_prefilter = Arc::new(
+            super::substringprefilter::SubstringPrefilter::from_session(&scalar),
+        );
         let mut higher = HashMap::new();
         for f in datafusion_functions_nested::all_default_higher_order_functions()
             .into_iter()
@@ -764,7 +767,7 @@ impl MiniSession {
                     Arc::new(super::distinctrows::DistinctRows::default()),
                     Arc::new(super::distinct::DistinctSplit),
                     Arc::new(super::fastcast::FastTextCasts),
-                    Arc::new(super::substringprefilter::SubstringPrefilter::default()),
+                    Arc::clone(&substring_prefilter) as Arc<dyn AnalyzerRule + Send + Sync>,
                     // After every rule that rewrites a subquery from outside it, as the checked
                     // sums trace a value to its cast; the rest then see each shared one once.
                     Arc::new(super::sharing::ShareRepeats),

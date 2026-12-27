@@ -18,12 +18,22 @@ use datafusion_optimizer::analyzer::AnalyzerRule;
 
 use crate::exec::contains_bytes;
 
-const NAME: &str = "burrmill_substring_contains";
+pub(crate) const NAME: &str = "burrmill_substring_contains";
+pub(crate) const NAME_NOT: &str = "burrmill_substring_contains_not";
 
 #[derive(Debug)]
 pub struct SubstringPrefilter {
     udf: Arc<ScalarUDF>,
     udf_negated: Arc<ScalarUDF>,
+}
+
+impl SubstringPrefilter {
+    pub(crate) fn from_session(scalar: &std::collections::HashMap<String, Arc<ScalarUDF>>) -> Self {
+        Self {
+            udf: Arc::clone(scalar.get(NAME).expect(NAME)),
+            udf_negated: Arc::clone(scalar.get(NAME_NOT).expect(NAME_NOT)),
+        }
+    }
 }
 
 impl Default for SubstringPrefilter {
@@ -187,22 +197,31 @@ struct ContainsKernel {
 impl ContainsKernel {
     fn new(negated: bool) -> Self {
         let text = [DataType::Utf8, DataType::Utf8View, DataType::LargeUtf8];
+        let mut sigs = Vec::with_capacity(text.len() * text.len());
+        for h in &text {
+            for n in &text {
+                sigs.push(TypeSignature::Exact(vec![h.clone(), n.clone()]));
+            }
+        }
         Self {
             negated,
-            sig: Signature::one_of(
-                vec![TypeSignature::Uniform(2, text.to_vec())],
-                Volatility::Immutable,
-            ),
+            sig: Signature::one_of(sigs, Volatility::Immutable),
         }
     }
 }
 
 impl ScalarUDFImpl for ContainsKernel {
     fn name(&self) -> &str {
-        NAME
+        if self.negated { NAME_NOT } else { NAME }
     }
     fn signature(&self) -> &Signature {
         &self.sig
+    }
+    fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>> {
+        if arg_types.len() != 2 {
+            return exec_err!("{NAME} takes two string arguments");
+        }
+        Ok(vec![DataType::Utf8, DataType::Utf8])
     }
     fn return_type(&self, _: &[DataType]) -> Result<DataType> {
         Ok(DataType::Boolean)
@@ -211,19 +230,10 @@ impl ScalarUDFImpl for ContainsKernel {
         if args.args.len() != 2 {
             return exec_err!("{NAME} takes two string arguments");
         }
-        let needle = match &args.args[1] {
-            ColumnarValue::Scalar(ScalarValue::Utf8(Some(s)))
-            | ColumnarValue::Scalar(ScalarValue::Utf8View(Some(s)))
-            | ColumnarValue::Scalar(ScalarValue::LargeUtf8(Some(s))) => s.as_bytes(),
-            ColumnarValue::Scalar(
-                ScalarValue::Utf8(None)
-                | ScalarValue::Utf8View(None)
-                | ScalarValue::LargeUtf8(None),
-            ) => {
-                return Ok(ColumnarValue::Scalar(ScalarValue::Boolean(None)));
-            }
-            _ => return exec_err!("{NAME} needs a constant needle"),
+        let Some(needle) = constant_needle(&args.args[1], args.number_rows)? else {
+            return Ok(ColumnarValue::Scalar(ScalarValue::Boolean(None)));
         };
+        let needle = needle.as_bytes();
         let rows = args.number_rows;
         let negate = self.negated;
         let hay = args.args[0].clone();
@@ -240,8 +250,8 @@ impl ScalarUDFImpl for ContainsKernel {
                     return Ok(ColumnarValue::Array(out));
                 }
                 let b = out.as_boolean();
-                let v = b.value(0);
-                ColumnarValue::Scalar(ScalarValue::Boolean(b.is_null(0).then_some(v)))
+                let v = ScalarValue::Boolean((!b.is_null(0)).then_some(b.value(0)));
+                ColumnarValue::Scalar(v)
             }
             ColumnarValue::Array(_) => ColumnarValue::Array(out),
         })
@@ -262,6 +272,37 @@ fn eval_dictionary(col: &ArrayRef, needle: &[u8], negate: bool) -> Result<ArrayR
     let on_values = eval_utf8(values, needle, negate)?;
     let taken = take(&on_values, &keys, None)?;
     Ok(taken)
+}
+
+/// The planner's constant needle, as a scalar or a repeated column of one value.
+fn constant_needle(v: &ColumnarValue, rows: usize) -> Result<Option<String>> {
+    match v {
+        ColumnarValue::Scalar(
+            ScalarValue::Utf8(None) | ScalarValue::Utf8View(None) | ScalarValue::LargeUtf8(None),
+        ) => Ok(None),
+        ColumnarValue::Scalar(ScalarValue::Utf8(Some(s)))
+        | ColumnarValue::Scalar(ScalarValue::Utf8View(Some(s)))
+        | ColumnarValue::Scalar(ScalarValue::LargeUtf8(Some(s))) => Ok(Some(s.clone())),
+        ColumnarValue::Array(a) => {
+            let a = cast(a, &DataType::Utf8)?;
+            let a = a.as_string::<i32>();
+            let len = a.len().max(rows);
+            if len == 0 {
+                return exec_err!("{NAME} needs a constant needle");
+            }
+            if a.is_null(0) {
+                return Ok(None);
+            }
+            let first = a.value(0);
+            for i in 1..len {
+                if a.is_null(i) || a.value(i) != first {
+                    return exec_err!("{NAME} needs a constant needle");
+                }
+            }
+            Ok(Some(first.to_string()))
+        }
+        _ => exec_err!("{NAME} needs a string needle"),
+    }
 }
 
 fn eval_utf8(col: ArrayRef, needle: &[u8], negate: bool) -> Result<ArrayRef> {
@@ -294,9 +335,98 @@ fn eval_utf8(col: ArrayRef, needle: &[u8], negate: bool) -> Result<ArrayRef> {
     Ok(Arc::new(builder.finish()))
 }
 
-pub(crate) fn register_udf(scalar: &mut std::collections::HashMap<String, Arc<ScalarUDF>>) {
+pub(crate) fn register_udfs(scalar: &mut std::collections::HashMap<String, Arc<ScalarUDF>>) {
     let rule = SubstringPrefilter::default();
     scalar.insert(NAME.to_string(), Arc::clone(&rule.udf));
+    scalar.insert(NAME_NOT.to_string(), Arc::clone(&rule.udf_negated));
+}
+
+#[cfg(test)]
+mod kernel_direct {
+    use std::sync::Arc;
+
+    use arrow::array::StringArray;
+    use arrow::datatypes::{DataType, Field};
+    use datafusion_common::ScalarValue;
+    use datafusion_common::config::ConfigOptions;
+    use datafusion_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDF};
+
+    use super::ContainsKernel;
+
+    fn args(hay: ColumnarValue, needle: ColumnarValue, rows: usize) -> ScalarFunctionArgs {
+        let return_field = Arc::new(Field::new("x", DataType::Boolean, true));
+        let hay_f = Field::new("hay", hay.data_type(), true);
+        let needle_f = Field::new("needle", needle.data_type(), true);
+        ScalarFunctionArgs {
+            args: vec![hay, needle],
+            arg_fields: vec![Arc::new(hay_f), Arc::new(needle_f)],
+            number_rows: rows,
+            return_field,
+            config_options: Arc::new(ConfigOptions::default()),
+        }
+    }
+
+    #[test]
+    fn invoke_two_literal_strings() {
+        let udf = ScalarUDF::from(ContainsKernel::new(false));
+        let out = udf
+            .invoke_with_args(args(
+                ColumnarValue::Scalar(ScalarValue::Utf8(Some("hello world".into()))),
+                ColumnarValue::Scalar(ScalarValue::Utf8(Some("h".into()))),
+                1,
+            ))
+            .unwrap();
+        match out {
+            ColumnarValue::Scalar(ScalarValue::Boolean(Some(true))) => {}
+            other => panic!("expected true scalar, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn invoke_needle_as_array_column() {
+        let udf = ScalarUDF::from(ContainsKernel::new(false));
+        let needle = ColumnarValue::Array(Arc::new(StringArray::from(vec!["h"])));
+        let out = udf
+            .invoke_with_args(args(
+                ColumnarValue::Scalar(ScalarValue::Utf8(Some("hello world".into()))),
+                needle,
+                1,
+            ))
+            .unwrap();
+        match out {
+            ColumnarValue::Scalar(ScalarValue::Boolean(Some(true))) => {}
+            other => panic!("expected true scalar, got {other:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod duck_contains {
+    use crate::Engine;
+    use crate::df::encode;
+    use serde_json::json;
+
+    fn one(e: &Engine, sql: &str) -> serde_json::Value {
+        let batch = e.sql(sql).expect(sql);
+        let rows: Vec<_> = encode::rows(&batch[0]).unwrap();
+        rows.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn literals_and_null_haystack_match_duckdb() {
+        let e = Engine::open_empty().unwrap();
+        assert_eq!(
+            one(
+                &e,
+                "SELECT contains('hello world', 'h') AS a, contains('hello world', 'a') AS b",
+            ),
+            json!({"a": true, "b": false})
+        );
+        assert_eq!(
+            one(&e, "SELECT contains(NULL::VARCHAR, 'o') AS a"),
+            json!({"a": null})
+        );
+    }
 }
 
 #[cfg(test)]
