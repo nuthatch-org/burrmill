@@ -15,6 +15,10 @@ fn file(
     optional: bool,
     props: WriterProperties,
 ) -> SerializedFileReader<std::fs::File> {
+    SerializedFileReader::new(encoded(values, optional, props)).unwrap()
+}
+
+fn encoded(values: &[Option<i64>], optional: bool, props: WriterProperties) -> std::fs::File {
     let schema = Arc::new(Schema::new(vec![
         Field::new("x", DataType::Int64, optional),
         Field::new("y", DataType::Int32, optional),
@@ -33,7 +37,7 @@ fn file(
     let mut writer = ArrowWriter::try_new(&mut f, schema, Some(props)).unwrap();
     writer.write(&batch).unwrap();
     writer.close().unwrap();
-    SerializedFileReader::new(f).unwrap()
+    f
 }
 
 #[test]
@@ -106,5 +110,46 @@ fn widened_sum_includes_boundary_values() {
             aggregate(&*group, 0, |_| true).unwrap().sum,
             Some(i128::from(value) * 999)
         );
+    }
+}
+
+#[test]
+fn dictionary_fallback_discards_earlier_counts() {
+    let values: Vec<_> = (0..4096).map(Some).collect();
+    let props = WriterProperties::builder()
+        .set_dictionary_page_size_limit(128)
+        .set_write_batch_size(64)
+        .build();
+    let reader = file(&values, true, props);
+    let group = reader.get_row_group(0).unwrap();
+    let mut pages = group.get_column_page_reader(0).unwrap();
+    assert!(pages.get_next_page().unwrap().unwrap().is_dictionary_page());
+    assert!(aggregate(&*group, 0, |_| true).is_none());
+}
+
+proptest::proptest! {
+    #[test]
+    fn damaged_levels_and_ids_do_not_panic(offset in 0usize..256, replacement in proptest::collection::vec(proptest::num::u8::ANY, 1..16)) {
+        use std::io::{Seek, SeekFrom, Write};
+        let values: Vec<_> = (0..93).map(|i| Some(if i < 64 { 4 } else { i % 5 })).collect();
+        let mut f = encoded(&values, true, WriterProperties::default());
+        let reader = SerializedFileReader::new(f.try_clone().unwrap()).unwrap();
+        let group = reader.get_row_group(0).unwrap();
+        let mut pages = group.get_column_page_reader(0).unwrap();
+        let _dictionary = pages.get_next_page().unwrap().unwrap();
+        let page = pages.get_next_page().unwrap().unwrap();
+        // One uncompressed V1 page. Mutate only its payload, leaving the
+        // footer, page headers and dictionary intact.
+        let (start, len) = group.metadata().column(0).byte_range();
+        let size = page.buffer().len();
+        let pos = offset % size;
+        f.seek(SeekFrom::Start(start + len - (size - pos) as u64)).unwrap();
+        f.write_all(&replacement[..replacement.len().min(size - pos)]).unwrap();
+        let damaged = SerializedFileReader::new(f).unwrap();
+        let chunk = damaged.get_row_group(0).unwrap();
+        if let Some(result) = aggregate(&*chunk, 0, |_| true) {
+            proptest::prop_assert_eq!(result.count, 93);
+            proptest::prop_assert_eq!(result.groups.values().sum::<u64>(), 93);
+        }
     }
 }
