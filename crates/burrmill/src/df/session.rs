@@ -173,7 +173,7 @@ pub struct MiniSession {
     known: std::sync::Mutex<Option<Arc<super::dialect::Known>>>,
     /// Each statement's optimized plan by its text, under the settings it was planned with. Every
     /// registration clears it.
-    plans: Mutex<HashMap<String, (Stamp, LogicalPlan)>>,
+    plans: Mutex<HashMap<String, (Stamp, Arc<LogicalPlan>)>>,
     /// Built on first read: rebuilding it at every registration was quadratic in the views.
     information_schema: std::sync::Mutex<Option<HashMap<String, Arc<dyn TableSource>>>>,
     hidden: fn(&str) -> bool,
@@ -997,21 +997,27 @@ impl MiniSession {
     }
 
     /// `sql`'s optimized plan from an earlier run under the same settings.
-    pub fn cached_plan(&self, sql: &str) -> Option<LogicalPlan> {
+    pub fn cached_plan(&self, sql: &str) -> Option<Arc<LogicalPlan>> {
         let plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
         let (stamp, plan) = plans.get(sql)?;
-        (*stamp == self.stamp()).then(|| plan.clone())
+        (*stamp == self.stamp()).then(|| Arc::clone(plan))
     }
 
-    /// Keeps `plan`, optimized under `stamp` from `written`, for `sql` run again. A shared
-    /// subquery's nodes hold what its run computed, and a `range` holds rows charged to the pool,
-    /// so a plan with either is planned afresh each time; so is one calling `now()` or anything
-    /// else not immutable, which the optimizer folds to what it answered this time.
-    pub fn keep_plan(&self, sql: &str, stamp: Stamp, written: &LogicalPlan, plan: &LogicalPlan) {
-        if sql.len() > PLANNED_SQL_BYTES
-            || matches!(plan, LogicalPlan::Explain(_) | LogicalPlan::Analyze(_))
-            || calls_mutable(written)
-            || super::sharing::shares(plan)
+    /// Whether the plan `written` optimizes to may be kept for `sql`, read before the optimizer
+    /// takes it: one calling `now()` or anything else not immutable may not, as the optimizer
+    /// folds the call to what it answered this time.
+    pub fn may_keep(&self, sql: &str, written: &LogicalPlan) -> bool {
+        sql.len() <= PLANNED_SQL_BYTES && !calls_mutable(written)
+    }
+
+    /// Keeps `plan`, optimized under `stamp`, for `sql` run again, where [`Self::may_keep`] said
+    /// so. A shared subquery's nodes hold what its run computed, and a `range` holds rows charged
+    /// to the pool, so a plan with either is planned afresh each time.
+    pub fn keep_plan(&self, sql: &str, stamp: Stamp, plan: &Arc<LogicalPlan>) {
+        if matches!(
+            plan.as_ref(),
+            LogicalPlan::Explain(_) | LogicalPlan::Analyze(_)
+        ) || super::sharing::shares(plan)
             || !self.reads_only_the_catalogue(plan)
         {
             return;
@@ -1020,7 +1026,7 @@ impl MiniSession {
         if plans.len() >= PLANS_KEPT {
             plans.clear();
         }
-        plans.insert(sql.to_string(), (stamp, plan.clone()));
+        plans.insert(sql.to_string(), (stamp, Arc::clone(plan)));
     }
 
     /// Whether every table `plan` scans is one the catalogue holds now.
@@ -1054,6 +1060,59 @@ impl MiniSession {
             .get_mut()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+    }
+
+    /// [`Session::optimize`] of a plan the caller is done with, so the analyzer takes its
+    /// expressions rather than a copy of them.
+    pub fn optimize_owned(&self, plan: LogicalPlan) -> DFResult<LogicalPlan> {
+        let _planning = super::bound::Planning::enter();
+        let e = match plan {
+            LogicalPlan::Explain(e) => e,
+            plan => {
+                let analyzed = self.analyzer.execute_and_check(
+                    plan,
+                    self.config.options().as_ref(),
+                    |_, _| {},
+                )?;
+                let passes = self.passes(&analyzed);
+                let optimized = self.optimizer.optimize(analyzed, &passes, |_, _| {})?;
+                return super::narrow::narrow(optimized);
+            }
+        };
+        // As the umbrella crate's `SessionState::optimize`: without this, EXPLAIN shows only the
+        // plan as parsed, never what the analyzer and optimizer made of it.
+        let mut stringified_plans = e.stringified_plans;
+        let analyzed = self.analyzer.execute_and_check(
+            Arc::unwrap_or_clone(e.plan),
+            self.config.options().as_ref(),
+            |p, rule| {
+                let plan_type = PlanType::AnalyzedLogicalPlan {
+                    analyzer_name: rule.name().into(),
+                };
+                stringified_plans.push(p.to_stringified(plan_type));
+            },
+        )?;
+        stringified_plans.push(analyzed.to_stringified(PlanType::FinalAnalyzedLogicalPlan));
+        let passes = self.passes(&analyzed);
+        let optimized = self.optimizer.optimize(analyzed, &passes, |p, rule| {
+            let plan_type = PlanType::OptimizedLogicalPlan {
+                optimizer_name: rule.name().into(),
+            };
+            stringified_plans.push(p.to_stringified(plan_type));
+        })?;
+        let optimized = super::narrow::narrow(optimized)?;
+        stringified_plans.push(optimized.to_stringified(PlanType::OptimizedLogicalPlan {
+            optimizer_name: "narrow_joins".into(),
+        }));
+        Ok(LogicalPlan::Explain(Explain {
+            verbose: e.verbose,
+            explain_format: e.explain_format,
+            plan: Arc::new(optimized),
+            stringified_plans,
+            schema: e.schema,
+            logical_optimization_succeeded: true,
+            show_statistics: e.show_statistics,
+        }))
     }
 
     /// The physical plan of an optimized `plan`.
@@ -1609,51 +1668,7 @@ impl Session for MiniSession {
         Arc::clone(&self.query_planner)
     }
     fn optimize(&self, plan: &LogicalPlan) -> DFResult<LogicalPlan> {
-        let _planning = super::bound::Planning::enter();
-        let LogicalPlan::Explain(e) = plan else {
-            let analyzed = self.analyzer.execute_and_check(
-                plan.clone(),
-                self.config.options().as_ref(),
-                |_, _| {},
-            )?;
-            let passes = self.passes(&analyzed);
-            let optimized = self.optimizer.optimize(analyzed, &passes, |_, _| {})?;
-            return super::narrow::narrow(optimized);
-        };
-        // As the umbrella crate's `SessionState::optimize`: without this, EXPLAIN shows only the
-        // plan as parsed, never what the analyzer and optimizer made of it.
-        let mut stringified_plans = e.stringified_plans.clone();
-        let analyzed = self.analyzer.execute_and_check(
-            e.plan.as_ref().clone(),
-            self.config.options().as_ref(),
-            |p, rule| {
-                let plan_type = PlanType::AnalyzedLogicalPlan {
-                    analyzer_name: rule.name().into(),
-                };
-                stringified_plans.push(p.to_stringified(plan_type));
-            },
-        )?;
-        stringified_plans.push(analyzed.to_stringified(PlanType::FinalAnalyzedLogicalPlan));
-        let passes = self.passes(&analyzed);
-        let optimized = self.optimizer.optimize(analyzed, &passes, |p, rule| {
-            let plan_type = PlanType::OptimizedLogicalPlan {
-                optimizer_name: rule.name().into(),
-            };
-            stringified_plans.push(p.to_stringified(plan_type));
-        })?;
-        let optimized = super::narrow::narrow(optimized)?;
-        stringified_plans.push(optimized.to_stringified(PlanType::OptimizedLogicalPlan {
-            optimizer_name: "narrow_joins".into(),
-        }));
-        Ok(LogicalPlan::Explain(Explain {
-            verbose: e.verbose,
-            explain_format: e.explain_format.clone(),
-            plan: Arc::new(optimized),
-            stringified_plans,
-            schema: Arc::clone(&e.schema),
-            logical_optimization_succeeded: true,
-            show_statistics: e.show_statistics,
-        }))
+        self.optimize_owned(plan.clone())
     }
     fn physical_optimizers(&self) -> &[Arc<dyn PhysicalOptimizerRule + Send + Sync>] {
         &self.physical_optimizers

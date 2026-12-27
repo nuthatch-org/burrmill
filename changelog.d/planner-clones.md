@@ -1,0 +1,1 @@
+- Planning copies less: a statement run fresh hands its plan to the optimizer instead of a clone, a cached statement shares its kept plan instead of copying it, `parquet_scans` parses a statement once rather than twice, and the text rewrites ahead of the parser no longer copy SQL they do not change (#663)

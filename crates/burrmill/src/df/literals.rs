@@ -4,6 +4,8 @@
 //! `SELECT 'foo'` newline `'bar'` was `foo` named `bar`, and the cases that are errors were
 //! answers.
 
+use std::borrow::Cow;
+
 use sqlparser::tokenizer::{Token, TokenWithSpan, Tokenizer, Whitespace};
 
 use super::dialect::Duck;
@@ -79,23 +81,25 @@ fn number_end(b: &[u8], from: usize) -> usize {
 /// `sql` with each number written with digit separators, as `1_000`, written without them.
 /// DuckDB reads one `_` between digits; sqlparser ended the number at it and took the rest as an
 /// alias, so `SELECT 1_000_000` was 1.
-pub(crate) fn strip_separators(sql: &str) -> String {
-    if !sql.contains('_') || !sql.bytes().any(|b| b.is_ascii_digit()) {
-        return sql.to_string();
+pub(crate) fn strip_separators(sql: &str) -> Cow<'_, str> {
+    // A separator stands between two digits, so a name's `_` needs no tokens read.
+    let separated = |w: &[u8]| w[0].is_ascii_digit() && w[1] == b'_' && w[2].is_ascii_digit();
+    if !sql.as_bytes().windows(3).any(separated) {
+        return Cow::Borrowed(sql);
     }
     let Ok(tokens) = Tokenizer::new(&Duck, sql).tokenize_with_location() else {
-        return sql.to_string();
+        return Cow::Borrowed(sql);
     };
     let lines = offsets(sql);
     let b = sql.as_bytes();
-    let mut out = String::with_capacity(sql.len());
+    let mut out = String::new();
     let mut copied = 0;
     for t in &tokens {
         if !matches!(t.token, Token::Number(..)) {
             continue;
         }
         let Some(from) = at(sql, &lines, t.span.start.line, t.span.start.column) else {
-            return sql.to_string();
+            return Cow::Borrowed(sql);
         };
         if from < copied
             || b.get(from) == Some(&b'0')
@@ -113,8 +117,11 @@ pub(crate) fn strip_separators(sql: &str) -> String {
             copied = to;
         }
     }
+    if copied == 0 {
+        return Cow::Borrowed(sql);
+    }
     out.push_str(&sql[copied..]);
-    out
+    Cow::Owned(out)
 }
 
 /// Whether the quote at `from` opens an `E'..'` literal that the tokenizer left as the word `E`.
@@ -130,12 +137,12 @@ fn escape_prefix(sql: &str, from: usize) -> bool {
 
 /// `sql` with each run of literals DuckDB concatenates written as one, or the syntax error
 /// DuckDB gives for a second literal it does not.
-pub(crate) fn join_adjacent(sql: &str) -> Result<String> {
+pub(crate) fn join_adjacent(sql: &str) -> Result<Cow<'_, str>> {
     if sql.matches('\'').count() < 2 && !sql.contains('$') {
-        return Ok(sql.to_string());
+        return Ok(Cow::Borrowed(sql));
     }
     let Ok(tokens) = Tokenizer::new(&Duck, sql).tokenize_with_location() else {
-        return Ok(sql.to_string());
+        return Ok(Cow::Borrowed(sql));
     };
     let lines = offsets(sql);
     let range = |t: &TokenWithSpan| {
@@ -144,7 +151,7 @@ pub(crate) fn join_adjacent(sql: &str) -> Result<String> {
             at(sql, &lines, t.span.end.line, t.span.end.column)?,
         ))
     };
-    let mut out = String::with_capacity(sql.len());
+    let mut out = String::new();
     let mut copied = 0;
     // The literal a following one would join: where its text ends, and whether it is `E'..'`.
     let mut open: Option<(usize, bool)> = None;
@@ -166,7 +173,7 @@ pub(crate) fn join_adjacent(sql: &str) -> Result<String> {
             }
             Token::SingleQuotedString(s) if previous.is_some_and(|p| literal(&p.token)) => {
                 let Some((from, to)) = range(t) else {
-                    return Ok(sql.to_string());
+                    return Ok(Cow::Borrowed(sql));
                 };
                 if let Some((end, escaped)) = open.filter(|_| newline && !block) {
                     // Drop the first's closing quote and this one's opening quote.
@@ -211,16 +218,20 @@ pub(crate) fn join_adjacent(sql: &str) -> Result<String> {
         newline = false;
         block = false;
     }
+    if copied == 0 {
+        return Ok(Cow::Borrowed(sql));
+    }
     out.push_str(&sql[copied..]);
-    Ok(out)
+    Ok(Cow::Owned(out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::join_adjacent;
+    use std::borrow::Cow;
 
     fn joined(sql: &str) -> String {
-        join_adjacent(sql).unwrap()
+        join_adjacent(sql).unwrap().into_owned()
     }
 
     fn refused(sql: &str) -> String {
@@ -275,6 +286,14 @@ mod tests {
         ] {
             assert!(p(sql).is_ok(), "{sql}");
         }
+    }
+
+    #[test]
+    fn text_with_nothing_to_rewrite_is_not_copied() {
+        // A name's `_` beside a number, and two literals that are not adjacent.
+        let sql = "SELECT a_1, 'x', 'y' FROM t_2 WHERE n = 10";
+        assert!(matches!(super::strip_separators(sql), Cow::Borrowed(_)));
+        assert!(matches!(join_adjacent(sql), Ok(Cow::Borrowed(_))));
     }
 
     #[test]

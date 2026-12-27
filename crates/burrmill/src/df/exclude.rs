@@ -3,6 +3,8 @@
 //! `NO OTHERS` is the frame as written, so it is blanked to spaces; the other three change which
 //! rows a frame holds, which is not implemented, so they are refused by name.
 
+use std::borrow::Cow;
+
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Location, Token, Tokenizer};
 
@@ -24,13 +26,13 @@ const WITHOUT_EXCLUDE: &[&str] = &[
 
 /// `sql` with each `EXCLUDE NO OTHERS` after a frame blanked, or the refusal for the first
 /// `EXCLUDE CURRENT ROW | GROUP | TIES`. A `* EXCLUDE (col)` is not a frame's and is left alone.
-pub(crate) fn blank(sql: &str) -> Result<String, String> {
+pub(crate) fn blank(sql: &str) -> Result<Cow<'_, str>, String> {
     if !super::dialect::may_hold_keyword(sql, &["exclude"]) {
-        return Ok(sql.to_string());
+        return Ok(Cow::Borrowed(sql));
     }
     let dialect = super::duck_dialect();
     let Ok(tokens) = Tokenizer::new(&dialect, sql).tokenize_with_location() else {
-        return Ok(sql.to_string());
+        return Ok(Cow::Borrowed(sql));
     };
     let words: Vec<_> = tokens
         .iter()
@@ -77,7 +79,7 @@ pub(crate) fn blank(sql: &str) -> Result<String, String> {
         }
     }
     if blanked.is_empty() {
-        return Ok(sql.to_string());
+        return Ok(Cow::Borrowed(sql));
     }
     let mut out = String::with_capacity(sql.len());
     for (n, line) in sql.split_inclusive('\n').enumerate() {
@@ -87,7 +89,7 @@ pub(crate) fn blank(sql: &str) -> Result<String, String> {
             out.push(if inside && ch != '\n' { ' ' } else { ch });
         }
     }
-    Ok(out)
+    Ok(Cow::Owned(out))
 }
 
 #[cfg(test)]

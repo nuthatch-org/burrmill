@@ -8,6 +8,8 @@
 //! inequality join, numbered per left row and kept at the first, which the range-join and
 //! top-per-group rules already make fast.
 
+use std::borrow::Cow;
+
 use std::sync::Arc;
 
 use datafusion_common::config::ConfigOptions;
@@ -55,13 +57,13 @@ const STRUCTURAL: &[Keyword] = &[
 
 /// `sql` with each `ASOF` before `[LEFT [OUTER]] JOIN` blanked to spaces, and where each such
 /// join's relation starts. Strings and comments are the tokenizer's, so never touched.
-pub(crate) fn blank(sql: &str) -> (String, Vec<Location>) {
+pub(crate) fn blank(sql: &str) -> (Cow<'_, str>, Vec<Location>) {
     if !super::dialect::may_hold_keyword(sql, &["asof"]) {
-        return (sql.to_string(), Vec::new());
+        return (Cow::Borrowed(sql), Vec::new());
     }
     let dialect = super::duck_dialect();
     let Ok(tokens) = Tokenizer::new(&dialect, sql).tokenize_with_location() else {
-        return (sql.to_string(), Vec::new());
+        return (Cow::Borrowed(sql), Vec::new());
     };
     let words: Vec<_> = tokens
         .iter()
@@ -74,7 +76,7 @@ pub(crate) fn blank(sql: &str) -> (String, Vec<Location>) {
     };
     // Snowflake's form parses as it is, and is refused by name.
     if (0..words.len()).any(|i| keyword(i, Keyword::MATCH_CONDITION)) {
-        return (sql.to_string(), Vec::new());
+        return (Cow::Borrowed(sql), Vec::new());
     }
     let mut blanked = Vec::new();
     let mut at = Vec::new();
@@ -112,7 +114,7 @@ pub(crate) fn blank(sql: &str) -> (String, Vec<Location>) {
         }
     }
     if blanked.is_empty() {
-        return (sql.to_string(), at);
+        return (Cow::Borrowed(sql), at);
     }
     let mut out = String::with_capacity(sql.len());
     for (n, line) in sql.split_inclusive('\n').enumerate() {
@@ -124,7 +126,7 @@ pub(crate) fn blank(sql: &str) -> (String, Vec<Location>) {
             out.push(if inside { ' ' } else { ch });
         }
     }
-    (out, at)
+    (Cow::Owned(out), at)
 }
 
 /// Each join whose relation starts at one of `at`, marked as an ASOF join: `ON c` becomes
