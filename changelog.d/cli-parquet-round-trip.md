@@ -1,0 +1,1 @@
+- CLI regression tests cover CSV export to Parquet, reading the result as both `o.parquet` and `./o.parquet`, and reporting a missing file. (#539)
