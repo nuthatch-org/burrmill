@@ -369,6 +369,20 @@ fn quantified_counts(
         return None;
     };
     let s = plain(q)?;
+    // The two counts evaluate their inputs independently. Avoid duplicating
+    // volatile calls or nested predicates, and keep set-returning functions
+    // such as UNNEST out of the generated WHERE.
+    let unsafe_to_repeat = |part: &Expr| match part {
+        Expr::Function(_) | Expr::Subquery(_) | Expr::Exists { .. } | Expr::InSubquery { .. } => {
+            std::ops::ControlFlow::Break(())
+        }
+        _ => std::ops::ControlFlow::Continue(()),
+    };
+    if crate::walk::exprs(left.as_ref(), unsafe_to_repeat).is_break()
+        || crate::walk::exprs(q.as_ref(), unsafe_to_repeat).is_break()
+    {
+        return None;
+    }
     let y = match s.projection.as_slice() {
         [SelectItem::UnnamedExpr(y) | SelectItem::ExprWithAlias { expr: y, .. }] => y.clone(),
         [SelectItem::Wildcard(options)] if plain_wildcard(options) => {
