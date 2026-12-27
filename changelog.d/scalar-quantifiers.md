@@ -1,0 +1,1 @@
+- Answer scalar ANY, SOME and ALL comparisons over plain subqueries in SELECT lists, including correlated groups and NULL comparisons (#422).

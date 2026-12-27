@@ -272,3 +272,22 @@ fn correlated_not_in_with_one_tuple_column_matches_null_fields() {
         vec![json!({"a": 2}), json!({"a": 3}), json!({"a": 4})]
     );
 }
+
+#[test]
+fn scalar_quantifiers_in_projection() {
+    assert_eq!(x("1 = ANY (SELECT 1)"), json!(true));
+    assert_eq!(x("1 <> SOME (SELECT NULL)"), Value::Null);
+    assert_eq!(x("NULL = ALL (SELECT 1 WHERE false)"), json!(true));
+    let sql = "SELECT o.x > ANY (SELECT i.y FROM (VALUES (1,1),(1,NULL),(2,NULL)) i(k,y) WHERE i.k=o.k) AS a,
+                      o.x < ALL (SELECT i.y FROM (VALUES (1,1),(1,NULL),(2,NULL)) i(k,y) WHERE i.k=o.k) AS b
+               FROM (VALUES (1,2),(2,2),(3,NULL),(NULL,1)) o(k,x) ORDER BY o.k NULLS LAST";
+    assert_eq!(
+        run(sql).unwrap(),
+        vec![
+            json!({"a":true,"b":false}),
+            json!({"a":null,"b":null}),
+            json!({"a":false,"b":true}),
+            json!({"a":false,"b":true}),
+        ]
+    );
+}
