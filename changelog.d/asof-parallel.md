@@ -1,0 +1,1 @@
+- Fix ASOF joins attaching another row’s match on parallel inputs and avoid sorting every qualifying pair (#735).

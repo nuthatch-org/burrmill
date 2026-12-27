@@ -272,3 +272,128 @@ fn asof_joins_answer_the_nearest_row() {
         check(&engine, seed);
     }
 }
+
+#[test]
+fn dense_asof_fits_input_sized_budget() {
+    let engine = Engine::builder()
+        .budget(burrmill::Budget {
+            memory_bytes: 64 << 20,
+            threads: 2,
+            spill: None,
+        })
+        .open()
+        .unwrap();
+    // Every left row matches all 4096 right rows before nearest selection.
+    let result = engine.sql(
+        "SELECT l.i, r.j FROM range(4096) l(i)
+        ASOF LEFT JOIN range(4096) r(j) ON l.i + 4096 > r.j",
+    );
+    eprintln!("dense ASOF peak {} bytes", engine.take_memory_peak());
+    let batches = result.unwrap();
+    assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 4096);
+    for b in batches {
+        let j = b
+            .column(1)
+            .as_any()
+            .downcast_ref::<arrow::array::Int64Array>()
+            .unwrap();
+        assert!(j.iter().all(|v| v == Some(4095)));
+    }
+}
+
+#[test]
+fn parquet_asof_after_join() {
+    use arrow::array::Int64Array;
+    use arrow::record_batch::RecordBatch;
+    use parquet::arrow::ArrowWriter;
+    let dir = tempfile::tempdir().unwrap();
+    let files = |name: &str, count: i64| {
+        (0..8)
+            .map(|part| {
+                let path = dir.path().join(format!("{name}{part}.parquet"));
+                let ids = (part..count).step_by(8);
+                let batch = RecordBatch::try_from_iter(vec![
+                    (
+                        "id",
+                        Arc::new(Int64Array::from_iter_values(ids.clone())) as Arc<dyn Array>,
+                    ),
+                    (
+                        "k",
+                        Arc::new(Int64Array::from_iter_values(ids.clone().map(|i| i % 16))),
+                    ),
+                    (
+                        "ts",
+                        Arc::new(Int64Array::from_iter_values(ids.map(|i| i / 32))),
+                    ),
+                ])
+                .unwrap();
+                let mut writer = ArrowWriter::try_new(
+                    std::fs::File::create(&path).unwrap(),
+                    batch.schema(),
+                    None,
+                )
+                .unwrap();
+                writer.write(&batch).unwrap();
+                writer.close().unwrap();
+                path
+            })
+            .collect::<Vec<_>>()
+    };
+    let fills = files("fills", 2048);
+    let tokens = files("tokens", 16);
+    let book = files("book", 2048);
+    for threads in [1, 2, 4, 8] {
+        let engine = Engine::builder()
+            .threads(threads)
+            .small_statement_bytes(0)
+            .parquet_files(&fills, "fills")
+            .parquet_files(&tokens, "tokens")
+            .parquet_files(&book, "book")
+            .open()
+            .unwrap();
+        for kind in ["LEFT", ""] {
+            let sql = format!(
+                "WITH t AS (SELECT f.id, f.k, f.ts FROM fills f JOIN tokens m ON f.k=m.id)
+                SELECT t.id, b.k, b.ts FROM t ASOF {kind} JOIN book b
+                ON t.k=b.k AND t.ts*2 > b.ts*2 ORDER BY t.id"
+            );
+            for _ in 0..3 {
+                let rows = answer(&engine, &sql).unwrap();
+                let start = if kind.is_empty() { 32 } else { 0 };
+                assert_eq!(rows.len(), 2048 - start);
+                for (id, row) in (start..2048).zip(rows) {
+                    let ts = (id / 32).checked_sub(1);
+                    assert_eq!(
+                        row,
+                        [id.to_string(), text(ts.map(|_| id % 16)), text(ts)],
+                        "threads={threads}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn chained_asof_nulls_and_empty_inputs() {
+    let engine = Engine::builder().threads(4).open().unwrap();
+    let sql = "WITH a(id,k,t) AS (VALUES (1,1,3),(2,NULL,3),(3,1,NULL),(4,2,1)),
+        b(k,t,v) AS (VALUES (1,2,NULL),(1,1,42),(NULL,2,11),(2,NULL,12))
+        SELECT a.id,b.t,b.v,c.t FROM a ASOF LEFT JOIN b ON a.k=b.k AND a.t>b.t
+        ASOF LEFT JOIN b c ON b.k=c.k AND b.t>c.t ORDER BY a.id";
+    assert_eq!(
+        answer(&engine, sql).unwrap(),
+        [
+            ["1", "2", "NULL", "1"],
+            ["2", "NULL", "NULL", "NULL"],
+            ["3", "NULL", "NULL", "NULL"],
+            ["4", "NULL", "NULL", "NULL"],
+        ]
+    );
+    for (left, right, kind, count) in [(0, 2, "LEFT", 0), (2, 0, "LEFT", 2), (2, 0, "", 0)] {
+        let sql = format!(
+            "SELECT a.i,b.j FROM range({left}) a(i) ASOF {kind} JOIN range({right}) b(j) ON a.i>=b.j"
+        );
+        assert_eq!(answer(&engine, &sql).unwrap().len(), count);
+    }
+}
