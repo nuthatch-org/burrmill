@@ -1,0 +1,1 @@
+- Fix ASOF joins pairing rows from different keys under parallel scans and sorting every eligible pair before selecting the nearest match (#735).
