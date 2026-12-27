@@ -54,8 +54,7 @@ impl PhysicalOptimizerRule for Requirements {
             // No merges, coalesces, repartitions or windows here. Without a sort to
             // move or an input order to satisfy, all five sorting walks are idle.
             if !plan.exists(|p| {
-                Ok(p.is::<SortExec>()
-                    || p.required_input_ordering().iter().any(Option::is_some))
+                Ok(p.is::<SortExec>() || p.required_input_ordering().iter().any(Option::is_some))
             })? {
                 #[cfg(debug_assertions)]
                 {
