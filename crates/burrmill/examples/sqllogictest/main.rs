@@ -728,7 +728,12 @@ fn write_doc(
          `ATTACH`, `COPY`, `ALTER`, `CREATE MACRO` and the like skip the rest of the file, and so does a\n\
          failed setup write, a write the engine is handed inside a query (`INSERT ... RETURNING`, a DML\n\
          CTE), `EXPLAIN ANALYZE`, and a write on a named connection, so no answer is compared against\n\
-         state DuckDB never had.\n\
+         state DuckDB never had.\n\n\
+         A read-write `load` opens an empty database, as DuckDB deletes the file first. A `readonly`\n\
+         one and `restart` open what the database held, without its `TEMP` tables and views or an\n\
+         open transaction; a write on a read-only database is skipped, and a `load` of a file the\n\
+         test did not write skips the rest of the file. In a transaction, a statement that reads the\n\
+         clock is skipped, as the harness does not hold it still.\n\
          Each file runs in its own process on one thread, each statement under a 30-second deadline.\n\n",
     );
     s.push_str("## Per directory\n\n| directory | pass | refused | wrong | error | skipped | pass of run |\n|---|---:|---:|---:|---:|---:|---:|\n");

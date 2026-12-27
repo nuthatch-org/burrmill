@@ -572,6 +572,10 @@ pub fn equal(actual: &str, expected: &str, class: Class) -> bool {
             return true;
         }
     }
+    // DuckDB reads neither as a boolean, so both stay NULL.
+    if class == Class::Boolean && actual == "NULL" && expected.eq_ignore_ascii_case("null") {
+        return true;
+    }
     // One side NULL and the other not is a mismatch; both NULL was equal text above.
     if actual == "NULL" || expected == "NULL" {
         return false;
