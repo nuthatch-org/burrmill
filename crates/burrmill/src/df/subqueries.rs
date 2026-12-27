@@ -356,6 +356,24 @@ pub fn predicates_as_counts(
     each_select(q.body.as_mut(), &mut |s| {
         hoist_from_aggregates(s);
         let outer = Outer::of(s, known, ctes);
+        let mut refused = None;
+        if let Some(w) = s.selection.as_mut() {
+            rewrite_exists_at_level(w, &mut refused);
+        }
+        if let Some(h) = s.having.as_mut() {
+            rewrite_exists_at_level(h, &mut refused);
+        }
+        if let Some(qf) = s.qualify.as_mut() {
+            rewrite_exists_at_level(qf, &mut refused);
+        }
+        for item in s.projection.iter_mut() {
+            if let SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } = item {
+                rewrite_exists_at_level(e, &mut refused);
+            }
+        }
+        if let Some(why) = refused {
+            return Err(why);
+        }
         // Inside an aggregate in HAVING a predicate is evaluated per row, as in the select list,
         // where DataFusion's membership test cannot be planned: counts, as there.
         if let Some(h) = s.having.as_mut() {
@@ -379,7 +397,7 @@ pub fn predicates_as_counts(
             .into_iter()
             .flatten()
         {
-            filter_predicates(clause, true)?;
+            filter_predicates(clause, true, &outer, known, ctes)?;
         }
         for item in s.projection.iter_mut() {
             let e = match item {
@@ -417,17 +435,23 @@ fn each_select(
 /// goes through a mark join that loses its NULL: `x = 3 OR x NOT IN (1, NULL)` kept `x = 2`,
 /// where the answer is NULL. There the NULL cases are supplied ([`with_nulls`]), or, for a
 /// subquery that is not a plain SELECT, the statement is refused rather than answered wrongly.
-fn filter_predicates(e: &mut Expr, top: bool) -> Result<(), String> {
+fn filter_predicates(
+    e: &mut Expr,
+    top: bool,
+    outer: &Outer,
+    known: &Known,
+    ctes: &std::collections::HashSet<String>,
+) -> Result<(), String> {
     match e {
         Expr::BinaryOp {
             left,
             op: sq::BinaryOperator::And,
             right,
         } if top => {
-            filter_predicates(left, true)?;
-            filter_predicates(right, true)
+            filter_predicates(left, true, outer, known, ctes)?;
+            filter_predicates(right, true, outer, known, ctes)
         }
-        Expr::Nested(inner) if top => filter_predicates(inner, true),
+        Expr::Nested(inner) if top => filter_predicates(inner, true, outer, known, ctes),
         // A tuple is one non-NULL struct even when a field is NULL. A mark join
         // therefore suffices, including for an empty correlated group. The
         // null-aware anti join rejects the extra key from the correlation.
@@ -449,6 +473,27 @@ fn filter_predicates(e: &mut Expr, top: bool) -> Result<(), String> {
         {
             *negated = false;
             *e = Expr::IsFalse(Box::new(nested(e.clone())));
+            Ok(())
+        }
+        // A correlated `NOT IN` over a plain SELECT is not an anti join on the selected column:
+        // the NULL-aware anti join sees a NULL build key from the correlation. Rewrite it with
+        // the NULL cases where a `WHERE` can tell them apart from true.
+        Expr::InSubquery {
+            expr,
+            subquery,
+            negated,
+        } if top && *negated => {
+            if references_outer(subquery, outer, known, ctes) {
+                let Some(s) = plain(subquery) else {
+                    return Err(
+                        "a correlated NOT IN (subquery) is refused here unless the subquery \
+                                is a plain SELECT"
+                            .into(),
+                    );
+                };
+                let replaced = not_in_as_not_exists(expr, subquery, s, outer)?;
+                *e = replaced;
+            }
             Ok(())
         }
         Expr::InSubquery { .. } | Expr::Exists { .. } if top => Ok(()),
@@ -597,18 +642,27 @@ fn at_this_level(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
 /// outer `id` would otherwise compare the inner `id` with itself.
 fn movable(x: &Expr, sub: &Select) -> bool {
     let mut bound = std::collections::HashSet::new();
-    let _ = crate::walk::relations(&sub.from, |r| {
-        if let Some(sq::ObjectNamePart::Identifier(i)) = r.0.last() {
-            bound.insert(i.value.to_lowercase());
-        }
-        std::ops::ControlFlow::<()>::Continue(())
-    });
     for t in &sub.from {
         for f in std::iter::once(&t.relation).chain(t.joins.iter().map(|j| &j.relation)) {
-            if let TableFactor::Table { alias: Some(a), .. }
-            | TableFactor::Derived { alias: Some(a), .. } = f
-            {
-                bound.insert(a.name.value.to_lowercase());
+            match f {
+                // An alias hides the table's own name from qualifiers.
+                TableFactor::Table { name, alias, .. } => {
+                    let visible = match alias {
+                        Some(a) => Some(a.name.value.clone()),
+                        None => name.0.last().and_then(|p| match p {
+                            sq::ObjectNamePart::Identifier(i) => Some(i.value.clone()),
+                            _ => None,
+                        }),
+                    };
+                    if let Some(v) = visible {
+                        bound.insert(v.to_lowercase());
+                    }
+                }
+                TableFactor::Derived { alias: Some(a), .. }
+                | TableFactor::TableFunction { alias: Some(a), .. } => {
+                    bound.insert(a.name.value.to_lowercase());
+                }
+                _ => {}
             }
         }
     }
@@ -629,6 +683,183 @@ fn movable(x: &Expr, sub: &Select) -> bool {
         std::ops::ControlFlow::<()>::Continue(())
     });
     ok
+}
+
+/// The name a FROM item is referred to by, and its columns if the catalog or an alias list them.
+fn factor_bound(
+    f: &TableFactor,
+    known: &Known,
+    ctes: &std::collections::HashSet<String>,
+) -> Option<(String, Option<Vec<String>>)> {
+    match f {
+        TableFactor::Table { name, alias, .. } => {
+            let last = match name.0.last() {
+                Some(sq::ObjectNamePart::Identifier(i)) => i.value.to_lowercase(),
+                _ => return None,
+            };
+            let visible = alias
+                .as_ref()
+                .map_or_else(|| last.clone(), |a| a.name.value.to_lowercase());
+            let explicit = alias.as_ref().filter(|a| !a.columns.is_empty()).map(|a| {
+                a.columns
+                    .iter()
+                    .map(|c| c.name.value.to_lowercase())
+                    .collect::<Vec<_>>()
+            });
+            let columns = explicit.or_else(|| {
+                if ctes.contains(&last) {
+                    None
+                } else {
+                    known
+                        .columns(&last)
+                        .map(|v| v.into_iter().map(|c| c.to_lowercase()).collect::<Vec<_>>())
+                }
+            });
+            Some((visible, columns))
+        }
+        TableFactor::Derived { alias, .. } | TableFactor::TableFunction { alias, .. } => {
+            let a = alias.as_ref()?;
+            let columns = if a.columns.is_empty() {
+                None
+            } else {
+                Some(
+                    a.columns
+                        .iter()
+                        .map(|c| c.name.value.to_lowercase())
+                        .collect(),
+                )
+            };
+            Some((a.name.value.to_lowercase(), columns))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `q` names a relation or column that only the outer query binds.
+fn references_outer(
+    q: &Query,
+    outer: &Outer,
+    known: &Known,
+    ctes: &std::collections::HashSet<String>,
+) -> bool {
+    if outer.0.is_empty() {
+        return false;
+    }
+    let outer_quals: std::collections::HashSet<String> = outer
+        .0
+        .iter()
+        .map(|(q, _)| q.value.to_lowercase())
+        .collect();
+    let outer_cols: std::collections::HashSet<String> = outer
+        .0
+        .iter()
+        .filter_map(|(_, c)| c.as_ref())
+        .flatten()
+        .map(|c| c.to_lowercase())
+        .collect();
+    let mut inner_names = std::collections::HashSet::new();
+    let mut inner_cols = std::collections::HashSet::new();
+    if let SetExpr::Select(s) = q.body.as_ref() {
+        for t in &s.from {
+            for f in std::iter::once(&t.relation).chain(t.joins.iter().map(|j| &j.relation)) {
+                if let Some((name, cols)) = factor_bound(f, known, ctes) {
+                    inner_names.insert(name);
+                    if let Some(cols) = cols {
+                        inner_cols.extend(cols);
+                    }
+                }
+            }
+        }
+    }
+    let mut found = false;
+    let _ = crate::walk::exprs(q, |e| {
+        match e {
+            Expr::CompoundIdentifier(v) if v.len() >= 2 => {
+                let qual = v[v.len() - 2].value.to_lowercase();
+                if outer_quals.contains(&qual) && !inner_names.contains(&qual) {
+                    found = true;
+                }
+            }
+            Expr::Identifier(i) => {
+                let name = i.value.to_lowercase();
+                if outer_cols.contains(&name) && !inner_cols.contains(&name) {
+                    found = true;
+                }
+            }
+            _ => {}
+        }
+        std::ops::ControlFlow::<()>::Continue(())
+    });
+    found
+}
+
+/// In a `WHERE`, `e NOT IN (SELECT y FROM S WHERE corr)` is true (not NULL) exactly where
+/// `NOT EXISTS (SELECT 1 FROM S WHERE corr AND (y = e OR y IS NULL))`
+/// `AND (e IS NOT NULL OR NOT EXISTS (SELECT 1 FROM S WHERE corr))`. The null-aware anti join
+/// DataFusion plans for the former sees a NULL build key from the correlation and drops every row.
+fn not_in_as_not_exists(
+    expr: &Expr,
+    subquery: &Query,
+    s: &Select,
+    outer: &Outer,
+) -> Result<Expr, String> {
+    let [SelectItem::UnnamedExpr(y) | SelectItem::ExprWithAlias { expr: y, .. }] =
+        s.projection.as_slice()
+    else {
+        return Err(
+            "a correlated NOT IN (subquery) with several output columns is refused here".into(),
+        );
+    };
+    let e = qualified(expr, outer);
+    if !movable(&e, s) {
+        return Err(
+            "a correlated NOT IN (subquery) whose outer expression cannot be qualified \
+                    is refused here"
+                .into(),
+        );
+    }
+    let one = Expr::Value(sq::Value::Number("1".into(), false).into());
+    let mut matched = subquery.clone();
+    {
+        let SetExpr::Select(s1) = matched.body.as_mut() else {
+            unreachable!("checked plain")
+        };
+        let eq = Expr::BinaryOp {
+            left: Box::new(nested(y.clone())),
+            op: sq::BinaryOperator::Eq,
+            right: Box::new(nested(e.clone())),
+        };
+        let is_null = Expr::IsNull(Box::new(nested(y.clone())));
+        let cond = Expr::BinaryOp {
+            left: Box::new(nested(eq)),
+            op: sq::BinaryOperator::Or,
+            right: Box::new(nested(is_null)),
+        };
+        s1.selection = Some(match s1.selection.take() {
+            Some(w) => and(nested(w), cond),
+            None => cond,
+        });
+        s1.projection = vec![SelectItem::UnnamedExpr(one.clone())];
+    }
+    let mut empty = subquery.clone();
+    if let SetExpr::Select(s0) = empty.body.as_mut() {
+        s0.projection = vec![SelectItem::UnnamedExpr(one)];
+    }
+    let first = Expr::Exists {
+        subquery: Box::new(matched),
+        negated: true,
+    };
+    let not_null = Expr::IsNotNull(Box::new(nested(e)));
+    let second_exists = Expr::Exists {
+        subquery: Box::new(empty),
+        negated: true,
+    };
+    let second = Expr::BinaryOp {
+        left: Box::new(nested(not_null)),
+        op: sq::BinaryOperator::Or,
+        right: Box::new(nested(second_exists)),
+    };
+    Ok(and(first, second))
 }
 
 /// A subquery predicate inside an aggregate (`bool_and(x IN (SELECT ...))`) cannot be decorrelated
@@ -785,7 +1016,16 @@ pub(super) const AGGREGATES: &[&str] = &[
 ];
 
 fn plain(q: &Query) -> Option<&Select> {
-    if q.with.is_some() || q.limit_clause.is_some() || q.fetch.is_some() {
+    if q.limit_clause.is_some() || q.fetch.is_some() {
+        return None;
+    }
+    plain_select(q)
+}
+
+/// A single SELECT over no grouping, without an aggregate, DISTINCT or HAVING; LIMIT and OFFSET
+/// are left for the caller to read.
+fn plain_select(q: &Query) -> Option<&Select> {
+    if q.with.is_some() {
         return None;
     }
     let SetExpr::Select(s) = q.body.as_ref() else {
@@ -801,27 +1041,15 @@ fn plain(q: &Query) -> Option<&Select> {
     {
         return None;
     }
-    let mut aggregate = false;
-    let _ = crate::walk::exprs(&s.projection, |x| {
-        if let Expr::Function(f) = x
-            && f.over.is_none()
-            && AGGREGATES.contains(&f.name.to_string().to_ascii_lowercase().as_str())
-        {
-            aggregate = true;
-        }
-        std::ops::ControlFlow::<()>::Continue(())
-    });
-    (!aggregate).then_some(s.as_ref())
+    if projection_has_aggregate(s) {
+        return None;
+    }
+    Some(s.as_ref())
 }
 
-/// `(SELECT count(*) FROM <q's FROM> WHERE <q's WHERE> [AND extra])`.
-fn count(q: &Query, extra: Option<Expr>) -> Expr {
-    let mut c = q.clone();
-    c.order_by = None;
-    let SetExpr::Select(s) = c.body.as_mut() else {
-        unreachable!("checked plain")
-    };
-    s.projection = vec![SelectItem::UnnamedExpr(Expr::Function(sq::Function {
+/// `count(*)`.
+fn count_star() -> Expr {
+    Expr::Function(sq::Function {
         name: sq::ObjectName::from(vec![Ident::new("count")]),
         uses_odbc_syntax: false,
         parameters: sq::FunctionArguments::None,
@@ -834,7 +1062,19 @@ fn count(q: &Query, extra: Option<Expr>) -> Expr {
         null_treatment: None,
         over: None,
         within_group: vec![],
-    }))];
+    })
+}
+
+/// `(SELECT count(*) FROM <q's FROM> WHERE <q's WHERE> [AND extra])`.
+fn count(q: &Query, extra: Option<Expr>) -> Expr {
+    let mut c = q.clone();
+    c.order_by = None;
+    c.limit_clause = None;
+    c.fetch = None;
+    let SetExpr::Select(s) = c.body.as_mut() else {
+        unreachable!("checked plain")
+    };
+    s.projection = vec![SelectItem::UnnamedExpr(count_star())];
     if let Some(extra) = extra {
         s.selection = Some(match s.selection.take() {
             Some(w) => and(nested(w), extra),
@@ -842,6 +1082,259 @@ fn count(q: &Query, extra: Option<Expr>) -> Expr {
         });
     }
     Expr::Subquery(Box::new(c))
+}
+
+fn boolean(b: bool) -> Expr {
+    Expr::Value(sq::Value::Boolean(b).into())
+}
+
+/// `f` on every expression of `e` that is not inside a nested query.
+fn at_this_level_ro(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+    struct Level<'a> {
+        depth: usize,
+        f: &'a mut dyn FnMut(&Expr),
+    }
+    impl sq::Visitor for Level<'_> {
+        type Break = ();
+        fn pre_visit_query(&mut self, _q: &Query) -> std::ops::ControlFlow<()> {
+            self.depth += 1;
+            std::ops::ControlFlow::Continue(())
+        }
+        fn post_visit_query(&mut self, _q: &Query) -> std::ops::ControlFlow<()> {
+            self.depth -= 1;
+            std::ops::ControlFlow::Continue(())
+        }
+        fn pre_visit_expr(&mut self, e: &Expr) -> std::ops::ControlFlow<()> {
+            if self.depth == 0 {
+                (self.f)(e);
+            }
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+    let _ = crate::walk::walk(e, &mut Level { depth: 0, f });
+}
+
+fn is_aggregate_call(e: &Expr) -> bool {
+    matches!(e, Expr::Function(f)
+        if f.over.is_none()
+            && AGGREGATES.contains(&f.name.to_string().to_ascii_lowercase().as_str()))
+}
+
+fn has_aggregate(e: &Expr) -> bool {
+    let mut found = false;
+    at_this_level_ro(e, &mut |x| {
+        if is_aggregate_call(x) {
+            found = true;
+        }
+    });
+    found
+}
+
+fn projection_has_aggregate(s: &Select) -> bool {
+    s.projection.iter().any(|i| match i {
+        SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } => has_aggregate(e),
+        _ => false,
+    })
+}
+
+/// Whether `s` is an aggregate over one implicit group: no GROUP BY, and an aggregate in the
+/// select list or a HAVING. The HAVING is returned when there is one.
+enum Grouping<'a> {
+    NotAggregate,
+    Ungrouped(Option<&'a Expr>),
+    Other,
+}
+
+fn grouping(s: &Select) -> Grouping<'_> {
+    let empty =
+        matches!(&s.group_by, sq::GroupByExpr::Expressions(v, m) if v.is_empty() && m.is_empty());
+    if !empty || s.top.is_some() {
+        return Grouping::NotAggregate;
+    }
+    if s.having.is_some() || projection_has_aggregate(s) {
+        if s.qualify.is_some() {
+            return Grouping::Other;
+        }
+        Grouping::Ungrouped(s.having.as_ref())
+    } else {
+        Grouping::NotAggregate
+    }
+}
+
+/// LIMIT and OFFSET of a query, when both are non-negative integer literals.
+enum Rows {
+    Const { limit: Option<i64>, offset: i64 },
+    Unknown,
+}
+
+fn const_count(e: &Expr) -> Option<i64> {
+    match e {
+        Expr::Value(v) => match &v.value {
+            sq::Value::Number(n, _) => n.parse::<i64>().ok(),
+            _ => None,
+        },
+        Expr::Nested(x) => const_count(x),
+        Expr::Cast { expr, .. } => const_count(expr),
+        _ => None,
+    }
+}
+
+fn rows(q: &Query) -> Rows {
+    if q.fetch.is_some() || !q.pipe_operators.is_empty() {
+        return Rows::Unknown;
+    }
+    match &q.limit_clause {
+        None => Rows::Const {
+            limit: None,
+            offset: 0,
+        },
+        Some(sq::LimitClause::LimitOffset {
+            limit,
+            offset,
+            limit_by,
+        }) => {
+            if !limit_by.is_empty() {
+                return Rows::Unknown;
+            }
+            let limit = match limit {
+                None => None,
+                Some(e) => match const_count(e) {
+                    Some(n) if n >= 0 => Some(n),
+                    _ => return Rows::Unknown,
+                },
+            };
+            let offset = match offset {
+                None => 0,
+                Some(o) => match const_count(&o.value) {
+                    Some(n) if n >= 0 => n,
+                    _ => return Rows::Unknown,
+                },
+            };
+            Rows::Const { limit, offset }
+        }
+        Some(sq::LimitClause::OffsetCommaLimit { offset, limit }) => {
+            match (const_count(limit), const_count(offset)) {
+                (Some(l), Some(o)) if l >= 0 && o >= 0 => Rows::Const {
+                    limit: Some(l),
+                    offset: o,
+                },
+                _ => Rows::Unknown,
+            }
+        }
+    }
+}
+
+/// A rewrite of `[NOT] EXISTS (...)`, when the subquery's LIMIT, OFFSET or ungrouped aggregate
+/// would otherwise be decorrelated wrongly. `Some(expr)` replaces the whole EXISTS expression.
+fn rewrite_exists(q: &Query, negated: bool) -> Result<Option<Expr>, String> {
+    if q.fetch.is_some() || !q.pipe_operators.is_empty() {
+        // Left for DataFusion's own refusal.
+        return Ok(None);
+    }
+    let bounds = rows(q);
+    if matches!(bounds, Rows::Const { limit: Some(0), .. }) {
+        return Ok(Some(boolean(!negated)));
+    }
+    if !matches!(q.body.as_ref(), SetExpr::Select(_)) {
+        return match bounds {
+            Rows::Const { offset: 0, .. } => Ok(None),
+            _ => Err("EXISTS with a LIMIT or OFFSET over a set operation is refused here".into()),
+        };
+    }
+    let SetExpr::Select(s) = q.body.as_ref() else {
+        unreachable!()
+    };
+    if let Grouping::Ungrouped(having) = grouping(s) {
+        let offset = match bounds {
+            Rows::Const { offset, .. } => offset,
+            Rows::Unknown => {
+                return Err(
+                    "EXISTS over an aggregate with a non-constant LIMIT or OFFSET is refused here"
+                        .into(),
+                );
+            }
+        };
+        // Before LIMIT/OFFSET an aggregate over one implicit group returns exactly one row.
+        if offset >= 1 {
+            return Ok(Some(boolean(!negated)));
+        }
+        let Some(cond) = having else {
+            return Ok(Some(boolean(!negated)));
+        };
+        // `HAVING cond` keeps the one row only where cond is true. Keep it an aggregate whatever
+        // cond references, so the row count is still one.
+        let cond = and(
+            nested(cond.clone()),
+            nested(cmp(count_star(), sq::BinaryOperator::GtEq, 0)),
+        );
+        let case = Expr::Case {
+            case_token: sq::helpers::attached_token::AttachedToken::empty(),
+            end_token: sq::helpers::attached_token::AttachedToken::empty(),
+            operand: None,
+            conditions: vec![sq::CaseWhen {
+                condition: cond,
+                result: Expr::Value(sq::Value::Number("1".into(), false).into()),
+            }],
+            else_result: Some(Box::new(Expr::Value(
+                sq::Value::Number("0".into(), false).into(),
+            ))),
+        };
+        let mut q2 = q.clone();
+        let SetExpr::Select(s2) = q2.body.as_mut() else {
+            unreachable!()
+        };
+        s2.projection = vec![SelectItem::UnnamedExpr(case)];
+        s2.having = None;
+        s2.qualify = None;
+        s2.distinct = None;
+        q2.order_by = None;
+        q2.limit_clause = None;
+        q2.fetch = None;
+        let scalar = Expr::Subquery(Box::new(q2));
+        return Ok(Some(cmp(
+            nested(scalar),
+            sq::BinaryOperator::Eq,
+            if negated { 0 } else { 1 },
+        )));
+    }
+    match bounds {
+        Rows::Const { offset: 0, .. } => Ok(None),
+        Rows::Const { offset, .. } => {
+            if plain_select(q).is_none() {
+                return Err(
+                    "EXISTS with an OFFSET over a grouped, DISTINCT or aggregated subquery is \
+                     refused here"
+                        .into(),
+                );
+            }
+            let c = count(q, None);
+            let op = if negated {
+                sq::BinaryOperator::LtEq
+            } else {
+                sq::BinaryOperator::Gt
+            };
+            Ok(Some(cmp(nested(c), op, offset)))
+        }
+        Rows::Unknown => Err("EXISTS with a non-constant LIMIT or OFFSET is refused here".into()),
+    }
+}
+
+/// Rewrite every `[NOT] EXISTS` at this expression's level that [`rewrite_exists`] handles.
+fn rewrite_exists_at_level(e: &mut Expr, refused: &mut Option<String>) {
+    at_this_level(e, &mut |x| {
+        let Expr::Exists { subquery, negated } = x else {
+            return;
+        };
+        match rewrite_exists(subquery, *negated) {
+            Ok(Some(r)) => *x = r,
+            Ok(None) => {}
+            Err(why) => {
+                if refused.is_none() {
+                    *refused = Some(why);
+                }
+            }
+        }
+    });
 }
 
 fn nested(e: Expr) -> Expr {
