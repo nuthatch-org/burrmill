@@ -6,3 +6,4 @@ Cargo.lock.bak
 # wasm-bindgen output for the schema-mode page
 /demo/pkg
 /demo/node_modules
+crates/burrmill/blood/.blood/

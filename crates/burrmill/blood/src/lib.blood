@@ -1,0 +1,191 @@
+namespace burrmill_kernels;
+
+/// One selected block of the fast path, or `wild` when a selected price is too big to multiply
+/// unchecked. Mirrors the proven Q6 kernel in burrmill-blood.
+const Q6_BLOCK: u64 = 64
+
+/// Largest unscaled product DuckDB admits for DECIMAL(15,2) * DECIMAL(15,2), which is DECIMAL(18,4).
+const MAX_PRODUCT: u64 = 999_999_999_999_999_999
+
+/// Decimal(38,4) unscaled maximum, 10^38 - 1, split across 128 bits:
+/// hi = 5_421_010_862_427_522_170, lo = 687_399_551_400_673_279.
+const DEC38_HI: i64 = 5_421_010_862_427_522_170
+const DEC38_LO: u64 = 687_399_551_400_673_279
+
+/// Status codes returned across the C ABI. A trap returns zero from the entry wrapper, so the Rust
+/// wrapper checks `blood_last_trap_code()` immediately after every call.
+const OK: i32 = 0
+const BAD_ARG: i32 = 1
+const MUL_OVERFLOW: i32 = 2
+const SUM_OVERFLOW: i32 = 3
+
+/// An exact signed 128-bit sum: two words and the number of rows selected.
+@derive(Copy)
+struct Sum { lo: u64 = 0, hi: i64 = 0, n: u64 = 0 }
+
+/// An exact 128-bit add with the DECIMAL(38,4) range check. False when it would overflow.
+@inline(always)
+@overflow(wrap)
+fn add_checked(mut s: Sum, x: i64) -> bool {
+    let ux = x.to_u64()
+    let lo = s.lo + ux
+    let carry: u64 = if lo < ux { 1 } else { 0 }
+    let ext: i64 = if x < 0 { -1 } else { 0 }
+    let delta: i64 = carry.to_i64() + ext
+    let hi = s.hi
+    if delta == 1 && hi == 9223372036854775807 { return false }
+    if delta == -1 && hi == -9223372036854775808 { return false }
+    let nhi = hi + delta
+    if nhi > DEC38_HI { return false }
+    if nhi < -DEC38_HI { return false }
+    if nhi == DEC38_HI && lo > DEC38_LO { return false }
+    s.lo = lo
+    s.hi = nhi
+    s.n = s.n + 1
+    true
+}
+
+/// Adds `n` selected rows whose sum `x` is already known to fit in i64.
+@inline(always)
+@overflow(wrap)
+fn add_block_checked(mut s: Sum, x: i64, n: u64) -> bool {
+    if !add_checked(mut s, x) { return false }
+    s.n = s.n + n - 1
+    true
+}
+
+/// Whether `a * b` fits DECIMAL(18,4), matching DuckDB's refusal past 18 digits.
+@inline(always)
+@overflow(wrap)
+fn product_ok(a: i64, b: i64) -> bool {
+    let ma: u64 = if a < 0 { 0u64.wrapping_sub(a.to_u64()) } else { a.to_u64() }
+    let mb: u64 = if b < 0 { 0u64.wrapping_sub(b.to_u64()) } else { b.to_u64() }
+    if !(ma >= 1_000_000_000 || mb >= 1_000_000_000) { return true }
+    if mb == 0 { return true }
+    ma <= MAX_PRODUCT / mb
+}
+
+/// Whether row `i` is non-null. An empty bitmap means the column has no nulls.
+@inline(always)
+fn valid(bitmap: [u8], i: u64) -> bool {
+    if bitmap.len() == 0 { return true }
+    let byte = bitmap[i >> 3].to_u64()
+    ((byte >> (i & 7)) & 1) != 0
+}
+
+@derive(Copy)
+struct Part { sum: i64 = 0, n: u64 = 0, wild: u64 = 0 }
+
+/// 64 rows at a time with no nulls. With |price| <= 2^40 and discount at most 7, 64 products
+/// cannot leave i64; a selected price outside that range marks the block wild so the row path
+/// redoes it with the checked multiply.
+@inline(always)
+@overflow(wrap)
+fn q6_block(ship: [i32], disc: [i64], qty: [i64], price: [i64], from: u64) -> Part {
+    let sum: i64 = 0
+    let n: u64 = 0
+    let wild: u64 = 0
+    for i in 0..Q6_BLOCK {
+        let at = from + i
+        let s = ship[at]
+        let dc = disc[at].to_u64()
+        let q = qty[at]
+        let x = price[at].to_u64()
+        let a: u64 = if s >= 8766 { 1 } else { 0 }
+        let b: u64 = if s < 9131 { 1 } else { 0 }
+        let c: u64 = if dc.wrapping_sub(5) <= 2 { 1 } else { 0 }
+        let e: u64 = if q < 2400 { 1 } else { 0 }
+        let sel = a & b & c & e
+        let big: u64 = if x.wrapping_add(1 << 40) > (1 << 41) { 1 } else { 0 }
+        let mask = 0u64.wrapping_sub(sel)
+        sum = sum + (x * dc & mask).to_i64()
+        n = n + sel
+        wild = wild | (big & sel)
+    }
+    Part { sum: sum, n: n, wild: wild }
+}
+
+/// Rows `from..to` one at a time: NULLs, tails, and any block the fast path gives up on.
+@overflow(wrap)
+fn q6_rows(
+    ship: [i32], ship_v: [u8],
+    disc: [i64], disc_v: [u8],
+    qty: [i64], qty_v: [u8],
+    price: [i64], price_v: [u8],
+    from: u64, to: u64, mut total: Sum,
+) -> i32 {
+    for i in from..to {
+        if !valid(ship_v, i) || !valid(disc_v, i) || !valid(qty_v, i) { continue }
+        let s = ship[i]
+        let dc = disc[i]
+        if s >= 8766 && s < 9131 && dc >= 5 && dc <= 7 && qty[i] < 2400 && valid(price_v, i) {
+            let p = price[i]
+            if !product_ok(p, dc) { return MUL_OVERFLOW }
+            let prod = p * dc
+            if !add_checked(mut total, prod) { return SUM_OVERFLOW }
+        }
+    }
+    OK
+}
+
+/// Applies the Q6 predicate and accumulates trimmed revenue over `rows` rows.
+@overflow(wrap)
+fn q6_range(
+    ship: [i32], ship_v: [u8],
+    disc: [i64], disc_v: [u8],
+    qty: [i64], qty_v: [u8],
+    price: [i64], price_v: [u8],
+    rows: u64, mut total: Sum,
+) -> i32 {
+    let no_nulls = ship_v.len() == 0 && disc_v.len() == 0 && qty_v.len() == 0 && price_v.len() == 0
+    if !no_nulls {
+        return q6_rows(ship, ship_v, disc, disc_v, qty, qty_v, price, price_v, 0, rows, mut total)
+    }
+    let blocks = rows / Q6_BLOCK
+    for b in 0..blocks {
+        let at = b * Q6_BLOCK
+        let part = q6_block(ship, disc, qty, price, at)
+        if part.wild != 0 {
+            let st = q6_rows(ship, ship_v, disc, disc_v, qty, qty_v, price, price_v,
+                at, at + Q6_BLOCK, mut total)
+            if st != OK { return st }
+        } else {
+            if !add_block_checked(mut total, part.sum, part.n) { return SUM_OVERFLOW }
+        }
+    }
+    let done = blocks * Q6_BLOCK
+    q6_rows(ship, ship_v, disc, disc_v, qty, qty_v, price, price_v, done, rows, mut total)
+}
+
+/// C ABI entry. Values are scaled DECIMAL(15,2) i64s and Date32 i32 days. Each bitmap is empty
+/// for a non-nullable column, else at least ceil(rows / 8) bytes of Arrow LSB-first bits.
+/// `out` receives [lo, hi, count]; returns 0 on success or a status code above. Never traps on
+/// checked input; traps are reported through blood_last_trap_code() to the caller.
+@export("burrmill_blood_q6_revenue")
+pub fn q6_revenue(
+    ship: [i32], ship_v: [u8],
+    disc: [i64], disc_v: [u8],
+    qty: [i64], qty_v: [u8],
+    price: [i64], price_v: [u8],
+    rows: u64,
+    mut out: [i64],
+) -> i32 {
+    let need_v = (rows >> 3) + (if (rows & 7) != 0 { 1 } else { 0 })
+    if out.len() < 3 { return BAD_ARG }
+    if ship.len() < rows || disc.len() < rows || qty.len() < rows || price.len() < rows {
+        return BAD_ARG
+    }
+    if (ship_v.len() != 0 && ship_v.len() < need_v)
+        || (disc_v.len() != 0 && disc_v.len() < need_v)
+        || (qty_v.len() != 0 && qty_v.len() < need_v)
+        || (price_v.len() != 0 && price_v.len() < need_v) {
+        return BAD_ARG
+    }
+    let total = Sum {}
+    let st = q6_range(ship, ship_v, disc, disc_v, qty, qty_v, price, price_v, rows, mut total)
+    if st != OK { return st }
+    out[0] = total.lo.to_i64()
+    out[1] = total.hi
+    out[2] = total.n.to_i64()
+    OK
+}

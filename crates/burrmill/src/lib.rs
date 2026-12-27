@@ -56,6 +56,7 @@
 
 #[cfg(feature = "datafusion")]
 pub mod df;
+pub mod blood_kernels;
 pub mod error;
 pub mod exec;
 pub mod gate;

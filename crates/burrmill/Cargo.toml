@@ -22,6 +22,7 @@ features = ["datafusion"]
 
 [features]
 default = []
+blood-kernels = []
 datafusion = [
     "dep:async-trait",
     "dep:bytes",
@@ -628,3 +629,7 @@ required-features = ["datafusion"]
 name = "df_rowsubqueries"
 path = "tests/df_rowsubqueries.rs"
 required-features = ["datafusion"]
+
+[[example]]
+name = "blood-q6"
+path = "examples/blood-q6.rs"
