@@ -342,6 +342,79 @@ fn select(s: &mut Select, known: &Known, ctes: &mut Ctes, rename: bool) -> Optio
     Some(finals)
 }
 
+/// In a projection DataFusion rewrites ANY/ALL to EXISTS but cannot plan the
+/// resulting projection. Count decisive and unknown comparisons separately.
+/// Empty groups have neither, even when the outer operand is NULL.
+fn quantified_counts(
+    e: &Expr,
+    outer: &Outer,
+    known: &Known,
+    ctes: &std::collections::HashSet<String>,
+) -> Option<Expr> {
+    let (left, op, right, any) = match e {
+        Expr::AnyOp {
+            left,
+            compare_op,
+            right,
+            ..
+        } => (left, compare_op, right, true),
+        Expr::AllOp {
+            left,
+            compare_op,
+            right,
+        } => (left, compare_op, right, false),
+        _ => return None,
+    };
+    let Expr::Subquery(q) = right.as_ref() else {
+        return None;
+    };
+    let s = plain(q)?;
+    let y = match s.projection.as_slice() {
+        [SelectItem::UnnamedExpr(y) | SelectItem::ExprWithAlias { expr: y, .. }] => y.clone(),
+        [SelectItem::Wildcard(options)] if plain_wildcard(options) => {
+            let inner = Outer::of(s, known, ctes);
+            let [(table, Some(cols))] = inner.0.as_slice() else {
+                return None;
+            };
+            let [col] = cols.as_slice() else { return None };
+            Expr::CompoundIdentifier(vec![table.clone(), Ident::with_quote('"', col)])
+        }
+        _ => return None,
+    };
+    let x = qualified(left, outer);
+    if !movable(&x, s) || matches!(x, Expr::Tuple(_)) {
+        return None;
+    }
+    let comparison = Expr::BinaryOp {
+        left: Box::new(nested(x)),
+        op: op.clone(),
+        right: Box::new(nested(y)),
+    };
+    let decisive = if any {
+        comparison.clone()
+    } else {
+        Expr::IsFalse(Box::new(nested(comparison.clone())))
+    };
+    let present = |p| cmp(count(q, Some(p)), sq::BinaryOperator::Gt, 0);
+    let boolean = |b| Expr::Value(sq::Value::Boolean(b).into());
+    Some(nested(Expr::Case {
+        case_token: sq::helpers::attached_token::AttachedToken::empty(),
+        end_token: sq::helpers::attached_token::AttachedToken::empty(),
+        operand: None,
+        conditions: vec![
+            sq::CaseWhen {
+                condition: present(decisive),
+                result: boolean(any),
+            },
+            sq::CaseWhen {
+                condition: present(Expr::IsNull(Box::new(nested(comparison)))),
+                result: Expr::Value(sq::Value::Null.into()),
+            },
+        ],
+        else_result: Some(Box::new(boolean(!any))),
+    }))
+}
+
 /// `EXISTS` and `IN (subquery)` in a select list, as counts. DataFusion decorrelates them only as
 /// `WHERE` predicates and refused them here, where DuckDB answers; it does decorrelate a scalar
 /// aggregate anywhere, counting nothing as 0. `IN` keeps its three values, as DuckDB gives them:
@@ -387,7 +460,9 @@ pub fn predicates_as_counts(
                 _ => continue,
             };
             at_this_level(e, &mut |x| {
-                if let Some(n) = as_counts(x, &outer) {
+                if let Some(n) =
+                    as_counts(x, &outer).or_else(|| quantified_counts(x, &outer, known, ctes))
+                {
                     *x = n;
                 }
             });
