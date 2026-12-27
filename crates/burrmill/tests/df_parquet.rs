@@ -308,3 +308,59 @@ fn sql_still_cannot_read_a_file() {
         assert!(e.sql(&sql).is_err(), "{sql}");
     }
 }
+
+/// Each symbol recurs every seven ticks. A strict match skips the current tick,
+/// leaving the first tick of each symbol unmatched. Ranking all eligible pairs
+/// would sort over 55 million rows under this same no-spill budget (#735).
+#[test]
+fn parallel_asof_keeps_each_fill_with_its_own_previous_tick() {
+    use arrow::array::Array;
+    let tmp = tempfile::tempdir().unwrap();
+    for i in 0..4 {
+        write(tmp.path(), &format!("{i}.parquet"), i * 7000, 7000);
+    }
+    let expected: Vec<_> = (0..28000i64)
+        .map(|id| (id, (id >= 7).then_some(id - 7)))
+        .collect();
+    let mut baseline = None;
+    for threads in [1, 2, 4] {
+        let engine = Engine::builder()
+            .budget(Budget {
+                threads,
+                ..budget()
+            })
+            .parquet(tmp.path(), "ticks")
+            .open()
+            .unwrap();
+        let batches = engine
+            .sql(
+                "SELECT l.id, r.id AS previous FROM ticks l ASOF LEFT JOIN ticks r
+             ON l.who = r.who AND l.id * 1000 > r.id * 1000 ORDER BY l.id",
+            )
+            .unwrap();
+        let mut got = Vec::new();
+        for batch in batches {
+            let ids = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let previous = batch
+                .column(1)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            for i in 0..batch.num_rows() {
+                got.push((
+                    ids.value(i),
+                    previous.is_valid(i).then(|| previous.value(i)),
+                ));
+            }
+        }
+        assert_eq!(got.len(), expected.len());
+        for (row, want) in got.iter().zip(&expected) {
+            assert_eq!(row, want, "threads={threads}");
+        }
+        assert_eq!(&got, baseline.get_or_insert_with(|| got.clone()));
+    }
+}
