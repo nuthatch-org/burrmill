@@ -4,22 +4,21 @@
 //!
 //! sqlparser reads only Snowflake's `MATCH_CONDITION` form, so the keyword is blanked before the
 //! parse, which keeps every other token where it was, and the join it began is found again by its
-//! relation's position and marked. [`AsofJoins`] then plans a marked join as the rows of an
-//! inequality join, numbered per left row and kept at the first, which the range-join and
-//! top-per-group rules already make fast.
+//! relation's position and marked. [`AsofJoins`] merges the inputs in time order and carries
+//! the nearest eligible right row forward within each key.
 
 use std::sync::Arc;
 
 use datafusion_common::config::ConfigOptions;
 use datafusion_common::tree_node::{Transformed, TreeNodeRecursion};
-use datafusion_common::{Column, DFSchema, Result, plan_err};
+use datafusion_common::{Column, DFSchema, Result, ScalarValue, plan_err};
 use datafusion_expr::expr::{ScalarFunction, Sort, WindowFunction};
 use datafusion_expr::logical_plan::{Join, JoinType};
-use datafusion_expr::utils::{conjunction, split_conjunction};
+use datafusion_expr::utils::split_conjunction;
 use datafusion_expr::{
-    BinaryExpr, ColumnarValue, Expr, ExprFunctionExt, LogicalPlan, LogicalPlanBuilder, Operator,
-    ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, Volatility, WindowFunctionDefinition,
-    col, lit,
+    BinaryExpr, ColumnarValue, Expr, LogicalPlan, LogicalPlanBuilder, Operator, ScalarFunctionArgs,
+    ScalarUDF, ScalarUDFImpl, Signature, Volatility, WindowFrame, WindowFrameBound,
+    WindowFrameUnits, WindowFunctionDefinition, col, lit,
 };
 use datafusion_optimizer::AnalyzerRule;
 use sqlparser::ast::{self as sq, Spanned};
@@ -367,7 +366,7 @@ fn asof(j: Join, n: usize) -> Result<LogicalPlan> {
         return plan_err!("ASOF joins only as ASOF JOIN or ASOF LEFT JOIN");
     }
     let (ls, rs) = (j.left.schema().clone(), j.right.schema().clone());
-    let mut keys: Vec<Expr> = j.on.iter().map(|(l, r)| l.clone().eq(r.clone())).collect();
+    let mut keys = j.on;
     let mut inequality: Option<(Expr, Operator, Expr)> = None;
     for c in split_conjunction(j.filter.as_ref().expect("marked")) {
         if is_marker(c) {
@@ -386,7 +385,7 @@ fn asof(j: Join, n: usize) -> Result<LogicalPlan> {
         let flipped = side(left, &ls, &rs) == Some(false);
         let op = match (op, flipped) {
             (Operator::Eq, _) => {
-                keys.push(l.eq(r));
+                keys.push((l, r));
                 continue;
             }
             (Operator::GtEq, false) | (Operator::LtEq, true) => Operator::GtEq,
@@ -402,61 +401,89 @@ fn asof(j: Join, n: usize) -> Result<LogicalPlan> {
     let Some((l, op, r)) = inequality else {
         return plan_err!("ASOF JOIN needs one inequality between the two sides");
     };
-    let rid = format!("__burrmill_asof_rid{n}");
-    let rn = format!("__burrmill_asof_rn{n}");
-    let row_number = || {
-        Expr::from(WindowFunction::new(
-            WindowFunctionDefinition::WindowUDF(
-                datafusion_functions_window::row_number::row_number_udwf(),
-            ),
-            vec![],
-        ))
-    };
-    let numbered = LogicalPlanBuilder::from(Arc::unwrap_or_clone(j.left.clone()))
-        .window(vec![row_number().alias(&rid)])?
-        .build()?;
-    let condition = conjunction(keys.into_iter().chain([Expr::BinaryExpr(BinaryExpr::new(
-        Box::new(l),
-        op,
-        Box::new(r.clone()),
-    ))]))
-    .expect("one inequality at least");
-    // Nearest first: the latest right row below or at a `>=`, the earliest above a `<=`.
-    let latest = matches!(op, Operator::GtEq | Operator::Gt);
-    let nearest = row_number()
-        .partition_by(vec![col(&rid)])
-        .order_by(vec![Sort::new(r, !latest, false)])
-        .build()?
-        .alias(&rn);
-    let matched = LogicalPlanBuilder::from(numbered.clone())
-        .join_on(
-            Arc::unwrap_or_clone(j.right.clone()),
-            JoinType::Inner,
-            vec![condition],
-        )?
-        .window(vec![nearest])?
-        .filter(col(&rn).eq(lit(1u64)))?;
-    let wanted = |schema: &DFSchema| -> Vec<Expr> {
-        schema
-            .iter()
-            .map(|(q, f)| Expr::Column(Column::from((q, f.as_ref()))))
-            .collect()
-    };
-    let plan = if j.join_type == JoinType::Inner {
-        matched.project(wanted(&j.schema))?.build()?
-    } else {
-        let rid2 = format!("{rid}_right");
-        let right_side: Vec<Expr> = std::iter::once(col(&rid).alias(&rid2))
-            .chain(wanted(&rs))
-            .collect();
-        LogicalPlanBuilder::from(numbered)
-            .join_on(
-                matched.project(right_side)?.build()?,
-                JoinType::Left,
-                vec![col(&rid).eq(col(&rid2))],
-            )?
-            .project(wanted(&j.schema))?
-            .build()?
-    };
-    Ok(plan)
+    // Sort the two event streams together. A right event replaces the current match,
+    // a left event reads it. At equal times strict comparisons read before replacing.
+    let prefix = format!("__burrmill_asof_{n}_");
+    let time = format!("{prefix}time");
+    let probe = format!("{prefix}probe");
+    let payload = format!("{prefix}payload");
+    let nearest = format!("{prefix}nearest");
+    let key = |i| format!("{prefix}key{i}");
+    let field = |i| format!("{prefix}field{i}");
+    let column = |(q, f): (
+        Option<&datafusion_common::TableReference>,
+        &arrow::datatypes::FieldRef,
+    )| { Expr::Column(Column::from((q, f.as_ref()))) };
+    // Carry a whole row so a NULL payload field overwrites the preceding value too.
+    let row = datafusion_functions::core::named_struct().call(
+        rs.iter()
+            .enumerate()
+            .flat_map(|(i, f)| [lit(field(i)), column(f)])
+            .collect(),
+    );
+    let mut left = vec![
+        l.alias(&time),
+        lit(true).alias(&probe),
+        lit(ScalarValue::Null).alias(&payload),
+    ];
+    let mut right = vec![
+        r.clone().alias(&time),
+        lit(false).alias(&probe),
+        row.alias(&payload),
+    ];
+    let mut valid = r.is_not_null();
+    let mut partition = vec![];
+    for (i, (a, b)) in keys.into_iter().enumerate() {
+        valid = valid.and(b.clone().is_not_null());
+        left.push(a.alias(key(i)));
+        right.push(b.alias(key(i)));
+        partition.push(col(key(i)));
+    }
+    for (i, f) in ls.iter().enumerate() {
+        left.push(column(f).alias(field(i)));
+        right.push(lit(ScalarValue::Null).alias(field(i)));
+    }
+    let events = LogicalPlanBuilder::from(Arc::unwrap_or_clone(j.left))
+        .project(left)?
+        .union(
+            LogicalPlanBuilder::from(Arc::unwrap_or_clone(j.right))
+                .filter(valid)?
+                .project(right)?
+                .build()?,
+        )?;
+    // NULL probe times come first, before any possible match in their partition.
+    let ascending = matches!(op, Operator::GtEq | Operator::Gt);
+    let inclusive = matches!(op, Operator::GtEq | Operator::LtEq);
+    let mut wf = WindowFunction::new(
+        WindowFunctionDefinition::AggregateUDF(super::lastnonnull::LastNonNull::udaf()),
+        vec![col(&payload)],
+    );
+    wf.params.partition_by = partition;
+    wf.params.order_by = vec![
+        Sort::new(col(&time), ascending, true),
+        Sort::new(col(&probe), inclusive, false),
+    ];
+    wf.params.window_frame = WindowFrame::new_bounds(
+        WindowFrameUnits::Rows,
+        WindowFrameBound::Preceding(ScalarValue::UInt64(None)),
+        WindowFrameBound::CurrentRow,
+    );
+    let mut keep = col(&probe);
+    if j.join_type == JoinType::Inner {
+        keep = keep.and(col(&nearest).is_not_null());
+    }
+    let output = ls
+        .iter()
+        .enumerate()
+        .map(|(i, (q, f))| col(field(i)).alias_qualified(q.cloned(), f.name()))
+        .chain(rs.iter().enumerate().map(|(i, (q, f))| {
+            datafusion_functions::core::get_field()
+                .call(vec![col(&nearest), lit(field(i))])
+                .alias_qualified(q.cloned(), f.name())
+        }));
+    events
+        .window(vec![Expr::from(wf).alias(&nearest)])?
+        .filter(keep)?
+        .project(output)?
+        .build()
 }
