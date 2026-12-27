@@ -1,0 +1,1 @@
+- Add an opt-in Parquet reader for grouped counts and filtered integer aggregates over complete dictionary-encoded row groups.

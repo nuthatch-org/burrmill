@@ -126,5 +126,6 @@ pub(crate) mod page_encryption;
 #[path = "page_encryption_disabled.rs"]
 pub(crate) mod page_encryption;
 pub mod page_store;
+pub mod integer_runs;
 pub mod reader;
 pub mod writer;
