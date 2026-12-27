@@ -2,6 +2,10 @@
 
 RFC-0004 discipline. None of this is ceremony: every rule here exists because its absence produced a
 wrong number that somebody nearly acted on.
+Build the benchmark from the workspace root with the shipping CLI profile.
+
+    cargo build --locked --profile cli -p burrmill-bench
+
 
 ## Parity first, untimed, before any figure is printed
 
@@ -13,7 +17,7 @@ they differ.
 
 Prove the guard works rather than assuming it:
 
-    BREAK_PARITY=1 ./target/release/burrmill-bench
+    BREAK_PARITY=1 ./target/cli/burrmill-bench
 
 It drops one row from Burrmill's answer on purpose. The run must refuse. A guard nobody has watched
 refuse is not a guard.
@@ -60,8 +64,8 @@ The combined harness has DuckDB linked and a DataFusion session instantiated, so
 mostly theirs. Reporting that as Burrmill's would be a number that does not measure what it claims -
 here it errs pessimistic, which is no better. Use `fold` against a kept fixture for the real figure:
 
-    KEEP_FIXTURE=/tmp/fx ROWS=2000000 SEGMENTS=100 ./target/release/burrmill-bench
-    REPEATS=5 ./target/release/burrmill-bench fold /tmp/fx
+    KEEP_FIXTURE=/tmp/fx ROWS=2000000 SEGMENTS=100 ./target/cli/burrmill-bench
+    REPEATS=5 ./target/cli/burrmill-bench fold /tmp/fx
 
 ## The high-cardinality gate
 

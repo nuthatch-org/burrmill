@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+# Build with cargo build --locked --profile cli -p burrmill-bench
 # The full RFC-0044 slice-1 gate: segment sweep in both orderings, then the high-cardinality gate.
 set -u
-BIN=./target/release/burrmill-bench
+BIN=./target/cli/burrmill-bench
 echo "== segment sweep, 2,000,000 rows, 512 parties =="
 for seg in 1 100 1000 10000; do
   for order in duck_first burrmill_first; do

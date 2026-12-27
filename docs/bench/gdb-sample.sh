@@ -1,10 +1,11 @@
 #!/bin/bash
+# Build with cargo build --locked --profile cli -p burrmill-bench
 # usage: sample.sh <query> <samples> <out-prefix>
 # Runs burrmill alone in a loop of RUNS and samples all thread stacks with gdb.
 cd "$(git rev-parse --show-toplevel)"
 export TMPDIR=/tmp
 Q=$1; N=$2; OUT=$3
-DIR=${DIR:?SF10 parquet dir} ENGINE=burrmill QUERIES=$Q RUNS=40 ./target/release/burrmill-bench tpch > $OUT.run 2>&1 &
+DIR=${DIR:?SF10 parquet dir} ENGINE=burrmill QUERIES=$Q RUNS=40 ./target/cli/burrmill-bench tpch > $OUT.run 2>&1 &
 sleep 8
 PID=$(pgrep -x -u "$USER" burrmill-bench | head -1)
 : > $OUT.raw
