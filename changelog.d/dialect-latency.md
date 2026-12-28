@@ -1,0 +1,1 @@
+- Report warm p50 and p95 for paired small results in the dialect benchmark and check encoded rows outside the timed rounds (#348).

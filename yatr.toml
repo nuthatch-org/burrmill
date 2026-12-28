@@ -244,3 +244,8 @@ no_cache = true
 desc = "Every CI job but demo"
 depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "dist-test", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
 run = []
+
+[tasks.dialect-latency]
+desc = "Warm paired DuckDB and Burrmill dialect timings for results under 1,000 rows"
+run = ["cargo run --release -p burrmill-bench -- dialect-latency"]
+no_cache = true
