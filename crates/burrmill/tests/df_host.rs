@@ -1588,6 +1588,35 @@ fn a_value_past_its_own_limit_keeps_its_sentence() {
     );
 }
 
+/// A REQUIRED column a later segment lacks, or an earlier one, reads NULL there, and `IS NULL`
+/// counts it.
+#[test]
+fn a_required_column_some_segments_lack_is_nullable() {
+    for first_has_it in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = segment(tmp.path(), 1, &[(10, "x", "5")]);
+        let path = tmp.path().join("t-short.parquet");
+        let batch = RecordBatch::try_from_iter_with_nullable([(
+            "block_number",
+            Arc::new(UInt64Array::from(vec![11])) as ArrayRef,
+            false,
+        )])
+        .unwrap();
+        let f = std::fs::File::create(&path).unwrap();
+        let mut w = parquet::arrow::ArrowWriter::try_new(f, batch.schema(), None).unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+        let b = (path.clone(), std::fs::metadata(&path).unwrap().len());
+        let files = if first_has_it { vec![a, b] } else { vec![b, a] };
+        let mut engine = Engine::open_empty().unwrap();
+        engine
+            .register_facts("t", &declared(), files, &[], (None, None))
+            .unwrap();
+        let got = rows(&engine, "SELECT count(*) AS n FROM t WHERE who IS NULL");
+        assert_eq!(got, [json!({"n": 1})], "{first_has_it}");
+    }
+}
+
 /// nuthatch #1650, burrmill #518: a projection is not a pool consumer, so 8,192 cells of 100 kB are
 /// one 781 MiB batch before the caller can cap the answer, and a 448 MiB pool refuses it. The byte
 /// guard evaluates the projection a slice at a time.

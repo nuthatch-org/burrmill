@@ -41,6 +41,7 @@ mod nullsub;
 mod onerow;
 mod params;
 mod trycast;
+mod unify;
 mod utility;
 pub use params::Param;
 mod ordering;
@@ -400,6 +401,11 @@ impl Engine {
         }
         let groups = threads.max(1);
         for t in &tables {
+            if let Some(why) = &t.refused {
+                let refused = session::Refused(why.clone());
+                session.register_table(&t.name, Arc::new(refused));
+                continue;
+            }
             let provider: Arc<dyn TableProvider> = if t.files.is_empty() {
                 Arc::new(MemTable::try_new(t.schema.clone(), vec![vec![]]).map_err(df_err)?)
             } else {
@@ -469,7 +475,7 @@ impl Engine {
             .session
             .table_source(name)
             .and_then(|s| source_as_provider(&s).ok())
-            .is_some_and(|p| p.is::<datafusion_catalog::MemTable>());
+            .is_some_and(|p| p.is::<datafusion_catalog::MemTable>() || p.is::<session::Refused>());
         if table {
             return Err(BurrmillError::Plan(format!(
                 "Catalog Error: Existing object {name} is of type Table, trying to replace with type View"

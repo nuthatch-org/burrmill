@@ -158,9 +158,11 @@ impl Engine {
             // is in the later segments only, and the first one's schema would read it as NULL.
             let schemas = listed.iter().flat_map(|l| &l.schemas);
             let schemas: Vec<Schema> = schemas.map(|s| s.as_ref().clone()).collect();
-            Arc::new(Schema::try_merge(widen_integers(schemas)).map_err(|e| {
+            let schemas = widen_integers(schemas);
+            let merged = Schema::try_merge(schemas.clone()).map_err(|e| {
                 crate::BurrmillError::Substrate(format!("the segments of {name} disagree: {e}"))
-            })?)
+            })?;
+            Arc::new(super::unify::absent_is_null(name, &merged, &schemas)?)
         };
         let addresses: Vec<String> = declared
             .iter()
@@ -181,6 +183,7 @@ impl Engine {
                     partitions: Vec::new(),
                     partition_values: Vec::new(),
                     store_url: None,
+                    refused: None,
                 },
                 listed,
                 self.threads,
@@ -431,6 +434,11 @@ fn distinct(schemas: impl Iterator<Item = SchemaRef>) -> Vec<SchemaRef> {
 
 /// The distinct schemas of `files`, reading only footers no engine in this process has read.
 fn footer_schemas(files: &[(PathBuf, u64)]) -> Result<Vec<SchemaRef>> {
+    Ok(distinct(file_schemas(files)?.into_iter()))
+}
+
+/// Each file's schema, in `files` order, from the same cache.
+pub(super) fn file_schemas(files: &[(PathBuf, u64)]) -> Result<Vec<SchemaRef>> {
     let known: Vec<Option<SchemaRef>> = {
         let f = footers();
         files.iter().map(|k| f.by_file.get(k).cloned()).collect()
@@ -472,7 +480,7 @@ fn footer_schemas(files: &[(PathBuf, u64)]) -> Result<Vec<SchemaRef>> {
         }
         f.by_file.extend(read);
     }
-    Ok(distinct(each.into_iter()))
+    Ok(each)
 }
 
 /// The lists some engine in the process still has a table bound to, by first file. Nuthatch binds
@@ -523,7 +531,7 @@ fn listed(files: Vec<(PathBuf, u64)>) -> Result<Arc<Listed>> {
 /// One column at two integer widths across segments takes the type DuckDB's `union_by_name` gives
 /// it: the wider of one signedness, a signed type holding both otherwise, and HUGEINT for UBIGINT
 /// with BIGINT. The scan casts each file's column up to it.
-fn widen_integers(schemas: Vec<Schema>) -> Vec<Schema> {
+pub(super) fn widen_integers(schemas: Vec<Schema>) -> Vec<Schema> {
     let mut widest: std::collections::HashMap<&str, DataType> = std::collections::HashMap::new();
     for f in schemas.iter().flat_map(|s| s.fields()) {
         if f.data_type().is_integer() {

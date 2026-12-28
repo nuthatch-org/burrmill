@@ -29,6 +29,8 @@ use datafusion_physical_plan::metrics::{
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use parquet::arrow::async_reader::AsyncFileReader;
 
+use super::unify::{unify, union};
+
 pub(super) fn view_schema(schema: &Schema) -> Schema {
     let fields: Vec<Arc<Field>> = schema
         .fields()
@@ -63,6 +65,49 @@ pub struct NestTable {
     pub partition_values: Vec<Vec<ScalarValue>>,
     /// The store a keyed table's files are in, where it is not [`NEST_STORE`].
     pub store_url: Option<String>,
+    /// Why no statement may read this table: a segment cannot be read, or not with the others.
+    pub refused: Option<String>,
+}
+
+impl NestTable {
+    /// A nest's table `name` over `files`, or why it is refused: one table's segments never stop
+    /// another from answering.
+    fn sealed(
+        name: String,
+        files: Vec<(PathBuf, u64)>,
+        keyed: bool,
+        schema: std::result::Result<SchemaRef, String>,
+    ) -> Self {
+        let (schema, files, refused) = match schema {
+            Ok(schema) => (schema, files, None),
+            Err(why) => (Arc::new(Schema::empty()), Vec::new(), Some(why)),
+        };
+        NestTable {
+            name,
+            schema,
+            files,
+            wide: Vec::new(),
+            keyed,
+            lowercase: Vec::new(),
+            partitions: Vec::new(),
+            partition_values: Vec::new(),
+            store_url: None,
+            refused,
+        }
+    }
+}
+
+/// The columns of a nest table, by name over every segment's schema.
+fn by_segment(
+    table: &str,
+    files: &[(PathBuf, u64)],
+    schemas: &[SchemaRef],
+) -> crate::Result<SchemaRef> {
+    let owned = schemas.iter().map(|s| s.as_ref().clone()).collect();
+    let schemas = super::host::widen_integers(owned);
+    let names: Vec<_> = files.iter().map(|(p, _)| p.display().to_string()).collect();
+    let each = names.iter().map(String::as_str).zip(&schemas);
+    Ok(Arc::new(union(table, each)?))
 }
 
 impl NestTable {
@@ -114,20 +159,10 @@ pub fn discover_tables(segments: &Path) -> crate::Result<Vec<NestTable>> {
     let mut tables = Vec::new();
     for (name, mut files) in by_table {
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        let f = std::fs::File::open(&files[0].0)?;
-        let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
-        let schema = Arc::new(view_schema(meta.schema()));
-        tables.push(NestTable {
-            name,
-            schema,
-            files,
-            wide: Vec::new(),
-            keyed: false,
-            lowercase: Vec::new(),
-            partitions: Vec::new(),
-            partition_values: Vec::new(),
-            store_url: None,
-        });
+        let schema = super::host::file_schemas(&files)
+            .and_then(|s| by_segment(&name, &files, &s))
+            .map_err(|e| e.to_string());
+        tables.push(NestTable::sealed(name, files, false, schema));
     }
     tables.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(tables)
@@ -197,6 +232,7 @@ pub fn apply_schema_text(tables: &mut Vec<NestTable>, raw: &str) -> crate::Resul
             partitions: Vec::new(),
             partition_values: Vec::new(),
             store_url: None,
+            refused: None,
         });
     }
     tables.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1337,19 +1373,10 @@ pub async fn discover_store_tables(
     let mut tables = Vec::new();
     for (name, mut files) in by_table {
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        let (first, size) = &files[0];
-        let schema = footer_schema(store, &first.to_string_lossy(), *size).await?;
-        tables.push(NestTable {
-            name,
-            schema,
-            files,
-            wide: Vec::new(),
-            keyed: true,
-            lowercase: Vec::new(),
-            partitions: Vec::new(),
-            partition_values: Vec::new(),
-            store_url: None,
-        });
+        let schema = store_footers(store, &files)
+            .await?
+            .and_then(|s| by_segment(&name, &files, &s).map_err(|e| e.to_string()));
+        tables.push(NestTable::sealed(name, files, true, schema));
     }
     tables.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(tables)
@@ -1361,6 +1388,18 @@ pub async fn footer_schema(
     key: &str,
     size: u64,
 ) -> crate::Result<SchemaRef> {
+    read_footer(store, key, size)
+        .await?
+        .map_err(crate::BurrmillError::Substrate)
+}
+
+/// [`footer_schema`], telling a store that did not answer (the outer error) from a segment that is
+/// not readable Parquet (the inner).
+async fn read_footer(
+    store: &Arc<dyn object_store::ObjectStore>,
+    key: &str,
+    size: u64,
+) -> crate::Result<std::result::Result<SchemaRef, String>> {
     let sub =
         |e: datafusion_common::DataFusionError| crate::BurrmillError::Substrate(e.to_string());
     let file = PartitionedFile::new(store_location(Path::new(key), true)?.to_string(), size);
@@ -1369,9 +1408,49 @@ pub async fn footer_schema(
             .create_reader(0, file, None, &ExecutionPlanMetricsSet::new())
             .map_err(sub)?;
     let opts = ArrowReaderOptions::new();
-    let footer = reader.get_metadata(Some(&opts)).await?;
-    let meta = ArrowReaderMetadata::try_new(footer, opts)?;
-    Ok(Arc::new(view_schema(meta.schema())))
+    let meta = match reader.get_metadata(Some(&opts)).await {
+        Ok(footer) => ArrowReaderMetadata::try_new(footer, opts),
+        Err(e @ parquet::errors::ParquetError::External(_)) => return Err(e.into()),
+        Err(e) => Err(e),
+    };
+    Ok(meta
+        .map(|m| Arc::new(view_schema(m.schema())))
+        .map_err(|e| format!("segment {key} will not bind: {e}")))
+}
+
+/// Every key's footer, asked for together, in `files` order.
+async fn store_footers(
+    store: &Arc<dyn object_store::ObjectStore>,
+    files: &[(PathBuf, u64)],
+) -> crate::Result<std::result::Result<Vec<SchemaRef>, String>> {
+    use futures::{StreamExt, TryStreamExt};
+    let keys: Vec<(String, u64)> = files
+        .iter()
+        .map(|(p, len)| (p.to_string_lossy().into_owned(), *len))
+        .collect();
+    let read: Vec<_> = futures::stream::iter(&keys)
+        .map(|(key, len)| read_footer(store, key, *len))
+        .buffered(FOOTERS_IN_FLIGHT)
+        .try_collect()
+        .await?;
+    Ok(read.into_iter().collect())
+}
+
+/// Every file's footer, as one schema under [`unify`].
+pub(super) async fn store_schema(
+    store: &Arc<dyn object_store::ObjectStore>,
+    table: &str,
+    files: &[(PathBuf, u64)],
+) -> crate::Result<SchemaRef> {
+    let schemas = store_footers(store, files)
+        .await?
+        .map_err(crate::BurrmillError::Substrate)?;
+    let keys: Vec<_> = files.iter().map(|(p, _)| p.to_string_lossy()).collect();
+    let each = keys.iter().zip(&schemas);
+    Ok(Arc::new(unify(
+        table,
+        each.map(|(k, s)| (k.as_ref(), s.as_ref())),
+    )?))
 }
 
 /// What `store_location` gives a local file, canonicalising its directory once per `parents`.

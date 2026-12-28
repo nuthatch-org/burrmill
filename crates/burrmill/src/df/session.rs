@@ -54,6 +54,32 @@ use super::checked::{CheckedAgg, Mode};
 use super::fold::{FoldSubstitution, FoldTables, OwnedFoldPlanner};
 use super::physical_planner::DefaultPhysicalPlanner;
 use super::rule::CheckedArithmetic;
+use datafusion_catalog::default_table_source::source_as_provider;
+
+/// A table the catalogue lists, with no columns, and no statement may read.
+#[derive(Debug)]
+pub(super) struct Refused(pub(super) String);
+
+#[async_trait::async_trait]
+impl TableProvider for Refused {
+    fn schema(&self) -> arrow::datatypes::SchemaRef {
+        Arc::new(arrow::datatypes::Schema::empty())
+    }
+
+    fn table_type(&self) -> datafusion_expr::TableType {
+        datafusion_expr::TableType::Base
+    }
+
+    async fn scan(
+        &self,
+        _: &dyn Session,
+        _: Option<&Vec<usize>>,
+        _: &[datafusion_expr::Expr],
+        _: Option<usize>,
+    ) -> DFResult<Arc<dyn ExecutionPlan>> {
+        datafusion_common::plan_err!("{}", self.0)
+    }
+}
 
 /// Parquet footers by segment path. Segments never change once sealed, so an entry stays right.
 pub(super) type Footers = DefaultCache<object_store::path::Path, CachedFileMetadataEntry>;
@@ -1549,7 +1575,12 @@ impl ContextProvider for MiniSession {
             }
             _ => self.tables.get(name.table()).cloned(),
         };
-        found.ok_or_else(|| plan_datafusion_err!("no table {name}"))
+        let found = found.ok_or_else(|| plan_datafusion_err!("no table {name}"))?;
+        let provider = source_as_provider(&found).ok();
+        if let Some(Refused(why)) = provider.as_ref().and_then(|p| p.downcast_ref::<Refused>()) {
+            return Err(plan_datafusion_err!("table {name} is refused: {why}"));
+        }
+        Ok(found)
     }
     fn create_cte_work_table(
         &self,
