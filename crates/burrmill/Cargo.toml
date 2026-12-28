@@ -491,6 +491,11 @@ required-features = ["datafusion"]
 name = "parquet_dir"
 required-features = ["datafusion"]
 
+# The engine side of scripts/wrong-answer-sweep/sweep.py.
+[[example]]
+name = "sweep_runner"
+required-features = ["datafusion"]
+
 # DuckDB's sqllogictest suite against the engine (#386), run by docs/bench/sqllogictest.sh. `test`
 # runs its own unit tests (value text, comparison, MD5) under `cargo test --features sqllogictest`.
 [[example]]
