@@ -1,0 +1,1 @@
+- `x op ANY/ALL (subquery)` in a projection no longer fails the `optimize_projections` schema invariant; `test/sql/subquery` goes from 433 pass, 241 refused, 0 wrong, 180 error to 434 pass, 294 refused, 0 wrong, 126 error (#422).
