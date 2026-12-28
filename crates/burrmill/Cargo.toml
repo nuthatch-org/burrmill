@@ -46,6 +46,7 @@ datafusion = [
     "dep:datafusion-expr",
     "dep:datafusion-functions",
     "dep:datafusion-functions-aggregate",
+    "dep:datafusion-functions-aggregate-common",
     "dep:datafusion-functions-nested",
     "dep:datafusion-functions-window",
     "dep:datafusion-optimizer",
@@ -104,6 +105,7 @@ datafusion-execution = { version = "=55.3.0", default-features = false, optional
 datafusion-expr = { version = "=55.3.0", default-features = false, features = ["recursive_protection"], optional = true }
 datafusion-functions = { version = "=55.3.0", default-features = false, features = ["datetime_expressions", "encoding_expressions", "math_expressions", "regex_expressions", "string_expressions", "unicode_expressions"], optional = true }
 datafusion-functions-aggregate = { version = "=55.3.0", default-features = false, optional = true }
+datafusion-functions-aggregate-common = { version = "=55.3.0", default-features = false, optional = true }
 datafusion-functions-nested = { version = "=55.3.0", default-features = false, optional = true }
 datafusion-functions-window = { version = "=55.3.0", default-features = false, optional = true }
 datafusion-optimizer = { version = "=55.3.0", default-features = false, features = ["recursive_protection"], optional = true }
@@ -271,6 +273,11 @@ required-features = ["datafusion"]
 [[test]]
 name = "df_extreme"
 path = "tests/df_extreme.rs"
+required-features = ["datafusion"]
+
+[[test]]
+name = "df_floatextreme"
+path = "tests/df_floatextreme.rs"
 required-features = ["datafusion"]
 
 [[test]]

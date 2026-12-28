@@ -78,6 +78,7 @@ mod exclude;
 mod extreme;
 mod fastcast;
 mod files;
+mod floatextreme;
 mod floatsum;
 mod fold;
 mod gate;

@@ -629,6 +629,7 @@ impl MiniSession {
             let f = match f.name() {
                 "sum" | "avg" => super::floatsum::ExactDoubles::udaf(f),
                 "corr" => super::corr::Corr::udaf(f),
+                "min" | "max" => super::floatextreme::DuckExtreme::udaf(f),
                 "regr_slope" | "regr_r2" => super::regr::DuckRegr::udaf(f),
                 _ => f,
             };
@@ -876,6 +877,7 @@ impl MiniSession {
                 let before_post = r.name() == "FilterPushdown(Post)";
                 // Before distribution, so a sorted group-by is not given a hash repartition.
                 let before_requirements = r.name() == "EnsureRequirements";
+                let after_topk = r.name() == "LimitAggregation";
                 before_requirements
                     .then(|| {
                         Arc::new(super::runninggroups::RunningGroups)
@@ -886,7 +888,14 @@ impl MiniSession {
                         Arc::new(super::topkfilter::TopKMergeOrder)
                             as Arc<dyn PhysicalOptimizerRule + Send + Sync>
                     }))
-                    .chain(std::iter::once(r))
+                    .chain(std::iter::once(match before_post {
+                        true => Arc::new(super::floatextreme::NoFloatMaxBound(r)),
+                        false => r,
+                    }))
+                    .chain(after_topk.then(|| {
+                        Arc::new(super::floatextreme::NoFloatTopK)
+                            as Arc<dyn PhysicalOptimizerRule + Send + Sync>
+                    }))
                     .chain(after_selection.then(|| {
                         Arc::new(super::buildside::BuildOnSmaller)
                             as Arc<dyn PhysicalOptimizerRule + Send + Sync>
