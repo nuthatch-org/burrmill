@@ -1,0 +1,1 @@
+- The sqllogictest harness now runs DuckDB's files that `require parquet` or `require json`: 2,282 more records run (447 pass, 34 wrong), and no record that ran before changes. The baseline is not yet updated (#429).

@@ -70,7 +70,7 @@ pub struct Script {
 }
 
 /// `require` arguments that hold for the harness as they hold for a stock DuckDB build: platform
-/// and storage switches that change nothing a statement answers.
+/// and storage switches that change nothing a statement answers, and the two extensions below.
 fn require_holds(params: &[String]) -> bool {
     let p = params.first().map(String::as_str).unwrap_or("");
     let n = |i: usize| params.get(i).and_then(|v| v.parse::<u64>().ok());
@@ -88,7 +88,10 @@ fn require_holds(params: &[String]) -> bool {
         | "no_extension_autoloading"
         | "no_vector_verification"
         | "no_latest_storage"
-        | "core_functions" => true,
+        | "core_functions"
+        // Formats Burrmill reads (#429). SQL opens no files, so a record that does fails as such.
+        | "parquet"
+        | "json" => true,
         // DuckDB's STANDARD_VECTOR_SIZE is 2048.
         "vector_size" => n(1).is_some_and(|v| v <= 2048),
         "exact_vector_size" => n(1) == Some(2048),
@@ -561,5 +564,16 @@ fn collect_lines(nodes: &[Node], out: &mut Vec<(usize, String)>) {
             Node::Loop { body, .. } => collect_lines(body, out),
             Node::Item(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn requiring_a_format_the_engine_reads_does_not_skip_the_file() {
+        for name in ["parquet", "json"] {
+            assert!(super::require_holds(&[name.to_string()]), "{name}");
+        }
+        assert!(!super::require_holds(&["icu".to_string()]));
     }
 }
