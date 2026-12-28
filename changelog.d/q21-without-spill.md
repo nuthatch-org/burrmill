@@ -1,0 +1,1 @@
+- TPC-H Q21 at SF10 answers within the default 2 GiB budget without a spill directory: a `<>` beside a key's equality on files proven in key order joins each key's smallest and largest value, and builds on the asking rows where they fit, whether or not a spill directory is set (#435)

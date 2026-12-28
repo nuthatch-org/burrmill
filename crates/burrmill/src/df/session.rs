@@ -689,12 +689,14 @@ impl MiniSession {
                 b.memory_bytes - b.memory_bytes / 8,
             )) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
         });
-        let other_keys = budget.filter(|b| b.spill.is_some()).map(|b| {
+        // Neither of these needs somewhere to spill: the min/max groups stream when the files
+        // prove the key order, and the join built from the asking rows is small enough to hold.
+        let other_keys = budget.map(|b| {
             Arc::new(super::otherkeys::OtherKeys {
                 build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
             }) as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>
         });
-        let keys_first = budget.filter(|b| b.spill.is_some()).map(|b| {
+        let keys_first = budget.map(|b| {
             Arc::new(super::otherkeys::KeysFirst {
                 build_bytes: (b.memory_bytes - b.memory_bytes / 8) as u64 / 2,
             }) as Arc<dyn PhysicalOptimizerRule + Send + Sync>
