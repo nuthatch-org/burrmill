@@ -804,6 +804,7 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "sha2",
+ "simdutf8",
  "sqllogictest",
  "sqlparser",
  "tempfile",
@@ -874,6 +875,7 @@ dependencies = [
  "parquet",
  "serde",
  "serde_json",
+ "simdutf8",
 ]
 
 [[package]]
