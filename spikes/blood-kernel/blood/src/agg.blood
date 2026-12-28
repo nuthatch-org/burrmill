@@ -1,0 +1,123 @@
+namespace bkernel;
+
+@derive(Copy)
+pub struct Agg {
+    key_row: u64 = 0,
+    key_null: bool = false,
+    rows: u64 = 0,
+    sum: Sum,
+    fsum: f64 = 0.0,
+    imin: i64 = 0,
+    imax: i64 = 0,
+    fmin: f64 = 0.0,
+    fmax: f64 = 0.0,
+}
+
+/// DuckDB's order on doubles: NaN is above everything and equal to itself.
+fn le(a: f64, b: f64) -> bool {
+    if std.f64.is_nan(b) { return true }
+    if std.f64.is_nan(a) { return false }
+    a <= b
+}
+
+fn update(d: [u8], v: Col, i: u64, mut a: Agg) {
+    a.rows = a.rows + 1
+    if !valid(d, v, i) { return }
+    if v.ty == 1 {
+        let x = get_i64(d, v, i)
+        if a.sum.n == 0 || x < a.imin { a.imin = x }
+        if a.sum.n == 0 || x > a.imax { a.imax = x }
+        add(mut a.sum, x)
+    } else {
+        let x = std.f64.from_bits(std.bytes.load_u64_le(d, v.data_at + i * 8))
+        if a.sum.n == 0 || le(x, a.fmin) { a.fmin = x }
+        if a.sum.n == 0 || le(a.fmax, x) { a.fmax = x }
+        a.fsum = a.fsum + x
+        a.sum.n = a.sum.n + 1
+    }
+}
+
+/// The bytes of row `i`'s key: a string's own bytes, or an integer's eight.
+fn key_start(d: [u8], k: Col, i: u64) -> u64 {
+    if k.ty == 4 { k.data_at + std.bytes.load_u64_le(d, k.offsets_at + i * 8) } else { k.data_at + i * 8 }
+}
+
+fn key_end(d: [u8], k: Col, i: u64) -> u64 {
+    if k.ty == 4 { k.data_at + std.bytes.load_u64_le(d, k.offsets_at + (i + 1) * 8) } else { k.data_at + i * 8 + 8 }
+}
+
+fn push_row(d: [u8], k: Col, grouped: bool, v: Col, a: Agg, mut out: std.bytes.Bytes) {
+    if grouped {
+        if a.key_null {
+            push_null(mut out)
+        } else if k.ty == 4 {
+            out.push_str("x")
+            for at in key_start(d, k, a.key_row)..key_end(d, k, a.key_row) { hex_byte(mut out, d[at]) }
+        } else {
+            out.push_i64(get_i64(d, k, a.key_row))
+        }
+        out.push_str(",")
+    }
+    out.push_u64(a.rows)
+    out.push_str(",")
+    out.push_u64(a.sum.n)
+    out.push_str(",")
+    if a.sum.n == 0 {
+        out.push_str("\\N,\\N,\\N")
+    } else if v.ty == 1 {
+        push_i128(mut out, a.sum)
+        out.push_str(",")
+        out.push_i64(a.imin)
+        out.push_str(",")
+        out.push_i64(a.imax)
+    } else {
+        push_f64(mut out, a.fsum)
+        out.push_str(",")
+        push_f64(mut out, a.fmin)
+        out.push_str(",")
+        push_f64(mut out, a.fmax)
+    }
+    out.push_str("\n")
+}
+
+/// count(*), count(v), sum, min, max of one integer or double column, grouped or not by one
+/// string or integer column. Groups print in order of first appearance.
+pub fn agg(d: [u8], t: Table, key: str, val: str, mut out: std.bytes.Bytes) fails { Bad } {
+    let v = t.col(val)?
+    if v.ty != 1 && v.ty != 3 { fail bad("value column must be an integer or a double") }
+    let grouped = !key.is_empty()
+    let k = if grouped { t.col(key)? } else { Col {} }
+    if grouped && k.ty != 1 && k.ty != 4 { fail bad("key column must be a string or an integer") }
+    let groups: Vec<Agg> = []
+    let index: Map<Vec<u8>, u64> = Map.new()
+    let null_at: u64 = 0
+    if !grouped { groups.push(Agg { sum: Sum {} }) }
+    for i in 0..t.rows {
+        let g: u64 = 0
+        if grouped {
+            if !valid(d, k, i) {
+                if null_at == 0 {
+                    groups.push(Agg { key_null: true, sum: Sum {} })
+                    null_at = groups.len()
+                }
+                g = null_at - 1
+            } else {
+                let from = key_start(d, k, i)
+                let to = key_end(d, k, i)
+                g = try {
+                    index.get(d[from..to].to_vec())?
+                } catch {
+                    NotFound { .. } => {
+                        index.insert(d[from..to].to_vec(), groups.len())
+                        groups.push(Agg { key_row: i, sum: Sum {} })
+                        groups.len() - 1
+                    },
+                }
+            }
+        }
+        update(d, v, i, mut groups[g])
+    }
+    if grouped { out.push_str("key,") }
+    out.push_str("rows,n,sum,min,max\n")
+    for a in groups { push_row(d, k, grouped, v, a, mut out) }
+}

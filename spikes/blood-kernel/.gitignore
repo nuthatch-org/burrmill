@@ -1,0 +1,7 @@
+target/
+build/
+__pycache__/
+*.bkc
+*.parquet
+*.duckdb
+.blood/

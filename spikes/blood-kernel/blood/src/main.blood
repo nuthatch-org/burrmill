@@ -1,0 +1,55 @@
+namespace bkernel;
+
+/// `burrmill-blood q6|q1 FILE [--timing]` or `burrmill-blood agg FILE VALUE [KEY] [--timing]`.
+pub fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Bad, std.sys.IoError } {
+    let timing = false
+    let words: Vec<str> = []
+    for a in args {
+        if a == "--timing" { timing = true } else { words.push(a.clone()) }
+    }
+    if words.len() < 2 { fail bad("usage: burrmill-blood q6|q1 FILE, or agg FILE VALUE [KEY]") }
+    let start = std.perf.now_ns()
+    let d = std.sys.Fs.read(words[1])?
+    let t = parse(d)?
+    let loaded = std.perf.now_ns()
+    let a0 = std.perf.heap_allocs()
+    let b0 = std.perf.heap_bytes()
+    let out = std.bytes.Bytes.new()
+    if words[0] == "q6" {
+        q6(d, t, mut out)?
+    } else if words[0] == "q1" {
+        q1(d, t, mut out)?
+    } else if words[0] == "agg" && words.len() >= 3 {
+        let key = if words.len() > 3 { words[3].clone() } else { "" }
+        agg(d, t, key, words[2], mut out)?
+    } else {
+        fail bad("unknown query")
+    }
+    let done = std.perf.now_ns()
+    let a1 = std.perf.heap_allocs()
+    let b1 = std.perf.heap_bytes()
+    std.sys.Stdio.write_out(out.view_of())?
+    if timing {
+        let load_ns = loaded - start
+        let kernel_ns = done - loaded
+        let allocs = a1 - a0
+        let bytes = b1 - b0
+        std.sys.Stdio.eprintln("load_ns=$load_ns kernel_ns=$kernel_ns kernel_allocs=$allocs kernel_alloc_bytes=$bytes total_allocs=$a1")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        run(std.os.args())?
+        0
+    } catch {
+        Bad.Msg { text } => {
+            std.sys.Stdio.eprintln("error: $text")
+            2
+        },
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: cannot read or write")
+            2
+        },
+    }
+}

@@ -1,0 +1,88 @@
+namespace bkernel;
+
+/// An exact 128-bit signed sum as two words: Blood has no i128.
+@derive(Copy)
+pub struct Sum { lo: u64 = 0, hi: i64 = 0, n: u64 = 0 }
+
+@inline(always)
+@overflow(wrap)
+pub fn add(mut s: Sum, x: i64) {
+    let ux = x.to_u64()
+    let lo = s.lo + ux
+    let carry: i64 = if lo < ux { 1 } else { 0 }
+    let ext: i64 = if x < 0 { -1 } else { 0 }
+    s.lo = lo
+    s.hi = s.hi + ext + carry
+    s.n = s.n + 1
+}
+
+/// Decimal text of the 128-bit value, by long division over 32-bit limbs.
+@overflow(wrap)
+pub fn push_i128(mut out: std.bytes.Bytes, s: Sum) {
+    let lo = s.lo
+    let hi = s.hi.to_u64()
+    if s.hi < 0 {
+        out.push_byte(45)
+        lo = ~lo + 1
+        hi = ~hi
+        if lo == 0 { hi = hi + 1 }
+    }
+    let digits: Vec<u8> = []
+    loop {
+        let limbs: [u64; 4] = [hi >> 32, hi & 0xffff_ffff, lo >> 32, lo & 0xffff_ffff]
+        let rem: u64 = 0
+        let any: u64 = 0
+        for i in 0..4u64 {
+            let cur = (rem << 32) | limbs[i]
+            limbs[i] = cur / 10
+            rem = cur % 10
+            any = any | limbs[i]
+        }
+        digits.push(48 + rem.to_u8())
+        hi = (limbs[0] << 32) | limbs[1]
+        lo = (limbs[2] << 32) | limbs[3]
+        if any == 0 { break }
+    }
+    for i in 0..digits.len() {
+        out.push_byte(digits[digits.len() - 1 - i])
+    }
+}
+
+/// The sum as a double, correctly rounded only while it fits in i64.
+pub fn to_f64(s: Sum) -> f64 fails { Bad } {
+    let small = s.lo.to_i64()
+    if (s.hi == 0 && small >= 0) || (s.hi == -1 && small < 0) { return small.to_f64() }
+    fail bad("average of a sum past 64 bits is not supported")
+}
+
+const MAX_PRODUCT: u64 = 999_999_999_999_999_999
+
+/// `a * b`, refused past DECIMAL(18) as DuckDB refuses it.
+@inline
+pub fn mul(a: i64, b: i64) -> i64 fails { Bad } {
+    let ma: u64 = if a < 0 { 0u64.wrapping_sub(a.to_u64()) } else { a.to_u64() }
+    let mb: u64 = if b < 0 { 0u64.wrapping_sub(b.to_u64()) } else { b.to_u64() }
+    if (ma >= 1_000_000_000 || mb >= 1_000_000_000) && mb != 0 && ma > MAX_PRODUCT / mb {
+        fail bad("overflow in DECIMAL(18) multiplication")
+    }
+    a * b
+}
+
+pub fn hex_byte(mut out: std.bytes.Bytes, b: u8) {
+    let hi = b >> 4
+    let lo = b & 15
+    out.push_byte(if hi < 10 { 48 + hi } else { 55 + hi })
+    out.push_byte(if lo < 10 { 48 + lo } else { 55 + lo })
+}
+
+pub fn push_null(mut out: std.bytes.Bytes) { out.push_str("\\N") }
+
+pub fn push_sum(mut out: std.bytes.Bytes, s: Sum) {
+    if s.n == 0 { push_null(mut out) } else { push_i128(mut out, s) }
+}
+
+/// A double as `f` and its bit pattern, so no formatting can hide a difference.
+pub fn push_f64(mut out: std.bytes.Bytes, x: f64) {
+    out.push_str("f")
+    out.push_u64(std.f64.to_bits(x))
+}
