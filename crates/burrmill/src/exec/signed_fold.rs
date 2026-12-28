@@ -927,3 +927,98 @@ fn fold_case(s: &str, kf: crate::plan::KeyFn, out: &mut String) {
         (crate::plan::KeyFn::Upper, false) => out.extend(s.chars().flat_map(|c| c.to_uppercase())),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::Plan;
+    use parquet::arrow::ArrowWriter;
+    use parquet::basic::Compression;
+    use parquet::file::properties::WriterProperties;
+
+    const BATCH: usize = 8192;
+    /// Optimised builds allocate less here than the debug build CI tests.
+    const DECODE: u64 = if cfg!(debug_assertions) { 81 } else { 78 };
+    const MORSEL: u64 = if cfg!(debug_assertions) { 775 } else { 748 };
+
+    /// One row group of eight batches, a data page a batch in each column.
+    fn sealed() -> (tempfile::TempDir, SealedSegments) {
+        let dir = tempfile::tempdir().unwrap();
+        let rows = 8 * BATCH;
+        let text = |f: &dyn Fn(usize) -> String| -> ArrayRef {
+            Arc::new(StringArray::from_iter_values((0..rows).map(f)))
+        };
+        let batch = RecordBatch::try_from_iter([
+            ("from", text(&|i| format!("0x{:040x}", i % 200))),
+            ("to", text(&|i| format!("0x{:040x}", (i + 1) % 200))),
+            ("value", text(&|i| (i % 1_000).to_string())),
+        ])
+        .unwrap();
+        let props = WriterProperties::builder()
+            .set_compression(Compression::SNAPPY)
+            .set_data_page_row_count_limit(BATCH)
+            .build();
+        let file = std::fs::File::create(dir.path().join("t-0.parquet")).unwrap();
+        let mut w = ArrowWriter::try_new(file, batch.schema(), Some(props)).unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+        let segments = SealedSegments::discover("t", dir.path()).unwrap();
+        (dir, segments)
+    }
+
+    fn net_balances() -> SignedFold {
+        let Plan::SignedFold(plan) = crate::plan::plan(
+            r#"SELECT addr, SUM(d) AS net FROM (
+                   SELECT "to" AS addr, TRY_CAST("value" AS HUGEINT) AS d FROM t
+                   UNION ALL
+                   SELECT "from" AS addr, -TRY_CAST("value" AS HUGEINT) AS d FROM t
+               ) GROUP BY addr HAVING SUM(d) <> 0 ORDER BY addr"#,
+        )
+        .unwrap();
+        plan
+    }
+
+    /// The page decode loop, on the reader `fold_morsel` builds (#660). Each batch is three string
+    /// arrays from a new page each.
+    #[test]
+    fn decoding_a_batch_of_pages_allocates_a_fixed_number_of_times() {
+        let (_dir, segments) = sealed();
+        let morsels = segments.morsels().unwrap();
+        let m = &morsels[0];
+        let mask = projection_mask(&m.meta, &net_balances(), &[0, 1], None).unwrap();
+        let file = std::fs::File::open(&m.path).unwrap();
+        let mut reader = ParquetRecordBatchReaderBuilder::new_with_metadata(file, m.meta.clone())
+            .with_batch_size(BATCH)
+            .with_row_groups(vec![m.row_group])
+            .with_projection(mask)
+            .build()
+            .unwrap();
+        // The first batch opens each column's chunk.
+        reader.next().unwrap().unwrap();
+        for _ in 0..3 {
+            let batch = assert_allocs!(DECODE, reader.next().unwrap().unwrap());
+            assert_eq!(batch.num_rows(), BATCH);
+        }
+    }
+
+    /// A whole morsel as the fold runs it: the file opened, eight batches decoded, parsed and
+    /// probed into groups already there (#660).
+    #[test]
+    fn folding_a_warm_morsel_allocates_a_fixed_number_of_times() {
+        let (_dir, segments) = sealed();
+        let plan = net_balances();
+        let branches = [&segments, &segments];
+        let fold = SignedFoldExec::new(&plan, &branches, Limits::default());
+        let scans = fold.scans();
+        let morsels = segments.morsels().unwrap();
+        assert_eq!((morsels.len(), morsels[0].len), (1, 8 * BATCH));
+        let deadline = Instant::now() + std::time::Duration::from_secs(600);
+        let shared = SharedAgg::default();
+        let mut scatter = Scatter::default();
+        let (read, skipped) = assert_allocs!(MORSEL, {
+            fold.fold_morsel(0, &scans, &morsels[0], deadline, &mut scatter, &shared)
+                .unwrap()
+        });
+        assert_eq!((read, skipped), (8 * BATCH as u64, 0));
+    }
+}

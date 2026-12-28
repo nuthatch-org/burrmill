@@ -1,0 +1,1 @@
+- Tests hold the exact number of allocations of a warm Parquet decode, filter and projection, and hash-aggregate probe, so one added to them fails CI. (#660)
