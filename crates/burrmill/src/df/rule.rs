@@ -71,6 +71,7 @@ const SAFE_SCALARS: &[&str] = &[
     "burrmill_nullable",
     // A count of elements or characters.
     "len",
+    "strlen",
     "sign",
     "burrmill_round_int",
     // `intervals::IntervalFn`: an interval's length in nanoseconds, under 10^26.

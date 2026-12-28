@@ -421,6 +421,7 @@ dependencies = [
  "rayon",
  "recursive",
  "regex",
+ "regex-syntax",
  "rustc-hash",
  "serde_json",
  "sha2",

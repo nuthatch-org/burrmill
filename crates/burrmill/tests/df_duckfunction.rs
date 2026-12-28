@@ -260,3 +260,54 @@ fn list_concat_skips_null_lists_but_pipes_propagate_them() {
         vec![json!({"a":true,"b":true,"c":true,"d":"INTEGER[]","e":"INTEGER[]","f":"BIGINT[]"})]
     );
 }
+
+/// `[subject, pattern, replacement, options, result, strlen]`.
+type Case = (String, String, String, String, Option<String>, Option<i64>);
+
+/// `strlen` is a string's length in bytes and `regexp_replace` answers, row by row, as DuckDB
+/// 2.0.1 printed it: `[subject, pattern, replacement, options, result, strlen]` per line.
+#[test]
+fn regexp_replace_and_strlen_as_duckdb() {
+    let e = Engine::open_empty().unwrap();
+    let cases: Vec<Case> = include_str!("regexp_replace_duckdb.jsonl")
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    // One query per pattern, with every subject a row of the same batch.
+    let mut by_pattern = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (s, p, r, o, v, n) in &cases {
+        by_pattern.entry((p, r, o)).or_default().push((s, v, n));
+    }
+    for ((p, r, o), subjects) in by_pattern {
+        let values: Vec<String> = subjects
+            .iter()
+            .enumerate()
+            .map(|(i, (s, ..))| format!("({i}, CAST({s} AS VARCHAR))"))
+            .collect();
+        let sql = format!(
+            "SELECT regexp_replace(s, '{p}', '{r}', '{o}') AS v, strlen(s) AS n \
+             FROM (VALUES {}) t(i, s) ORDER BY i",
+            values.join(", ")
+        );
+        let want: Vec<Value> = subjects
+            .iter()
+            .map(|(_, v, n)| json!({"v": v, "n": n}))
+            .collect();
+        assert_eq!(rows(&e, &sql), want, "{sql}");
+    }
+}
+
+/// `strlen` takes text alone, as DuckDB's does.
+#[test]
+fn strlen_counts_bytes_of_text_only() {
+    let e = Engine::open_empty().unwrap();
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT strlen('héllo') AS a, strlen(NULL) AS b, strlen('🎉') AS c, strlen('') AS d"
+        ),
+        vec![json!({"a": 6, "b": null, "c": 4, "d": 0})]
+    );
+    assert!(fails(&e, "SELECT strlen(1)").contains("strlen"));
+    assert!(fails(&e, "SELECT strlen([1])").contains("strlen"));
+}
