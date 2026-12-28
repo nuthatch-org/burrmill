@@ -1125,3 +1125,49 @@ fn a_natural_join_on_names_alike_but_for_case_is_refused() {
         vec![serde_json::json!({"hello": 1, "x": 2, "z": 4})]
     );
 }
+
+/// #385: ClickBench Q28 and Q29. Bytes, not characters, each as DuckDB 2.0.1 answers it, over
+/// plain, view, large and dictionary text alike.
+#[test]
+fn strlen_counts_bytes_as_duckdb_does() {
+    let engine = Engine::open_empty().unwrap();
+    assert_eq!(
+        one_row(
+            &engine,
+            "SELECT strlen(NULL) a, strlen('') b, strlen('é€😀') c, length('é€😀') d, \
+             STRLEN('e\u{301}') e, typeof(strlen('a')) f"
+        ),
+        vec![serde_json::json!({"a": null, "b": 0, "c": 9, "d": 3, "e": 3, "f": "BIGINT"})]
+    );
+    for ty in [
+        "Utf8",
+        "Utf8View",
+        "LargeUtf8",
+        "Dictionary(Int32, Utf8)",
+        "Dictionary(Int32, Utf8View)",
+    ] {
+        // The long value does not fit inside a view.
+        let sql = format!(
+            "SELECT strlen(arrow_cast(v, '{ty}')) n FROM (VALUES (1, 'é'), (2, NULL), (3, ''), \
+             (4, 'é'), (5, 'a long value of naïve text')) t(i, v) ORDER BY i"
+        );
+        let want: Vec<_> = [Some(2), None, Some(0), Some(2), Some(27)]
+            .iter()
+            .map(|n| serde_json::json!({ "n": n }))
+            .collect();
+        assert_eq!(one_row(&engine, &sql), want, "{ty}");
+    }
+    // DuckDB takes VARCHAR only.
+    for arg in [
+        "1",
+        "1.5",
+        "true",
+        "DATE '2020-01-01'",
+        "[1, 2]",
+        "'a', 'b'",
+        "",
+    ] {
+        let sql = format!("SELECT strlen({arg})");
+        assert!(engine.sql(&sql).is_err(), "{sql}");
+    }
+}

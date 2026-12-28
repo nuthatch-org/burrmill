@@ -1,0 +1,1 @@
+- `strlen` answers as DuckDB's does: a string's length in UTF-8 bytes, as BIGINT, where it was refused as an unknown function (#385)
