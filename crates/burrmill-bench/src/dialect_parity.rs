@@ -679,6 +679,7 @@ pub fn latency() -> anyhow::Result<()> {
     let repeats = crate::env_usize("REPEATS", 31).max(1);
     let fresh = crate::env_flag("FRESH");
     let only = std::env::var("SQL").ok();
+    let stream_collect = crate::env_flag("STREAM_COLLECT");
     // Off the bench's runtime: `Engine::sql` blocks on one of its own.
     std::thread::spawn(move || -> anyhow::Result<()> {
         let corpus: Vec<&str> = match &only {
@@ -690,7 +691,18 @@ pub fn latency() -> anyhow::Result<()> {
             Ok(stmt.query_arrow([])?.map(|b| b.num_rows()).sum())
         };
         let burr_once = |sql: &str| -> anyhow::Result<usize> {
-            Ok(engine.sql(sql)?.iter().map(|b| b.num_rows()).sum())
+            // Reproduce the former Engine::sql collection path on the same build.
+            let batches = if stream_collect {
+                let mut out = Vec::new();
+                engine.sql_for_each(sql, |b| {
+                    out.push(b);
+                    Ok(())
+                })?;
+                out
+            } else {
+                engine.sql(sql)?
+            };
+            Ok(batches.iter().map(|b| b.num_rows()).sum())
         };
         let mut duck_tail = Vec::new();
         let mut burr_tail = Vec::new();
@@ -711,6 +723,12 @@ pub fn latency() -> anyhow::Result<()> {
             for batch in engine.sql(sql)? {
                 rows.extend(burrmill::df::encode::rows(&batch)?);
             }
+            let mut streamed = Vec::new();
+            engine.sql_for_each(sql, |b| {
+                streamed.extend(burrmill::df::encode::rows(&b)?);
+                Ok(())
+            })?;
+            anyhow::ensure!(rows == streamed, "collection changed rows for {sql}");
             if want != Value::Array(rows) {
                 differences += 1;
                 println!("DIFF\t{sql}");
@@ -765,7 +783,7 @@ pub fn latency() -> anyhow::Result<()> {
         println!(
             "LATENCY\tstatements={}\tat_or_under={at_or_under}\tskipped={skipped}\t\
              geomean_ratio={geomean:.2}\tduck_sum_us={duck_sum}\tburr_sum_us={burr_sum}\t\
-             threads={threads}\trepeats={repeats}\tfresh={fresh}",
+             threads={threads}\trepeats={repeats}\tfresh={fresh}\tstream_collect={stream_collect}",
             timed.len()
         );
         std::thread::spawn(move || drop(engine))
