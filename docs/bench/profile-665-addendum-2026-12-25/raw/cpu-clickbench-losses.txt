@@ -1,0 +1,35 @@
+== CPU, clickbench: 27023 samples of 10 ms = 270.2 CPU s
+ 1 15.25%    4122 regex_automata::nfa::thompson::backtrack::BoundedBacktracker::search_imp
+        inlined 17.5%  regex_automata::nfa::thompson::backtrack::Visited::insert (regex-automata-0.4.19/src/nfa/thompson/backtrack.rs:1825)
+        inlined 15.3%  regex_automata::nfa::thompson::backtrack::BoundedBacktracker::step (regex-automata-0.4.19/src/nfa/thompson/backtrack.rs:1473)
+        inlined  6.7%  alloc::raw_vec::RawVecInner<A>::non_null (library/alloc/src/raw_vec/mod.rs:612)
+        queries C29 100%
+ 2 13.38%    3616 snap::decompress::Decoder::decompress
+        inlined 20.0%  core::ptr::copy_nonoverlapping (library/core/src/ptr/mod.rs:547)
+        inlined 12.2%  snap::decompress::TagEntry::num_tag_bytes (snap-1.1.2/src/decompress.rs:428)
+        inlined  8.4%  snap::decompress::Decompress::decompress (snap-1.1.2/src/decompress.rs:135)
+        queries C24 31%, C23 24%, C28 11%, C35 11%, C34 11%, C29 10%
+ 3  8.49%    2295 core::str::converts::from_utf8
+        inlined 15.4%  core::str::validations::utf8_char_width (library/core/src/str/validations.rs:279)
+        inlined 10.4%  <usize>::wrapping_sub (library/core/src/num/uint_macros.rs:2494)
+        inlined  9.7%  core::str::validations::run_utf8_validation (library/core/src/str/validations.rs:187)
+        queries C23 59%, C24 11%, C29 8%, C35 7%, C34 6%, C28 5%
+ 4  6.62%    1788 libc __memmove_avx_unaligned_erms
+        inlined 100.0%  libc __memmove_avx_unaligned_erms (libc.so.6)
+        queries C35 27%, C34 27%, C29 20%, C28 8%, C33 7%, C18 5%
+ 5  4.90%    1325 libc __syscall_cancel_arch
+        inlined 100.0%  libc __syscall_cancel_arch (libc.so.6)
+        queries C24 52%, C23 13%, C34 11%, C29 7%, C35 6%, C28 5%
+ 6  4.84%    1308 libc __memset_avx2_unaligned_erms
+        inlined 100.0%  libc __memset_avx2_unaligned_erms (libc.so.6)
+        queries C24 31%, C33 14%, C23 14%, C29 10%, C34 8%, C35 7%
+ 7  4.18%    1129 arrow_arith::arity::try_binary_no_nulls
+ 8  3.63%     980 regex_automata::hybrid::search::find_fwd
+ 9  3.11%     841 hashbrown::raw::RawTable<T,A>::reserve_rehash
+10  2.78%     752 datafusion_physical_expr_common::binary_view_map::ArrowBytesViewMap<V>::insert_if_new
+11  2.66%     719 <datafusion_physical_plan::aggregates::group_values::multi_group_by::GroupValuesColumn<_> as datafusion_physical_plan::aggregates::group_values::GroupValues>::intern
+12  2.25%     607 libc __memcmp_avx2_movbe
+13  1.65%     445 <hashbrown::table::HashTable<T> as datafusion_common::utils::proxy::HashTableAllocExt>::insert_accounted
+14  1.45%     392 foldhash::hash_bytes_long
+15  1.05%     285 <burrmill::df::checked::Single<_> as datafusion_expr_common::accumulator::Accumulator>::update_batch
+

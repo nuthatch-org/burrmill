@@ -1,0 +1,7 @@
+Q21 load1=5.01 cpu_runs1=5.59 cpu_runs4=18.98 per_run=4.46
+Q6 load1=5.01 cpu_runs1=2.03 cpu_runs4=6.52 per_run=1.5
+Q1 load1=5.49 cpu_runs1=4.30 cpu_runs4=16.99 per_run=4.23
+Q7 load1=5.49 cpu_runs1=3.86 cpu_runs4=13.64 per_run=3.26
+Q19 load1=6.01 cpu_runs1=3.29 cpu_runs4=11.66 per_run=2.79
+Q10 load1=6.01 cpu_runs1=4.76 cpu_runs4=17.48 per_run=4.24
+Q9 load1=6.94 cpu_runs1=7.69 cpu_runs4=29.96 per_run=7.42
