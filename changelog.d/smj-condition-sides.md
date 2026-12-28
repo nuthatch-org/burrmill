@@ -1,0 +1,1 @@
+- Fix a wrong answer from a spilling join with a condition beside its key, as in `ON a.k = b.k AND a.s < b.s`: an inner join that became a sort-merge join under a budget with a spill directory read the condition with its sides exchanged and answered other rows, and a left join could fail on an Arrow nullability error. (#435)
