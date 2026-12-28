@@ -423,7 +423,10 @@ fn evict(path: &Path) {
     use std::os::fd::AsRawFd;
     if let Ok(f) = std::fs::File::open(path) {
         // SAFETY: a valid descriptor and plain integers.
+        #[cfg(target_os = "linux")]
         unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        #[cfg(not(target_os = "linux"))]
+        let _ = &f;
     }
 }
 
@@ -452,7 +455,7 @@ fn resident_percent(path: &Path) -> Option<f64> {
         if m == libc::MAP_FAILED {
             return None;
         }
-        let rc = libc::mincore(m, len, vec.as_mut_ptr());
+        let rc = libc::mincore(m, len, vec.as_mut_ptr() as *mut i8);
         libc::munmap(m, len);
         if rc != 0 {
             return None;
