@@ -451,7 +451,22 @@ fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPla
     let on_dictionary = |e: &&Arc<dyn PhysicalExpr>| reads(e).iter().any(|i| columns.contains(i));
 
     // The scan keeps its predicate, for the statistics and bloom filters of the row groups.
-    let source = source.with_dictionary_strings(&dictionary_names, held_predicate.clone());
+    // An INT64 decimal can stay in its native width until the dictionary
+    // filter has discarded rows. Keep both scan and filter predicates typed
+    // exactly as planned, including any dynamic join filters.
+    let decimals: Vec<_> = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .filter(|(i, f)| {
+            matches!(f.data_type(), DataType::Decimal128(1..=18, _))
+                && !conjuncts.iter().any(|e| reads(e).contains(i))
+                && !held.iter().any(|e| names(e).contains(f.name()))
+        })
+        .map(|(_, f)| f.name().as_str())
+        .collect();
+    let source =
+        source.with_dictionary_payload(&dictionary_names, &decimals, held_predicate.clone());
     let new_scan: Arc<dyn ExecutionPlan> = DataSourceExec::from_data_source(
         FileScanConfigBuilder::from(config.clone())
             .with_source(Arc::new(source))
@@ -478,7 +493,9 @@ fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPla
         .build()?;
     // What the filter returns, as the columns of its input that it returns.
     let returned: Vec<usize> = projection.unwrap_or_else(|| (0..schema.fields().len()).collect());
-    if !returned.iter().any(|i| columns.contains(i)) {
+    let restore =
+        |i: &usize| columns.contains(i) || decimals.contains(&schema.field(*i).name().as_str());
+    if !returned.iter().any(restore) {
         return Ok(Transformed::yes(Arc::new(new_filter) as _));
     }
     let exprs = returned
@@ -487,8 +504,12 @@ fn rewrite(p: Arc<dyn ExecutionPlan>) -> Result<Transformed<Arc<dyn ExecutionPla
         .map(|(j, &i)| {
             let name = schema.field(i).name();
             let column = Arc::new(Column::new(name, j)) as Arc<dyn PhysicalExpr>;
-            let expr = if columns.contains(&i) {
-                Arc::new(CastExpr::new(column, DataType::Utf8View, None)) as Arc<dyn PhysicalExpr>
+            let expr = if restore(&i) {
+                Arc::new(CastExpr::new(
+                    column,
+                    schema.field(i).data_type().clone(),
+                    None,
+                )) as Arc<dyn PhysicalExpr>
             } else {
                 column
             };

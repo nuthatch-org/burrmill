@@ -395,13 +395,28 @@ impl ParquetSource {
         columns: &[&str],
         predicate: Option<Arc<dyn PhysicalExpr>>,
     ) -> Self {
+        self.with_dictionary_payload(columns, &[], predicate)
+    }
+
+    /// As with_dictionary_strings, also request Decimal64 for narrow decimal
+    /// payloads. The caller restores their original width after filtering.
+    pub fn with_dictionary_payload(
+        &self,
+        columns: &[&str],
+        decimals: &[&str],
+        predicate: Option<Arc<dyn PhysicalExpr>>,
+    ) -> Self {
         let mut conf = self.clone();
         let file = self.table_schema.file_schema();
         let fields: Vec<_> = file
             .fields()
             .iter()
             .map(|f| {
-                if columns.contains(&f.name().as_str())
+                if let DataType::Decimal128(p @ 1..=18, s) = f.data_type()
+                    && decimals.contains(&f.name().as_str())
+                {
+                    Arc::new(f.as_ref().clone().with_data_type(DataType::Decimal64(*p, *s)))
+                } else if columns.contains(&f.name().as_str())
                     && matches!(
                         f.data_type(),
                         DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8

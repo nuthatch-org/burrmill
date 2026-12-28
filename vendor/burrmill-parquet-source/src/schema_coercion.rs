@@ -51,6 +51,7 @@ pub fn apply_file_schema_type_coercions(
     table_schema: &Schema,
     file_schema: &Schema,
 ) -> Option<Schema> {
+    let mut needs_decimal_transform = false;
     let mut needs_view_transform = false;
     let mut needs_string_transform = false;
 
@@ -61,6 +62,7 @@ pub fn apply_file_schema_type_coercions(
         .iter()
         .map(|f| {
             let dt = f.data_type();
+            needs_decimal_transform |= matches!(dt, DataType::Decimal64(..));
             // Check if we need view type transformation
             if matches!(dt, &DataType::Utf8View | &DataType::BinaryView) {
                 needs_view_transform = true;
@@ -81,7 +83,7 @@ pub fn apply_file_schema_type_coercions(
         .collect();
 
     // Early return if no transformation needed
-    if !needs_view_transform && !needs_string_transform {
+    if !needs_view_transform && !needs_string_transform && !needs_decimal_transform {
         return None;
     }
 
@@ -95,6 +97,13 @@ pub fn apply_file_schema_type_coercions(
             // Look up the corresponding field type in the table schema
             if let Some(table_type) = table_fields.get(field_name) {
                 match (table_type, field_type) {
+                    // Only change storage width. Leave scale or precision changes
+                    // across files to the usual schema adapter.
+                    (DataType::Decimal64(p, s), DataType::Decimal128(fp, fs))
+                        if p == fp && s == fs =>
+                    {
+                        return field_with_new_type(field, DataType::Decimal64(*p, *s));
+                    }
                     // table schema uses string type, coerce the file schema to use string type
                     (
                         &DataType::Utf8,
