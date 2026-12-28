@@ -1,0 +1,20 @@
+[package]
+name = "burrmill-nif"
+version = "0.0.1"
+description = "The Erlang NIF behind the Gleam binding, over the burrmill C ABI."
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "burrmill_nif"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+burrmill-c = { path = "../../../crates/burrmill-c" }
+arrow = { workspace = true, features = ["ffi"] }
+rustler = "0.39"

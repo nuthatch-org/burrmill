@@ -1,0 +1,1 @@
+- A C ABI (`burrmill-c`: open, sql, receipt, verify, close, results in Arrow's C Stream interface) with a generated header, and bindings for OCaml, Gleam and Zig, built from a checkout (#393)

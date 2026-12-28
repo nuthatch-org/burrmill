@@ -1,7 +1,8 @@
 # yatr - https://github.com/cargopete/yatr
 #
 # One task per step of .github/workflows/ci.yml, which calls them by name; ci is every job but
-# demo, whose browser tests need wasm-bindgen, node and Playwright's chromium.
+# demo, whose browser tests need wasm-bindgen, node and Playwright's chromium, and bindings, which
+# needs cbindgen, OCaml, Gleam, Erlang and Zig.
 
 [env]
 CARGO_TERM_COLOR = "always"
@@ -17,7 +18,7 @@ no_cache = true
 [tasks.fmt-check]
 desc = "Fail if the tree is unformatted"
 run = ["cargo fmt --check"]
-sources = ["crates/**/*.rs"]
+sources = ["crates/**/*.rs", "bindings/**/*.rs"]
 
 [tasks.fuzz-lock]
 desc = "fuzz/ has its own lock; fail if it no longer resolves"
@@ -52,6 +53,30 @@ run = [
 ]
 sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 watch = ["crates/burrmill/**", "crates/burrmill-arith/**"]
+
+[tasks.c-abi]
+desc = "Clippy on the C ABI and the Gleam NIF, and the C ABI's tests"
+run = [
+    "cargo clippy --locked -p burrmill-c -p burrmill-nif --all-targets -- -D warnings",
+    "cargo test --locked -p burrmill-c",
+]
+sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-c/**", "bindings/gleam/native/**", "vendor/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+
+# Needs cbindgen 0.29.2: `cargo install cbindgen --version 0.29.2 --locked`.
+[tasks.c-header]
+desc = "Write crates/burrmill-c/include/burrmill.h from the C ABI (needs cbindgen)"
+run = ["cbindgen --config crates/burrmill-c/cbindgen.toml --crate burrmill-c --output crates/burrmill-c/include/burrmill.h"]
+no_cache = true
+
+[tasks.bindings]
+desc = "The header is current, and the OCaml, Gleam and Zig examples run (needs cbindgen and each toolchain)"
+run = [
+    "cbindgen --config crates/burrmill-c/cbindgen.toml --crate burrmill-c --output crates/burrmill-c/include/burrmill.h --verify",
+    "examples/run.sh ocaml",
+    "examples/run.sh gleam",
+    "examples/run.sh zig",
+]
+no_cache = true
 
 [tasks.bench-lint]
 desc = "Clippy on the bench, which builds a bundled DuckDB"
@@ -241,6 +266,6 @@ run = ["scripts/changelog-fold.sh"]
 no_cache = true
 
 [tasks.ci]
-desc = "Every CI job but demo"
-depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "dist-test", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
+desc = "Every CI job but demo and bindings"
+depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "dist-test", "lint", "test", "cli", "c-abi", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
 run = []
