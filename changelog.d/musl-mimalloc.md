@@ -1,0 +1,1 @@
+- The static Linux (musl) `burrmill` binaries allocate with mimalloc instead of musl's malloc: on TPC-H SF1 at 8 threads a cold query takes 0.58 of the time it did (geometric mean) and a warm one 0.25, with the same answers, more peak memory and 0.5 MB more binary; profile-guided optimization was measured too (`docs/bench/pgo-664.md`) (#664)

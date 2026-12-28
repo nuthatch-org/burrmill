@@ -27,6 +27,11 @@ use burrmill::{Budget, Engine, EngineBuilder, Receipt};
 mod http;
 mod shell;
 
+// musl's malloc takes one lock for every thread (#664).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const USAGE: &str = "usage:
   burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
                  [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
