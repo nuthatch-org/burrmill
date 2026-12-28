@@ -12,7 +12,8 @@
 
 use sqlparser::ast::{
     BinaryOperator, CastKind, DataType, DuplicateTreatment, ExactNumberInfo, Expr, FunctionArg,
-    FunctionArgExpr, FunctionArguments, Query, SelectItem, SetExpr, UnaryOperator, Value,
+    FunctionArgExpr, FunctionArgumentClause, FunctionArguments, OrderByExpr, Query, SelectItem,
+    SetExpr, TimezoneInfo, UnaryOperator, Value,
 };
 
 #[path = "generated/duckdb_keywords.rs"]
@@ -33,15 +34,34 @@ fn ident(s: &str) -> String {
 }
 
 fn ty(t: &DataType) -> Option<String> {
+    let decimal = |info: &ExactNumberInfo| match info {
+        ExactNumberInfo::None => Some("DECIMAL".to_string()),
+        ExactNumberInfo::Precision(p) => Some(format!("DECIMAL({p}, 0)")),
+        ExactNumberInfo::PrecisionAndScale(p, s) => Some(format!("DECIMAL({p}, {s})")),
+    };
+    let quoted = |s: &str| format!("\"{s}\"");
     Some(match t {
-        DataType::Decimal(ExactNumberInfo::PrecisionAndScale(p, s)) => format!("DECIMAL({p}, {s})"),
-        DataType::HugeInt => "\"HUGEINT\"".into(),
-        DataType::UBigInt => "\"UBIGINT\"".into(),
-        DataType::Double(_) | DataType::DoublePrecision => "\"DOUBLE\"".into(),
-        DataType::Varchar(_) | DataType::Text | DataType::String(_) => "VARCHAR".into(),
+        DataType::Decimal(info) | DataType::Numeric(info) | DataType::Dec(info) => decimal(info)?,
+        DataType::HugeInt => quoted("HUGEINT"),
+        DataType::UHugeInt => quoted("UHUGEINT"),
+        DataType::UBigInt => quoted("UBIGINT"),
+        DataType::TinyInt(_) => quoted("TINYINT"),
+        DataType::SmallInt(_) | DataType::Int2(_) => "SMALLINT".into(),
         DataType::Int(_) | DataType::Integer(_) => "INTEGER".into(),
         DataType::BigInt(_) => "BIGINT".into(),
+        DataType::Double(_) | DataType::DoublePrecision | DataType::Float8 => quoted("DOUBLE"),
+        DataType::Float(_) | DataType::Real => "FLOAT".into(),
+        DataType::Varchar(_) | DataType::Text | DataType::String(_) => "VARCHAR".into(),
         DataType::Boolean | DataType::Bool => "BOOLEAN".into(),
+        DataType::Date => quoted("DATE"),
+        DataType::Time(..) => "TIME".into(),
+        DataType::Timestamp(_, TimezoneInfo::WithTimeZone | TimezoneInfo::Tz) => {
+            quoted("TIMESTAMP WITH TIME ZONE")
+        }
+        DataType::Timestamp(_, _) => "TIMESTAMP".into(),
+        DataType::Interval { .. } => "INTERVAL".into(),
+        DataType::Blob(_) | DataType::Bytea => quoted("BLOB"),
+        DataType::Uuid => quoted("UUID"),
         _ => return None,
     })
 }
@@ -64,6 +84,10 @@ fn op(o: &BinaryOperator) -> Option<&'static str> {
         GtEq => ">=",
         And => "AND",
         Or => "OR",
+        PGLikeMatch => "~~",
+        PGILikeMatch => "~~*",
+        PGNotLikeMatch => "!~~",
+        PGNotILikeMatch => "!~~*",
         _ => return None,
     })
 }
@@ -83,12 +107,33 @@ fn print(e: &Expr) -> Option<String> {
             .join("."),
         Expr::Nested(x) => print(x)?,
         Expr::Value(v) => match &v.value {
-            Value::Number(n, _) if !n.contains(['e', 'E']) => n.clone(),
-            Value::SingleQuotedString(s) => format!("'{}'", s.replace('\'', "''")),
+            Value::Number(n, _) => match n.parse::<f64>() {
+                Ok(f) if n.contains(['e', 'E']) && f.is_finite() => format!("{f:?}"),
+                _ if n.contains(['e', 'E']) => return None,
+                _ => n.clone(),
+            },
+            Value::SingleQuotedString(s) | Value::EscapedStringLiteral(s) => {
+                format!("'{}'", s.replace('\'', "''"))
+            }
             Value::Boolean(b) => format!("CAST('{}' AS BOOLEAN)", if *b { "t" } else { "f" }),
             Value::Null => "NULL".into(),
             _ => return None,
         },
+        Expr::TypedString(t) => format!(
+            "CAST({} AS {})",
+            print(&Expr::Value(t.value.clone()))?,
+            ty(&t.data_type)?
+        ),
+        // DuckDB keeps the string spelling for a plain interval literal, and rewrites a bare
+        // `INTERVAL n UNIT` into a to_days/to_hours call the printer does not follow.
+        Expr::Interval(iv)
+            if iv.leading_field.is_none()
+                && iv.last_field.is_none()
+                && iv.leading_precision.is_none()
+                && iv.fractional_seconds_precision.is_none() =>
+        {
+            format!("CAST({} AS INTERVAL)", print(&iv.value)?)
+        }
         Expr::UnaryOp {
             op: UnaryOperator::Minus,
             expr,
@@ -96,6 +141,10 @@ fn print(e: &Expr) -> Option<String> {
             Expr::Value(v) if matches!(v.value, Value::Number(..)) => format!("-{}", print(expr)?),
             _ => format!("-({})", print(expr)?),
         },
+        Expr::UnaryOp {
+            op: UnaryOperator::Plus,
+            expr,
+        } => format!("+({})", print(expr)?),
         // DuckDB folds a negated comparison before naming it: `NOT (a > b)` is `(a <= b)`.
         Expr::UnaryOp {
             op: UnaryOperator::Not,
@@ -130,23 +179,86 @@ fn print(e: &Expr) -> Option<String> {
         }
         Expr::IsNull(x) => format!("({} IS NULL)", print(x)?),
         Expr::IsNotNull(x) => format!("({} IS NOT NULL)", print(x)?),
+        Expr::IsDistinctFrom(a, b) => {
+            format!("({} IS DISTINCT FROM {})", print(a)?, print(b)?)
+        }
+        Expr::IsNotDistinctFrom(a, b) => {
+            format!("({} IS NOT DISTINCT FROM {})", print(a)?, print(b)?)
+        }
+        Expr::Between {
+            expr,
+            negated,
+            low,
+            high,
+        } => format!(
+            "({} {}BETWEEN {} AND {})",
+            print(expr)?,
+            if *negated { "NOT " } else { "" },
+            print(low)?,
+            print(high)?
+        ),
         Expr::InList {
             expr,
             list,
-            negated: false,
+            negated,
         } => {
             let l: Option<Vec<String>> = list.iter().map(print).collect();
-            format!("({} IN ({}))", print(expr)?, l?.join(", "))
+            format!(
+                "({} {}IN ({}))",
+                print(expr)?,
+                if *negated { "NOT " } else { "" },
+                l?.join(", ")
+            )
         }
         Expr::Like {
-            negated: false,
+            negated,
+            any: false,
+            expr,
+            pattern,
+            escape_char: None,
+        }
+        | Expr::ILike {
+            negated,
             any: false,
             expr,
             pattern,
             escape_char: None,
         } => {
-            format!("({} ~~ {})", print(expr)?, print(pattern)?)
+            let o = match (matches!(e, Expr::ILike { .. }), *negated) {
+                (false, false) => "~~",
+                (false, true) => "!~~",
+                (true, false) => "~~*",
+                (true, true) => "!~~*",
+            };
+            format!("({} {o} {})", print(expr)?, print(pattern)?)
         }
+        Expr::Case {
+            operand,
+            conditions,
+            else_result,
+            ..
+        } => {
+            let mut out = "CASE ".to_string();
+            for c in conditions {
+                let cond = match operand {
+                    Some(op) => format!("({} = {})", print(op)?, print(&c.condition)?),
+                    None => print(&c.condition)?,
+                };
+                out.push_str(&format!(" WHEN ({cond}) THEN ({})", print(&c.result)?));
+            }
+            out.push_str(" ELSE ");
+            match else_result {
+                Some(x) => out.push_str(&print(x)?),
+                None => out.push_str("NULL"),
+            }
+            out.push_str(" END");
+            out
+        }
+        Expr::Extract { field, expr, .. } => format!(
+            "main.date_part('{}', {})",
+            field.to_string().to_ascii_lowercase(),
+            print(expr)?
+        ),
         Expr::Cast {
             kind,
             expr,
@@ -168,13 +280,29 @@ fn print(e: &Expr) -> Option<String> {
             let FunctionArguments::List(list) = &f.args else {
                 return None;
             };
-            if !list.clauses.is_empty() {
-                return None;
-            }
             let star = matches!(
                 list.args.as_slice(),
                 [FunctionArg::Unnamed(FunctionArgExpr::Wildcard)]
             );
+            let mut clauses = String::new();
+            for clause in &list.clauses {
+                match clause {
+                    FunctionArgumentClause::OrderBy(items) => {
+                        let items: Option<Vec<String>> =
+                            items.iter().map(order_item).collect();
+                        clauses.push_str(&format!(" ORDER BY {}", items?.join(", ")));
+                    }
+                    FunctionArgumentClause::IgnoreOrRespectNulls(t) => match t {
+                        sqlparser::ast::NullTreatment::IgnoreNulls => {
+                            clauses.push_str(" IGNORE NULLS")
+                        }
+                        sqlparser::ast::NullTreatment::RespectNulls => {
+                            clauses.push_str(" RESPECT NULLS")
+                        }
+                    },
+                    _ => return None,
+                }
+            }
             let mut out = if name == "count" && star && list.duplicate_treatment.is_none() {
                 "count_star()".to_string()
             } else {
@@ -193,9 +321,9 @@ fn print(e: &Expr) -> Option<String> {
                 let name = if matches!(name.as_str(), "coalesce" | "ifnull") {
                     "COALESCE".to_string()
                 } else {
-                    name
+                    ident(&name)
                 };
-                format!("{name}({distinct}{})", args?.join(", "))
+                format!("{name}({distinct}{}{clauses})", args?.join(", "))
             };
             if let Some(filter) = &f.filter {
                 out.push_str(&format!(" FILTER (WHERE {})", print(filter)?));
@@ -209,8 +337,23 @@ fn print(e: &Expr) -> Option<String> {
     })
 }
 
-/// A window specification as DuckDB prints it: `PARTITION BY`, then `ORDER BY` with `DESC` shown
-/// and `ASC` only beside an explicit `NULLS`, then the frame as written.
+fn order_item(o: &OrderByExpr) -> Option<String> {
+    let mut item = print(&o.expr)?;
+    match o.options.asc {
+        Some(true) => item.push_str(" ASC"),
+        Some(false) => item.push_str(" DESC"),
+        None => {}
+    }
+    match o.options.nulls_first {
+        Some(true) => item.push_str(" NULLS FIRST"),
+        Some(false) => item.push_str(" NULLS LAST"),
+        None => {}
+    }
+    Some(item)
+}
+
+/// A window specification as DuckDB prints it: `PARTITION BY`, then `ORDER BY`, then the frame as
+/// written.
 fn window(w: &sqlparser::ast::WindowType) -> Option<String> {
     let sqlparser::ast::WindowType::WindowSpec(spec) = w else {
         return None;
@@ -224,21 +367,8 @@ fn window(w: &sqlparser::ast::WindowType) -> Option<String> {
         parts.push(format!("PARTITION BY {}", p?.join(", ")));
     }
     if !spec.order_by.is_empty() {
-        let mut items = Vec::new();
-        for o in &spec.order_by {
-            let mut item = print(&o.expr)?;
-            match (o.options.asc, o.options.nulls_first) {
-                (None, None) => {}
-                (Some(false), None) => item.push_str(" DESC"),
-                (asc, Some(nf)) => {
-                    item.push_str(if asc == Some(false) { " DESC" } else { " ASC" });
-                    item.push_str(if nf { " NULLS FIRST" } else { " NULLS LAST" });
-                }
-                (Some(true), None) => return None,
-            }
-            items.push(item);
-        }
-        parts.push(format!("ORDER BY {}", items.join(", ")));
+        let items: Option<Vec<String>> = spec.order_by.iter().map(order_item).collect();
+        parts.push(format!("ORDER BY {}", items?.join(", ")));
     }
     if let Some(frame) = &spec.window_frame {
         parts.push(match &frame.end_bound {
@@ -353,6 +483,54 @@ mod tests {
             "lag(block_number) OVER (PARTITION BY \"from\" ORDER BY block_number)",
             "sum(block_number) OVER (ORDER BY block_number ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)",
             "rank() OVER (PARTITION BY \"from\", \"to\" ORDER BY block_number, log_index ASC NULLS FIRST)",
+        ];
+        assert_eq!(
+            got,
+            want.iter().map(|s| Some(s.to_string())).collect::<Vec<_>>()
+        );
+    }
+
+    // DuckDB 1.5's names for ordered aggregates, typed literals, predicates and CASE.
+    #[test]
+    fn prints_ordered_aggregates_literals_and_predicates() {
+        let got = names(
+            r#"SELECT string_agg(g, ',' ORDER BY v), string_agg(g, ',' ORDER BY v DESC NULLS FIRST),
+                      array_agg(g ORDER BY v ASC), date_trunc('month', DATE '2026-01-02'),
+                      TIMESTAMP '2026-01-02 03:04:05', TIME '03:04:05.1',
+                      INTERVAL '1 day', CAST('x' AS BLOB), nullif(1, 2), ifnull(NULL, 1),
+                      1 IN (1, 2), 1 NOT IN (1, 2), 1 BETWEEN 0 AND 2, 1 NOT BETWEEN 0 AND 2,
+                      'a' LIKE 'a%', 'a' ILIKE 'A%', 'a' NOT LIKE 'b%', 'a' NOT ILIKE 'b%',
+                      1 IS DISTINCT FROM 2, 1 IS NOT DISTINCT FROM 2, +(1), 1e3,
+                      CASE WHEN true THEN 1 WHEN false THEN 2 ELSE 3 END,
+                      CASE WHEN true THEN 1 + 2 END, EXTRACT(year FROM DATE '2026-01-02')
+               FROM t"#,
+        );
+        let want = [
+            "string_agg(g, ',' ORDER BY v)",
+            "string_agg(g, ',' ORDER BY v DESC NULLS FIRST)",
+            "array_agg(g ORDER BY v ASC)",
+            "date_trunc('month', CAST('2026-01-02' AS \"DATE\"))",
+            "CAST('2026-01-02 03:04:05' AS TIMESTAMP)",
+            "CAST('03:04:05.1' AS TIME)",
+            "CAST('1 day' AS INTERVAL)",
+            "CAST('x' AS \"BLOB\")",
+            "\"nullif\"(1, 2)",
+            "COALESCE(NULL, 1)",
+            "(1 IN (1, 2))",
+            "(1 NOT IN (1, 2))",
+            "(1 BETWEEN 0 AND 2)",
+            "(1 NOT BETWEEN 0 AND 2)",
+            "('a' ~~ 'a%')",
+            "('a' ~~* 'A%')",
+            "('a' !~~ 'b%')",
+            "('a' !~~* 'b%')",
+            "(1 IS DISTINCT FROM 2)",
+            "(1 IS NOT DISTINCT FROM 2)",
+            "+(1)",
+            "1000.0",
+            "CASE  WHEN (CAST('t' AS BOOLEAN)) THEN (1) WHEN (CAST('f' AS BOOLEAN)) THEN (2) ELSE 3 END",
+            "CASE  WHEN (CAST('t' AS BOOLEAN)) THEN ((1 + 2)) ELSE NULL END",
+            "main.date_part('year', CAST('2026-01-02' AS \"DATE\"))",
         ];
         assert_eq!(
             got,

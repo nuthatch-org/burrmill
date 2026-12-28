@@ -20,12 +20,30 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use arrow::array::{Array, ArrayRef, AsArray, StringArray};
+use arrow::datatypes::{
+    DataType, Field, Schema, TimeUnit, Time32MillisecondType, Time32SecondType,
+    Time64MicrosecondType, Time64NanosecondType, TimestampMicrosecondType,
+    TimestampMillisecondType, TimestampNanosecondType, TimestampSecondType,
+};
 use arrow::record_batch::RecordBatch;
+use arrow::temporal_conversions::{
+    date64_to_datetime, time32ms_to_time, time32s_to_time, time64ns_to_time, time64us_to_time,
+    timestamp_ms_to_datetime, timestamp_ns_to_datetime, timestamp_s_to_datetime,
+    timestamp_us_to_datetime,
+};
 use burrmill::{Budget, Engine, EngineBuilder, Receipt};
+use chrono::{FixedOffset, NaiveDateTime, NaiveTime, Timelike, TimeZone};
 
 mod http;
 mod shell;
+
+/// DuckDB's CSV spelling for a timestamp: a space between date and time, and the offset as `+00`.
+pub(crate) const TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S%.f";
+pub(crate) const TIMESTAMP_TZ_FORMAT: &str = "%Y-%m-%d %H:%M:%S%.f%:z";
+pub(crate) const TIME_FORMAT: &str = "%H:%M:%S%.f";
 
 const USAGE: &str = "usage:
   burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
@@ -360,6 +378,172 @@ fn explain_write(e: &str, format: Format) -> String {
     }
 }
 
+/// DuckDB trims trailing zeros from fractional seconds and writes a whole-hour offset as `+02`.
+fn fraction(nanos: u32) -> String {
+    if nanos == 0 {
+        return String::new();
+    }
+    let mut s = format!(".{nanos:09}");
+    while s.ends_with('0') {
+        s.pop();
+    }
+    s
+}
+
+fn naive_text(dt: NaiveDateTime) -> String {
+    format!("{}{}", dt.format("%Y-%m-%d %H:%M:%S"), fraction(dt.nanosecond()))
+}
+
+fn time_text(t: NaiveTime) -> String {
+    format!("{}{}", t.format("%H:%M:%S"), fraction(t.nanosecond()))
+}
+
+fn parse_tz(tz: &str) -> Option<FixedOffset> {
+    if matches!(tz, "UTC" | "Z" | "Etc/UTC") {
+        return FixedOffset::east_opt(0);
+    }
+    let digits = |b: &[u8]| -> Option<u32> {
+        b.iter().try_fold(0u32, |n, c| {
+            c.is_ascii_digit().then(|| n * 10 + u32::from(c - b'0'))
+        })
+    };
+    let b = tz.as_bytes();
+    let (hours, mins) = match b {
+        [b'+' | b'-', h1, h2] => (digits(&[*h1, *h2])?, 0),
+        [b'+' | b'-', h1, h2, m1, m2] => (digits(&[*h1, *h2])?, digits(&[*m1, *m2])?),
+        [b'+' | b'-', h1, h2, b':', m1, m2] => (digits(&[*h1, *h2])?, digits(&[*m1, *m2])?),
+        _ => return None,
+    };
+    let secs = (hours * 3600 + mins * 60) as i32;
+    if b[0] == b'+' {
+        FixedOffset::east_opt(secs)
+    } else {
+        FixedOffset::west_opt(secs)
+    }
+}
+
+fn tz_text(dt: NaiveDateTime, offset: FixedOffset) -> String {
+    let local = offset.from_utc_datetime(&dt);
+    let secs = offset.local_minus_utc();
+    let sign = if secs < 0 { '-' } else { '+' };
+    let a = secs.unsigned_abs();
+    let off = if a % 3600 == 0 {
+        format!("{sign}{:02}", a / 3600)
+    } else {
+        format!("{sign}{:02}:{:02}", a / 3600, (a % 3600) / 60)
+    };
+    format!("{}{off}", naive_text(local.naive_local()))
+}
+
+/// Format a column of timestamps or times as DuckDB writes them in CSV, or `None` for other types.
+fn duck_temporal_column(c: &ArrayRef) -> Option<StringArray> {
+    let mut out = Vec::with_capacity(c.len());
+    match c.data_type() {
+        DataType::Timestamp(unit, tz) => {
+            let tz = match tz {
+                Some(tz) => Some(parse_tz(tz)?),
+                None => None,
+            };
+            for i in 0..c.len() {
+                if c.is_null(i) {
+                    out.push(None);
+                    continue;
+                }
+                let dt = match unit {
+                    TimeUnit::Second => {
+                        timestamp_s_to_datetime(c.as_primitive::<TimestampSecondType>().value(i))?
+                    }
+                    TimeUnit::Millisecond => timestamp_ms_to_datetime(
+                        c.as_primitive::<TimestampMillisecondType>().value(i),
+                    )?,
+                    TimeUnit::Microsecond => timestamp_us_to_datetime(
+                        c.as_primitive::<TimestampMicrosecondType>().value(i),
+                    )?,
+                    TimeUnit::Nanosecond => timestamp_ns_to_datetime(
+                        c.as_primitive::<TimestampNanosecondType>().value(i),
+                    )?,
+                };
+                out.push(Some(match tz {
+                    Some(off) => tz_text(dt, off),
+                    None => naive_text(dt),
+                }));
+            }
+            Some(StringArray::from(out))
+        }
+        DataType::Time32(unit) => {
+            for i in 0..c.len() {
+                if c.is_null(i) {
+                    out.push(None);
+                    continue;
+                }
+                let t = match unit {
+                    TimeUnit::Second => time32s_to_time(c.as_primitive::<Time32SecondType>().value(i))?,
+                    TimeUnit::Millisecond => {
+                        time32ms_to_time(c.as_primitive::<Time32MillisecondType>().value(i))?
+                    }
+                    _ => return None,
+                };
+                out.push(Some(time_text(t)));
+            }
+            Some(StringArray::from(out))
+        }
+        DataType::Time64(unit) => {
+            for i in 0..c.len() {
+                if c.is_null(i) {
+                    out.push(None);
+                    continue;
+                }
+                let t = match unit {
+                    TimeUnit::Microsecond => {
+                        time64us_to_time(c.as_primitive::<Time64MicrosecondType>().value(i))?
+                    }
+                    TimeUnit::Nanosecond => {
+                        time64ns_to_time(c.as_primitive::<Time64NanosecondType>().value(i))?
+                    }
+                    _ => return None,
+                };
+                out.push(Some(time_text(t)));
+            }
+            Some(StringArray::from(out))
+        }
+        DataType::Date64 => {
+            for i in 0..c.len() {
+                if c.is_null(i) {
+                    out.push(None);
+                    continue;
+                }
+                let dt =
+                    date64_to_datetime(c.as_primitive::<arrow::datatypes::Date64Type>().value(i))?;
+                out.push(Some(dt.format("%Y-%m-%d").to_string()));
+            }
+            Some(StringArray::from(out))
+        }
+        _ => None,
+    }
+}
+
+fn duck_csv_temporals(b: &RecordBatch) -> Result<RecordBatch, String> {
+    let schema = b.schema();
+    let mut cols: Vec<ArrayRef> = Vec::with_capacity(b.num_columns());
+    let mut fields: Vec<Arc<Field>> = Vec::with_capacity(schema.fields().len());
+    for (i, f) in schema.fields().iter().enumerate() {
+        match duck_temporal_column(b.column(i)) {
+            Some(s) => {
+                cols.push(Arc::new(s));
+                let field = Field::new(f.name(), DataType::Utf8, f.is_nullable())
+                    .with_metadata(f.metadata().clone());
+                fields.push(Arc::new(field));
+            }
+            None => {
+                cols.push(Arc::clone(b.column(i)));
+                fields.push(Arc::clone(f));
+            }
+        }
+    }
+    let schema = Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()));
+    RecordBatch::try_new(schema, cols).map_err(|e| e.to_string())
+}
+
 fn write(
     format: Format,
     batches: &[RecordBatch],
@@ -373,9 +557,13 @@ fn write(
         Format::Csv => {
             let mut w = arrow::csv::WriterBuilder::new()
                 .with_header(true)
+                .with_timestamp_format(TIMESTAMP_FORMAT.to_string())
+                .with_time_format(TIME_FORMAT.to_string())
+                .with_timestamp_tz_format(TIMESTAMP_TZ_FORMAT.to_string())
                 .build(out);
             for b in batches {
-                w.write(b).map_err(|e| io(&e))?;
+                let b = duck_csv_temporals(b)?;
+                w.write(&b).map_err(|e| io(&e))?;
             }
         }
         Format::Json => {

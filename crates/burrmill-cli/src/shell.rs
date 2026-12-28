@@ -364,7 +364,11 @@ fn table(batches: &[RecordBatch], out: &mut dyn Write) -> Result<(), String> {
     let Some(schema) = batches.first().map(|b| b.schema()) else {
         return writeln!(out, "(0 rows)").map_err(io);
     };
-    let options = FormatOptions::default().with_null("NULL");
+    let options = FormatOptions::default()
+        .with_null("NULL")
+        .with_timestamp_format(Some(crate::TIMESTAMP_FORMAT))
+        .with_timestamp_tz_format(Some(crate::TIMESTAMP_TZ_FORMAT))
+        .with_time_format(Some(crate::TIME_FORMAT));
     let header: Vec<String> = schema.fields().iter().map(|f| cell(f.name())).collect();
     let mut rows: Vec<Vec<String>> = Vec::new();
     for b in batches {
