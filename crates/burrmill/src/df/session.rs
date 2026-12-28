@@ -596,6 +596,7 @@ impl MiniSession {
                 "array_to_string" => {
                     super::lists::Amended::udf(f, super::lists::Amend::NullSeparatorIsComma)
                 }
+                "array_concat" => super::lists::Amended::udf(f, super::lists::Amend::NullsAsEmpty),
                 _ => f,
             };
             // DataFusion names `array_max` `list_max` too, and `array_min` only so.

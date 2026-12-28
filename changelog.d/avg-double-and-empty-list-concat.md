@@ -1,0 +1,2 @@
+- `avg` of an integer or decimal value is typed DOUBLE before coercion, so `avg(v) = max(v)`, `HAVING`, window comparisons, `COALESCE`, `UNION` and `typeof` answer as DuckDB's do instead of comparing through `DECIMAL(38,15)` (#421).
+- `list_concat` / `array_concat` of lists that are all NULL in a row answers an empty list, as DuckDB's does, not NULL; untyped all-NULL calls stay NULL and `||` still propagates NULL (#420).

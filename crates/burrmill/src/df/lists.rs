@@ -413,6 +413,9 @@ pub enum Amend {
     NoNullElements,
     /// `flatten` of a list whose elements are not lists is no function DuckDB has.
     NestedOnly,
+    /// `list_concat` of lists that are all NULL in a row is an empty list in DuckDB; DataFusion's
+    /// returns NULL for it. An untyped all-NULL call stays NULL, as DuckDB's does.
+    NullsAsEmpty,
 }
 
 /// A DataFusion list function with one of DuckDB's differences [`Amend`]ed, under its own names
@@ -508,6 +511,10 @@ impl ScalarUDFImpl for Amended {
                 }
                 self.inner.invoke_with_args(args)
             }
+            Amend::NullsAsEmpty => match self.inner.invoke_with_args(args)? {
+                ColumnarValue::Array(a) => Ok(ColumnarValue::Array(nulls_as_empty_lists(&a)?)),
+                ColumnarValue::Scalar(s) => Ok(ColumnarValue::Scalar(nulls_as_empty_scalar(s)?)),
+            },
         }
     }
 }
@@ -548,6 +555,107 @@ fn comma_for_null(sep: &ColumnarValue) -> Result<ColumnarValue> {
             ColumnarValue::Array(cast(&filled, &t)?)
         }
         other => other.clone(),
+    })
+}
+
+/// Each NULL list row as an empty list; anything not a list as it was.
+fn nulls_as_empty_lists(a: &ArrayRef) -> Result<ArrayRef> {
+    if a.null_count() == 0 {
+        return Ok(Arc::clone(a));
+    }
+    fn fill<O: arrow::array::OffsetSizeTrait>(
+        l: &arrow::array::GenericListArray<O>,
+    ) -> Result<ArrayRef> {
+        let (DataType::List(f) | DataType::LargeList(f)) = l.data_type() else {
+            unreachable!("a GenericListArray is a list")
+        };
+        let o = l.value_offsets();
+        let base = o[0].as_usize();
+        let end = o[o.len() - 1].as_usize();
+        let values = l.values().slice(base, end - base);
+        let mut offsets = Vec::with_capacity(l.len() + 1);
+        offsets.push(O::usize_as(0));
+        let (mut total, mut contiguous) = (0usize, true);
+        for i in 0..l.len() {
+            let (s, e) = (o[i].as_usize() - base, o[i + 1].as_usize() - base);
+            if l.is_null(i) {
+                contiguous &= s == e;
+            } else {
+                contiguous &= s == total;
+                total = e;
+            }
+            offsets.push(O::usize_as(total));
+        }
+        let values = if contiguous {
+            values.slice(0, total)
+        } else {
+            let mut parts: Vec<&dyn Array> = Vec::new();
+            let mut kept: Vec<ArrayRef> = Vec::new();
+            for i in 0..l.len() {
+                if l.is_null(i) {
+                    continue;
+                }
+                let (s, e) = (o[i].as_usize() - base, o[i + 1].as_usize() - base);
+                if s < e {
+                    kept.push(values.slice(s, e - s));
+                }
+            }
+            parts.extend(kept.iter().map(|p| p.as_ref()));
+            if parts.is_empty() {
+                arrow::array::new_empty_array(f.data_type())
+            } else {
+                concat(&parts)?
+            }
+        };
+        Ok(Arc::new(arrow::array::GenericListArray::<O>::try_new(
+            Arc::clone(f),
+            arrow::buffer::OffsetBuffer::new(offsets.into()),
+            values,
+            None,
+        )?))
+    }
+    match a.data_type() {
+        DataType::List(_) => fill(a.as_list::<i32>()),
+        DataType::LargeList(_) => fill(a.as_list::<i64>()),
+        _ => Ok(Arc::clone(a)),
+    }
+}
+
+/// A NULL list scalar as an empty list of its type; anything else as it was.
+fn nulls_as_empty_scalar(s: ScalarValue) -> Result<ScalarValue> {
+    if !s.is_null() {
+        return Ok(s);
+    }
+    fn empty<O: arrow::array::OffsetSizeTrait>(
+        l: &arrow::array::GenericListArray<O>,
+    ) -> Result<ArrayRef> {
+        let (DataType::List(f) | DataType::LargeList(f)) = l.data_type() else {
+            unreachable!("a GenericListArray is a list")
+        };
+        let values = arrow::array::new_empty_array(f.data_type());
+        Ok(Arc::new(arrow::array::GenericListArray::<O>::try_new(
+            Arc::clone(f),
+            arrow::buffer::OffsetBuffer::new(vec![O::usize_as(0), O::usize_as(0)].into()),
+            values,
+            None,
+        )?))
+    }
+    Ok(match &s {
+        ScalarValue::List(l) => ScalarValue::List(Arc::new(
+            empty(l.as_ref())?
+                .as_any()
+                .downcast_ref::<arrow::array::ListArray>()
+                .expect("a ListArray")
+                .clone(),
+        )),
+        ScalarValue::LargeList(l) => ScalarValue::LargeList(Arc::new(
+            empty(l.as_ref())?
+                .as_any()
+                .downcast_ref::<arrow::array::LargeListArray>()
+                .expect("a LargeListArray")
+                .clone(),
+        )),
+        _ => s,
     })
 }
 

@@ -246,6 +246,53 @@ fn decimal_avg() {
     assert_eq!(one(&e, "SELECT AVG(v) FROM t"), "1e32");
 }
 
+// `avg` of an exact value is DOUBLE before coercion, as DuckDB's is; typed from DECIMAL(38,0) by
+// DataFusion's own average it became DECIMAL(38,15), and the casts around it kept that rounding.
+#[test]
+fn exact_avg_is_double_before_coercion() {
+    let (_t, e) = engine(&[("t", vec![i64s(&[4000005])])]);
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT avg(v) = max(v), avg(v) = 4000005, avg(v) < 4000005, avg(v) >= 4000005, \
+             round(avg(v)) = 4000005, coalesce(avg(v), 0) = 4000005, \
+             typeof(coalesce(avg(v), 0)) FROM t"
+        ),
+        vec![vec![
+            "true", "true", "false", "true", "true", "true", "DOUBLE"
+        ]]
+    );
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT g FROM (VALUES (1, 4000005)) t(g, v) GROUP BY g HAVING avg(v) = 4000005"
+        ),
+        vec![vec!["1"]]
+    );
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT v FROM (SELECT v, avg(v) OVER () a FROM t) q WHERE v = a"
+        ),
+        vec![vec!["4000005"]]
+    );
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT typeof(a) FROM (SELECT avg(v) AS a FROM t UNION ALL SELECT 1.5) q"
+        ),
+        vec![vec!["DOUBLE"], vec!["DOUBLE"]]
+    );
+    assert_eq!(
+        rows(
+            &e,
+            "SELECT coalesce(avg(v), 0) = 1.25, typeof(coalesce(avg(v), 0)) \
+             FROM (VALUES (1.25::DECIMAL(18,2))) t(v)"
+        ),
+        vec![vec!["true", "DOUBLE"]]
+    );
+}
+
 // 1e-1h, 2i: scalar arithmetic, folded or on a column.
 #[test]
 fn scalars_refuse() {
