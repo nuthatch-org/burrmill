@@ -108,6 +108,7 @@ mod regr;
 mod requirements;
 mod rowcounts;
 mod rule;
+mod selection;
 mod sequential;
 mod session;
 mod sharedscan;

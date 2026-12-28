@@ -414,3 +414,50 @@ fn a_shrunk_batch_is_the_output_and_the_answer_is_unchanged() {
         .unwrap_or_else(|| panic!("no shrunk_batches in\n{line}"));
     assert!(shrunk > 0, "the batch was shrunk and read back\n{line}");
 }
+
+#[test]
+fn scattered_survivors_are_the_rows_a_row_at_a_time_reading_keeps() {
+    // Three residues with unrelated periods, so survivors fall unevenly across mask words.
+    let rows: Vec<(i64, Option<i64>, i64, i64)> = (0..10_000)
+        .map(|i| {
+            let b = (i % 11 != 0).then_some(i * 37 % 101);
+            (i, b, i * 53 % 97, i * 29 % 89)
+        })
+        .collect();
+    let (id, idv) = ints("id", false, rows.iter().map(|r| Some(r.0)).collect());
+    let (b, bv) = ints("b", true, rows.iter().map(|r| r.1).collect());
+    let (c, cv) = ints("c", false, rows.iter().map(|r| Some(r.2)).collect());
+    let (d, dv) = ints("d", false, rows.iter().map(|r| Some(r.3)).collect());
+    let schema = Arc::new(Schema::new(vec![id, b, c, d]));
+    let mut e = engine();
+    table(
+        &mut e,
+        "t",
+        RecordBatch::try_new(schema, vec![idv, bv, cv, dv]).unwrap(),
+    );
+    type Keep = fn(Option<i64>, i64, i64) -> bool;
+    let cases: [(&str, Keep); 3] = [
+        ("b < 50 AND c < 80 AND d < 70", |b, c, d| {
+            b.is_some_and(|b| b < 50) && c < 80 && d < 70
+        }),
+        ("b < 95 AND c < 5 AND d < 45", |b, c, d| {
+            b.is_some_and(|b| b < 95) && c < 5 && d < 45
+        }),
+        (
+            "(b < 40 AND c < 50 AND d < 60) OR (b > 60 AND c > 30 AND d > 20)",
+            |b, c, d| {
+                b.is_some_and(|b| (b < 40 && c < 50 && d < 60) || (b > 60 && c > 30 && d > 20))
+            },
+        ),
+    ];
+    for (predicate, keep) in cases {
+        let sql = format!("SELECT id FROM t WHERE {predicate} ORDER BY id");
+        assert!(plan(&e, &sql).contains("ProgressiveFilterExec"), "{sql}");
+        let expected: Vec<_> = rows
+            .iter()
+            .filter(|r| keep(r.1, r.2, r.3))
+            .map(|r| json!({"id": r.0}))
+            .collect();
+        assert_eq!(query(&e, &sql), expected, "{predicate}");
+    }
+}
