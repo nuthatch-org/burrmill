@@ -162,6 +162,39 @@ fn a_day_with_no_bound_reads_nothing() {
     }
 }
 
+/// Past 20 values DataFusion's own pruning gives up on an `IN` list and reads every row group.
+/// Here the list is checked up to 256 values.
+#[test]
+fn a_long_in_list_reads_its_days_row_groups_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    for budget in [false, true] {
+        let e = engine(tmp.path(), budget);
+        for (values, matched) in [(25, DAYS / 2), (300, DAYS)] {
+            // The first minute of every other day, so a range over the list's ends could not
+            // prune as far.
+            let list = (0..values)
+                .map(|d| format!("'{}'", (FIRST + 2 * d) * 86400))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!("SELECT count(*) AS n FROM rows WHERE start_epoch IN ({list})");
+            // Half the days, and the unsealed row's day where the list reaches it.
+            let n = DAYS / 2 + i64::from(values > 20);
+            assert_eq!(
+                answer(&e, &sql),
+                [format!(r#"{{"n":{n}}}"#)],
+                "{values} {budget}"
+            );
+            let line = rows_scan(&e, &sql);
+            assert!(
+                line.contains(&format!(
+                    "row_groups_pruned_statistics={DAYS} total → {matched} matched"
+                )),
+                "{values} {budget}: {line}"
+            );
+        }
+    }
+}
+
 /// Several build rows: the scan reads from the least lower bound to the greatest upper one.
 #[test]
 fn a_run_of_days_reads_from_the_first_bound_to_the_last() {

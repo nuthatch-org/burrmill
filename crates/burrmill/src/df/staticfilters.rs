@@ -30,6 +30,13 @@
 //!   statistics skip the groups outside that range, and the row filter then skips the other
 //!   columns in the groups that overlap it. An equality on a column the scan does not report
 //!   as sorted stays above the reader: it keeps a share of every page (`l_returnflag = 'R'`).
+//! - It holds no join's or top-k's filter, an equality or a short `IN` list on a column of at least
+//!   [`LOOKUP_VALUES`] distinct values for each value looked up, and reads a variable-width column
+//!   the predicate does not. That is a point lookup: it keeps a few rows in some row groups, and
+//!   the reader skips the other columns' pages that hold none. `SELECT * ... WHERE UserID = x`
+//!   over ClickBench's `hits` took 10 s and 61 s of CPU read whole, 0.3 s and 0.9 s in the reader.
+//!   The count of values is a lower bound, from the column's dictionaries; without one the
+//!   filter stays above.
 //!
 //! Every predicate such a scan holds is enforced above it as well. A table's `WHERE` reaches
 //! the scan as `Inexact` (`catalog.rs`), so its `FilterExec` stays. What else a scan holds, a
@@ -49,7 +56,7 @@ use datafusion_datasource::source::DataSourceExec;
 use datafusion_datasource_parquet::source::ParquetSource;
 use datafusion_expr::Operator;
 use datafusion_physical_expr::expressions::{
-    BinaryExpr, Column, DynamicFilterPhysicalExpr, Literal,
+    BinaryExpr, Column, DynamicFilterPhysicalExpr, InListExpr, Literal,
 };
 use datafusion_physical_expr::utils::{collect_columns, split_conjunction};
 use datafusion_physical_expr::{PhysicalExpr, conjunction};
@@ -80,6 +87,10 @@ const SMALL_DIRECT: u64 = 256;
 /// are about an eighth of its orders, and leaving the filter to that join built the one
 /// between on all 15M orders.
 const SMALL_THROUGH: u64 = 8;
+
+/// How many distinct values a column needs for each value an equality or an `IN` list looks up,
+/// before the lookup counts as a few rows: an equality then keeps about one row in as many.
+const LOOKUP_VALUES: usize = 1000;
 
 /// The dynamic filters the plan's hash joins produce: for each, the build side it was made
 /// from, and for each scan a join probes directly ([`probed_scan`]), the ids of the filters
@@ -237,6 +248,51 @@ fn prunes_strongly(
         }
     }
     on_leading_sort(predicate, scan)
+        || (!any && unread().any(|f| !fixed_width(f.data_type())) && looks_up(predicate, scan))
+}
+
+/// Whether a conjunct of `predicate` is `column = literal`, or `column IN (literals)`, on a column
+/// with [`LOOKUP_VALUES`] distinct values for each of them, as far as `scan`'s statistics say.
+fn looks_up(predicate: &Arc<dyn PhysicalExpr>, scan: &Arc<dyn ExecutionPlan>) -> bool {
+    let Some(Ok(statistics)) = scan
+        .downcast_ref::<DataSourceExec>()
+        .map(|s| s.data_source().partition_statistics(None))
+    else {
+        return false;
+    };
+    let schema = scan.schema();
+    split_conjunction(predicate).into_iter().any(|c| {
+        let Some((column, values)) = lookup(c) else {
+            return false;
+        };
+        schema
+            .index_of(column.name())
+            .ok()
+            .and_then(|i| statistics.column_statistics.get(i))
+            .and_then(|s| s.distinct_count.get_value())
+            .is_some_and(|&distinct| distinct / LOOKUP_VALUES >= values)
+    })
+}
+
+/// The column an equality or an `IN` list compares with literals, and how many it compares with.
+/// A list of up to three values arrives as the `OR` of their equalities.
+fn lookup(conjunct: &Arc<dyn PhysicalExpr>) -> Option<(&Column, usize)> {
+    if let Some(b) = conjunct.downcast_ref::<BinaryExpr>() {
+        if *b.op() == Operator::Or {
+            let (column, left) = lookup(b.left())?;
+            let (other, right) = lookup(b.right())?;
+            return (column.name() == other.name()).then_some((column, left + right));
+        }
+        let (column, other) = match b.left().downcast_ref::<Column>() {
+            Some(c) => (c, b.right()),
+            None => (b.right().downcast_ref::<Column>()?, b.left()),
+        };
+        return (*b.op() == Operator::Eq && other.is::<Literal>()).then_some((column, 1));
+    }
+    let list = conjunct.downcast_ref::<InListExpr>()?;
+    let column = list.expr().downcast_ref::<Column>()?;
+    (!list.negated() && !list.list().is_empty() && list.list().iter().all(|v| v.is::<Literal>()))
+        .then_some((column, list.list().len()))
 }
 
 /// `predicate` with the conjuncts of a small build side's dynamic filter first, the rest in their

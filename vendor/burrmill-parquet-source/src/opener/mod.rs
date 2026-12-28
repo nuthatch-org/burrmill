@@ -1852,6 +1852,12 @@ async fn load_page_index<T: AsyncFileReader>(
     // the page index even if you didn't ask for it (e.g. because it's cached)
     // so it's important to check that here to avoid extra work.
     if missing_column_index || missing_offset_index {
+        // Through the reader's metadata first: a caching reader reads the index once and keeps it,
+        // where the read below is made again by every scan of the file.
+        let fetched = input.get_metadata(Some(&options)).await?;
+        if fetched.column_index().is_some() && fetched.offset_index().is_some() {
+            return Ok(ArrowReaderMetadata::try_new(fetched, options)?);
+        }
         let m = Arc::try_unwrap(Arc::clone(parquet_metadata))
             .unwrap_or_else(|e| e.as_ref().clone());
         let mut reader = ParquetMetaDataReader::new_with_metadata(m)

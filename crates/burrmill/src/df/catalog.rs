@@ -656,12 +656,18 @@ pub(super) fn selections(
     Ok(out)
 }
 
+/// The longest `IN` list whose values are checked against row-group and page statistics.
+/// DataFusion stops at 20 and past it prunes nothing. Each value is one more `OR` in a tree the
+/// pruning evaluates by recursion, so the list cannot be unbounded.
+const PRUNED_IN_LIST: usize = 256;
+
 fn prune_with(
     schema: &SchemaRef,
     e: Arc<dyn datafusion_physical_expr::PhysicalExpr>,
 ) -> Option<Arc<datafusion_physical_optimizer::pruning::PruningPredicate>> {
     datafusion_physical_optimizer::pruning::PruningPredicateBuilder::new()
         .with_file_schema(Arc::clone(schema))
+        .with_max_in_list_size(PRUNED_IN_LIST)
         .build(e)
 }
 
@@ -1233,6 +1239,7 @@ impl TableProvider for SegmentTable {
             ..Default::default()
         };
         opts.global.pushdown_filters = true;
+        opts.global.max_in_list_size = PRUNED_IN_LIST;
         let store = state.runtime_env().object_store(&url)?;
         // A footer cache is read only through this factory; a limit on the cache manager alone
         // leaves every statement reading every footer again (burrmill#98).
@@ -1492,5 +1499,50 @@ mod dictionary_header {
         assert_eq!(parse_dictionary_values(&h), Some(150));
         assert_eq!(parse_dictionary_values(&[0x15, 0x00]), None);
         assert_eq!(parse_dictionary_values(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod page_index {
+    use std::sync::Arc;
+
+    use arrow::array::{Int64Array, RecordBatch};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use datafusion_datasource_parquet::metadata::CachedParquetMetaData;
+
+    /// The footer is cached without the page index, for the statistics a plan needs. The scan that
+    /// then reads the index must leave it there, or every later scan reads and decodes it again.
+    #[test]
+    fn a_scan_keeps_the_page_index_it_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(Int64Array::from_iter_values(0..50_000))],
+        )
+        .unwrap();
+        let path = tmp.path().join(format!("t-{:064x}.parquet", 0));
+        let file = std::fs::File::create(&path).unwrap();
+        let mut w = parquet::arrow::ArrowWriter::try_new(file, schema, None).unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+        let len = std::fs::metadata(&path).unwrap().len();
+        let mut e = crate::Engine::open_empty().unwrap();
+        e.register_facts("t", &[], vec![(path.clone(), len)], &[], (None, None))
+            .unwrap();
+        e.sql("SELECT n FROM t WHERE n = 7").unwrap();
+
+        let location =
+            object_store::path::Path::from_filesystem_path(path.canonicalize().unwrap()).unwrap();
+        let entry = crate::df::session::local_footers()
+            .get(&location)
+            .expect("the footer is cached");
+        let cached = entry
+            .file_metadata
+            .as_any()
+            .downcast_ref::<CachedParquetMetaData>()
+            .unwrap();
+        assert!(cached.parquet_metadata().column_index().is_some());
+        assert!(cached.parquet_metadata().offset_index().is_some());
     }
 }

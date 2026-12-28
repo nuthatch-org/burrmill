@@ -1,0 +1,122 @@
+{
+ "load_start": [
+  44.77880859375,
+  37.552734375,
+  31.08740234375
+ ],
+ "queries": {
+  "point-lookup": "SELECT * FROM raw WHERE UserID = 29651974463763093",
+  "in-list-25": "SELECT count(*), min(URL), max(Title), sum(UserID % 1000) FROM raw WHERE CounterID IN (1055, 1072, 1099, 1158, 1187, 1275, 1313, 1445, 1499, 1651, 1661, 1806, 1850, 1886, 1997, 2013, 2032, 2047, 2122, 2145, 2180, 2222, 2238, 2284, 2285)"
+ },
+ "rows": [
+  {
+   "query": "in-list-25",
+   "cache": "cold",
+   "build": "base",
+   "n": 10,
+   "median_ms": 11138,
+   "outliers": 0,
+   "median_ms_without_outliers": 11138,
+   "median_cpu_s": 48.38,
+   "peak_rss_mb": 773,
+   "answers": [
+    "b946fc8cba329592"
+   ],
+   "samples_ms": [
+    9159,
+    11991,
+    15101,
+    15232,
+    10286,
+    8345,
+    8504,
+    9056,
+    15452,
+    15437
+   ]
+  },
+  {
+   "query": "in-list-25",
+   "cache": "cold",
+   "build": "new",
+   "n": 10,
+   "median_ms": 2289,
+   "outliers": 0,
+   "median_ms_without_outliers": 2289,
+   "median_cpu_s": 4.46,
+   "peak_rss_mb": 299,
+   "answers": [
+    "b946fc8cba329592"
+   ],
+   "samples_ms": [
+    1661,
+    2714,
+    2650,
+    2726,
+    1506,
+    1658,
+    1675,
+    2090,
+    2827,
+    2488
+   ]
+  },
+  {
+   "query": "in-list-25",
+   "cache": "warm",
+   "build": "base",
+   "n": 10,
+   "median_ms": 5560,
+   "outliers": 0,
+   "median_ms_without_outliers": 5560,
+   "median_cpu_s": 34.16,
+   "peak_rss_mb": 780,
+   "answers": [
+    "b946fc8cba329592"
+   ],
+   "samples_ms": [
+    5306,
+    5820,
+    5813,
+    5050,
+    4932,
+    4653,
+    5111,
+    7472,
+    7052,
+    7665
+   ]
+  },
+  {
+   "query": "in-list-25",
+   "cache": "warm",
+   "build": "new",
+   "n": 10,
+   "median_ms": 1101,
+   "outliers": 0,
+   "median_ms_without_outliers": 1101,
+   "median_cpu_s": 2.5,
+   "peak_rss_mb": 304,
+   "answers": [
+    "b946fc8cba329592"
+   ],
+   "samples_ms": [
+    1020,
+    1110,
+    1161,
+    1017,
+    945,
+    929,
+    1257,
+    1217,
+    1092,
+    1438
+   ]
+  }
+ ],
+ "load_end": [
+  35.25048828125,
+  40.39990234375,
+  33.9345703125
+ ]
+}
