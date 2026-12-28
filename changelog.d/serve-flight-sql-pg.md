@@ -1,0 +1,2 @@
+- `burrmill serve` answers over Arrow Flight SQL and the Postgres wire protocol, sandboxed unless `--trusted` is given; build `burrmill-cli` with `--features flight,pg` (#392)
+- `Engine::result_schema` gives the types the statement's batches carry; it gave the unoptimized plan's, so an `AVG` over a `DECIMAL` read as `DECIMAL` when the answer is `DOUBLE` (#392)

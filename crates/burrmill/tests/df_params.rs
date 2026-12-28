@@ -197,3 +197,29 @@ fn the_admission_bound_counts_a_parameterised_statement() {
     let sql = "SELECT count(*) FROM t WHERE who = $1 UNION ALL SELECT count(*) FROM t";
     assert_eq!(e.parquet_scans_with_params(sql, &["x".into()]).unwrap(), 2);
 }
+
+/// A schema asked for without running names the types the batches carry, and a host describing a
+/// statement with a parameter still unbound gets one too.
+#[test]
+fn a_result_schema_has_the_types_the_answer_has() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = engine(tmp.path());
+    let types = |schema: &Schema| {
+        schema
+            .fields()
+            .iter()
+            .map(|f| f.data_type().clone())
+            .collect::<Vec<_>>()
+    };
+    let sql = "SELECT AVG(CAST(amount AS DECIMAL(10,2))), SUM(CAST(amount AS DECIMAL(10,2))), \
+               COUNT(*) FROM t";
+    let batches = e.sql(sql).unwrap();
+    assert_eq!(
+        types(&e.result_schema(sql).unwrap()),
+        types(&batches[0].schema())
+    );
+    let unbound = e
+        .result_schema("SELECT who FROM t WHERE block_number = $1")
+        .unwrap();
+    assert_eq!(unbound.field(0).name(), "who");
+}

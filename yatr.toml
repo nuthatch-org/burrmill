@@ -35,10 +35,11 @@ run = [
 sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 
 [tasks.cli]
-desc = "Clippy and tests on burrmill-cli, the burrmill binary"
+desc = "Clippy and tests on burrmill-cli, the burrmill binary, with and without serve"
 run = [
     "cargo clippy --locked -p burrmill-cli --all-targets -- -D warnings",
-    "cargo test --locked -p burrmill-cli",
+    "cargo clippy --locked -p burrmill-cli --all-targets --features flight,pg -- -D warnings",
+    "cargo test --locked -p burrmill-cli --features flight,pg",
 ]
 sources = ["crates/burrmill/**", "crates/burrmill-arith/**", "crates/burrmill-ingest/**", "crates/burrmill-cli/**", "vendor/**", "corpus/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
 

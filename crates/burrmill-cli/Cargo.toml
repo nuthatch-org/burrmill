@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# `burrmill serve` (#392). Off by default: `q` and the shell need neither protocol.
+pg = ["dep:pgwire", "dep:sqlparser", "serve"]
+flight = ["dep:arrow-flight", "dep:tonic", "dep:prost", "dep:sqlparser", "serve"]
+serve = ["tokio/net", "tokio/sync"]
+
 [[bin]]
 name = "burrmill"
 path = "src/main.rs"
@@ -29,7 +35,15 @@ bytes = "1"
 chrono = { version = "0.4", default-features = false }
 futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
+# `server-api` alone: no TLS, so no aws-lc.
+pgwire = { version = "0.44", default-features = false, features = ["server-api"], optional = true }
+arrow-flight = { version = "59", features = ["flight-sql"], optional = true }
+tonic = { version = "0.14", optional = true }
+prost = { version = "0.14", optional = true }
+sqlparser = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+tokio-postgres = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
