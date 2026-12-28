@@ -20,6 +20,9 @@ it. The page does the HTTP (`demo/app.js`); the crates do none.
 - `demo/`: the page (`index.html`, `app.js`), the worker that holds the session (`worker.js`), the
   offline shell (`sw.js`), and the browser tests (`*.mjs`).
 
+The engine compares integers with `simd128` (`df/compare.rs`), so the browser needs WebAssembly
+SIMD: Chrome 91, Firefox 89, Safari 16.4 or later.
+
 ## What leaves in every mode
 
 Each request to the model (`promptText` and `requestBody` in `demo/app.js`) carries:

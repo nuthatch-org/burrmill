@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use arrow::array::{Int64Array, RecordBatch, StringArray};
+use arrow::array::{Date32Array, Int32Array, Int64Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use burrmill::Engine;
 use serde_json::json;
@@ -413,4 +413,38 @@ fn a_shrunk_batch_is_the_output_and_the_answer_is_unchanged() {
         })
         .unwrap_or_else(|| panic!("no shrunk_batches in\n{line}"));
     assert!(shrunk > 0, "the batch was shrunk and read back\n{line}");
+}
+
+/// `df/compare.rs` answers the integer and date conjuncts itself (#668). Past one 64-bit word of
+/// rows, with nulls, the count is the one worked out here.
+#[test]
+fn integer_and_date_conjuncts_over_many_words_match_each_row() {
+    let mut e = engine();
+    let small: Vec<Option<i32>> = (0..10_000)
+        .map(|i| (i % 11 != 0).then_some(i % 97))
+        .collect();
+    let big: Vec<i64> = (0..10_000).map(|i| i % 89).collect();
+    let day: Vec<i32> = (0..10_000).map(|i| 9_000 + i % 83).collect();
+    let want = (0..10_000)
+        .filter(|&i| small[i].is_some_and(|s| s < 50) && big[i] >= 10 && day[i] != 9_005)
+        .count();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("s", DataType::Int32, true),
+        Field::new("b", DataType::Int64, false),
+        Field::new("d", DataType::Date32, false),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(Int32Array::from(small)),
+            Arc::new(Int64Array::from(big)),
+            Arc::new(Date32Array::from(day)),
+        ],
+    )
+    .unwrap();
+    table(&mut e, "t", batch);
+    // 9005 days after 1970-01-01.
+    let sql = "SELECT count(*) AS n FROM t WHERE s < 50 AND 10 <= b AND d <> DATE '1994-08-28'";
+    assert!(plan(&e, sql).contains("ProgressiveFilterExec"), "{sql}");
+    assert_eq!(query(&e, sql), vec![json!({"n": want})]);
 }

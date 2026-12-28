@@ -23,6 +23,7 @@ mod cancel;
 mod catalog;
 mod checked;
 mod compactviews;
+mod compare;
 mod heldinput;
 mod opmetrics;
 pub use textfn::TextFunction;
