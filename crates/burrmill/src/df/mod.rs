@@ -84,6 +84,7 @@ mod gate;
 mod grouptotal;
 mod havinggroups;
 mod host;
+mod hugeint;
 mod intervals;
 mod joinedgroups;
 mod joinedpredicates;

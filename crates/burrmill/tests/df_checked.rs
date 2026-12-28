@@ -978,3 +978,92 @@ fn hugeint_try_cast_of_a_float_past_38_digits_refuses_or_answers_as_duckdb() {
     );
     assert!(m.contains("does not fit"), "{m}");
 }
+
+/// #421: integer SUM widens to HUGEINT, as DuckDB's does. Grouped, empty and all-NULL fixtures
+/// answer DuckDB's values and name the type HUGEINT; narrowing a widened sum past BIGINT refuses in
+/// DuckDB's words; and the range HUGEINT holds here, DECIMAL(38,0), is refused past 10^38 - 1.
+#[test]
+fn integer_sums_widen_as_duckdb_does_on_grouped_empty_and_null_fixtures() {
+    let gv = |g: &[i64], v: &[Option<i64>]| {
+        RecordBatch::try_from_iter(vec![
+            ("g", Arc::new(Int64Array::from(g.to_vec())) as ArrayRef),
+            ("v", Arc::new(Int64Array::from(v.to_vec())) as ArrayRef),
+        ])
+        .unwrap()
+    };
+    let (_t, e) = engine(&[
+        (
+            "t",
+            vec![gv(&[1, 1, 2, 2], &[Some(i64::MAX), Some(1), Some(2), None])],
+        ),
+        ("empty", vec![gv(&[], &[])]),
+        ("nul", vec![gv(&[1, 1], &[None, None])]),
+    ]);
+
+    // Values across groups.
+    assert_eq!(
+        rows(&e, "SELECT g, SUM(v) FROM t GROUP BY g ORDER BY g"),
+        vec![
+            vec!["1".to_string(), "9223372036854775808".to_string()],
+            vec!["2".to_string(), "2".to_string()],
+        ]
+    );
+    assert_eq!(one(&e, "SELECT SUM(v) FROM t"), "9223372036854775810");
+
+    // Empty, all-NULL and bare NULL: NULL, with the type widened all the same.
+    for sql in [
+        "SELECT SUM(v) FROM empty",
+        "SELECT SUM(v) FROM nul",
+        "SELECT SUM(v) FROM nul GROUP BY g",
+        "SELECT SUM(NULL)",
+        "SELECT SUM(NULL) OVER () FROM t LIMIT 1",
+    ] {
+        assert_eq!(one(&e, sql), "NULL", "{sql}");
+    }
+    assert_eq!(
+        rows(&e, "SELECT g, SUM(v) FROM nul GROUP BY g"),
+        vec![vec!["1".to_string(), "NULL".to_string()]]
+    );
+
+    // Result type, as DuckDB names it.
+    for sql in [
+        "SELECT typeof(SUM(v)) FROM t",
+        "SELECT typeof(SUM(v)) FROM empty",
+        "SELECT typeof(SUM(v)) FROM nul",
+        "SELECT typeof(SUM(NULL))",
+        "SELECT typeof(SUM(v) OVER ()) FROM t LIMIT 1",
+    ] {
+        assert_eq!(one(&e, sql), "HUGEINT", "{sql}");
+    }
+    assert_eq!(
+        rows(&e, "SELECT typeof(SUM(v)) FROM t GROUP BY g"),
+        vec![vec!["HUGEINT".to_string()], vec!["HUGEINT".to_string()]]
+    );
+    // A DECIMAL(38,0) sum is still DECIMAL, not HUGEINT.
+    let (_t, d) = engine(&[("d", vec![dec128(&["1", "2"])])]);
+    assert_eq!(one(&d, "SELECT typeof(SUM(v)) FROM d"), "DECIMAL(38,0)");
+
+    // Narrowing a widened sum past its type refuses with DuckDB's Conversion Error.
+    assert_eq!(
+        one(&e, "SELECT CAST(SUM(v) AS BIGINT) FROM t WHERE g = 2"),
+        "2"
+    );
+    let err = e
+        .sql("SELECT CAST(SUM(v) AS BIGINT) FROM t WHERE g = 1")
+        .expect_err("sum past BIGINT must refuse")
+        .to_string();
+    assert!(
+        err.contains(
+            "Conversion Error: Type INT128 with value 9223372036854775808 can't be cast because \
+             the value is out of range for the destination type INT64"
+        ),
+        "{err}"
+    );
+
+    // DuckDB's HUGEINT reaches 2^127 - 1; here it is DECIMAL(38,0), so a sum past 10^38 - 1 is
+    // refused by name rather than held.
+    let big = "60000000000000000000000000000000000000";
+    let (_t, over) = engine(&[("h", vec![dec128(&[big, big])])]);
+    let m = overflowed(&over, "SELECT SUM(v) FROM h");
+    assert!(m.contains("does not fit Decimal128(38, 0)"), "{m}");
+}
