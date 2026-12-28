@@ -943,3 +943,220 @@ fn a_server_without_content_length_is_refused_naming_the_url() {
         "{err}"
     );
 }
+
+const FORMATS: [&str; 4] = ["csv", "json", "parquet", "arrow"];
+
+/// Every name in `dir`, to show no temporary file is left beside an output.
+#[cfg(unix)]
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A table `t` of enough rows that no format fits them in the file size limit below.
+#[cfg(unix)]
+fn wide_table(dir: &Path) -> String {
+    let p = dir.join("t.parquet");
+    write(&p, 0, 5000);
+    format!("t={}", p.display())
+}
+
+/// The binary with a file size limit, so that writing the answer fails part way, in any format.
+#[cfg(unix)]
+fn burrmill_out_of_space(args: &[&str]) -> (i32, String) {
+    let o = Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_burrmill"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_write_leaves_an_existing_file_as_it_was() {
+    let t = tempfile::tempdir().unwrap();
+    let table = wide_table(t.path());
+    let dir = t.path().join("out");
+    std::fs::create_dir(&dir).unwrap();
+    let out = dir.join("old");
+    for format in FORMATS {
+        std::fs::write(&out, "keep me\n").unwrap();
+        let (code, err) = burrmill_out_of_space(&[
+            "q",
+            "SELECT * FROM t",
+            &table,
+            "--format",
+            format,
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 1, "{format}: {err}");
+        assert_eq!(std::fs::read(&out).unwrap(), b"keep me\n", "{format}");
+        assert_eq!(names(&dir), ["old"], "{format}");
+    }
+    // The refusal first reported: CSV cannot hold a list.
+    let (code, _, err) = burrmill(&[
+        "q",
+        "SELECT [1, 2] AS l FROM t",
+        &table,
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(err.contains("Nested type"), "{err}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"keep me\n");
+    assert_eq!(names(&dir), ["old"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_write_to_a_new_name_leaves_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    let table = wide_table(t.path());
+    let dir = t.path().join("out");
+    std::fs::create_dir(&dir).unwrap();
+    for format in FORMATS {
+        let out = dir.join("new");
+        let (code, err) = burrmill_out_of_space(&[
+            "q",
+            "SELECT * FROM t",
+            &table,
+            "--format",
+            format,
+            "--out",
+            out.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 1, "{format}: {err}");
+        assert_eq!(names(&dir), [""; 0], "{format}");
+    }
+}
+
+#[test]
+fn an_output_that_is_also_an_input_is_read_then_replaced() {
+    let t = tempfile::tempdir().unwrap();
+    for format in FORMATS {
+        let file = t.path().join("t.csv");
+        std::fs::write(&file, "a\n1\n2\n").unwrap();
+        let table = format!("t={}", file.display());
+        let path = file.to_str().unwrap();
+        let sql = "SELECT a + 1 AS a FROM t ORDER BY a";
+        let fresh = t.path().join("fresh");
+        for out in [fresh.to_str().unwrap(), path] {
+            let (code, _, err) = burrmill(&["q", sql, &table, "--format", format, "--out", out]);
+            assert_eq!(code, 0, "{format}: {err}");
+        }
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            std::fs::read(&fresh).unwrap(),
+            "{format}"
+        );
+        // And a refused write leaves the input whole.
+        std::fs::write(&file, "a\n1\n2\n").unwrap();
+        let (code, _, _) = burrmill(&["q", "SELECT [a] FROM t", &table, "--out", path]);
+        assert_eq!(code, 1);
+        assert_eq!(std::fs::read(&file).unwrap(), b"a\n1\n2\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_keeps_its_permissions_and_its_symlink() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let t = tempfile::tempdir().unwrap();
+    let table = wide_table(t.path());
+    let real = t.path().join("real");
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+    let run = |out: &Path| {
+        burrmill(&[
+            "q",
+            "SELECT 1 AS a FROM t LIMIT 1",
+            &table,
+            "--out",
+            out.to_str().unwrap(),
+        ])
+    };
+
+    // A link to a link, relative, to a file not yet made.
+    symlink("real", t.path().join("near")).unwrap();
+    symlink("near", t.path().join("far")).unwrap();
+    for _ in 0..2 {
+        let (code, _, err) = run(&t.path().join("far"));
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(std::fs::read(&real).unwrap(), b"a\n1\n");
+        for link in ["near", "far"] {
+            assert!(t.path().join(link).is_symlink(), "{link}");
+        }
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    assert_eq!(mode(&real), 0o640);
+
+    // A new file gets what any new file gets.
+    let plain = t.path().join("plain");
+    std::fs::File::create(&plain).unwrap();
+    let new = t.path().join("new");
+    assert_eq!(run(&new).0, 0);
+    assert_eq!(mode(&new), mode(&plain));
+
+    // A read-only file is still refused, though its directory would allow a rename.
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o440)).unwrap();
+    std::fs::write(&plain, "").unwrap();
+    if std::fs::OpenOptions::new().write(true).open(&real).is_err() {
+        let (code, _, err) = run(&real);
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(mode(&real), 0o440);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stream_as_the_output_is_written_in_place() {
+    let t = tempfile::tempdir().unwrap();
+    let table = wide_table(t.path());
+    let sql = "SELECT 1 AS a FROM t LIMIT 1";
+
+    for stream in ["/dev/stdout", "/dev/fd/1"] {
+        let (code, out, err) = burrmill(&["q", sql, &table, "--out", stream]);
+        assert_eq!(code, 0, "{stream}: {err}");
+        assert_eq!(out, "a\n1\n", "{stream}");
+    }
+    assert_eq!(burrmill(&["q", sql, &table, "--out", "/dev/null"]).0, 0);
+
+    // Standard output sent to a file stays that file, not a new one renamed over it.
+    let file = t.path().join("redirected");
+    let held = std::fs::File::create(&file).unwrap();
+    let inode = std::os::unix::fs::MetadataExt::ino(&held.metadata().unwrap());
+    let status = Command::new(env!("CARGO_BIN_EXE_burrmill"))
+        .args(["q", sql, &table, "--out", "/dev/stdout"])
+        .stdout(held)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(std::fs::read(&file).unwrap(), b"a\n1\n");
+    let after = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&file).unwrap());
+    assert_eq!(after, inode);
+
+    let fifo = t.path().join("fifo");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let reader = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || std::fs::read(fifo).unwrap())
+    };
+    let (code, _, err) = burrmill(&["q", sql, &table, "--out", fifo.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(reader.join().unwrap(), b"a\n1\n");
+}
