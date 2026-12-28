@@ -1,0 +1,42 @@
+diff --git a/crates/burrmill-cli/Cargo.toml b/crates/burrmill-cli/Cargo.toml
+index a097f3c..83b6018 100644
+--- a/crates/burrmill-cli/Cargo.toml
++++ b/crates/burrmill-cli/Cargo.toml
+@@ -20,6 +20,8 @@ rustyline = { version = "19", default-features = false, features = ["with-file-h
+ ctrlc = "3.5"
+ unicode-width = "0.2"
+ glob = "0.3"
++mimalloc = { version = "0.1", optional = true }
++tikv-jemallocator = { version = "0.7", optional = true }
+ # https:// Parquet tables (`http.rs`): HEAD and Range reads over reqwest's rustls, already in the
+ # graph through libduckdb-sys's build. object_store's own `http` feature is not used: it pulls quick-xml.
+ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+@@ -30,6 +32,10 @@ chrono = { version = "0.4", default-features = false }
+ futures = "0.3"
+ tokio = { version = "1", features = ["rt-multi-thread"] }
+ 
++[features]
++mimalloc = ["dep:mimalloc"]
++jemalloc = ["dep:tikv-jemallocator"]
++
+ [dev-dependencies]
+ tempfile = "3"
+ 
+diff --git a/crates/burrmill-cli/src/main.rs b/crates/burrmill-cli/src/main.rs
+index 606fa6c..5f4e40e 100644
+--- a/crates/burrmill-cli/src/main.rs
++++ b/crates/burrmill-cli/src/main.rs
+@@ -27,6 +27,13 @@ use burrmill::{Budget, Engine, EngineBuilder, Receipt};
+ mod http;
+ mod shell;
+ 
++#[cfg(feature = "mimalloc")]
++#[global_allocator]
++static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
++#[cfg(feature = "jemalloc")]
++#[global_allocator]
++static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
++
+ const USAGE: &str = "usage:
+   burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
+                  [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
