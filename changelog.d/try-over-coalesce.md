@@ -1,0 +1,1 @@
+- `TRY(COALESCE(...))` no longer answers NULL on every row. `TRY` over `COALESCE` or `CASE`, which was refused around `CASE`, is now NULL on just the rows that fail, as in DuckDB. A `%` by anything but a non-zero number, or a subquery, is refused there. (#386)

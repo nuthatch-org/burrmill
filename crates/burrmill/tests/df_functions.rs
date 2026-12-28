@@ -1125,3 +1125,46 @@ fn a_natural_join_on_names_alike_but_for_case_is_refused() {
         vec![serde_json::json!({"hello": 1, "x": 2, "z": 4})]
     );
 }
+
+/// `TRY` over `COALESCE` or `CASE` is the value where nothing fails, and NULL on just the rows
+/// that do (`test_try_nested_conditional.test`). 0.5.11 answered NULL on every row of
+/// `TRY(coalesce(x, 5))`.
+#[test]
+fn try_over_a_branch_is_null_only_where_a_row_fails() {
+    let engine = Engine::open_empty().unwrap();
+    let got = one_row(
+        &engine,
+        "SELECT x, TRY(coalesce(x, 5)) AS a, TRY(coalesce(1 // x, 999)) AS b, \
+         TRY(coalesce(CAST(s AS INTEGER), 7)) AS c, \
+         TRY(CASE WHEN x = 0 THEN CAST('a' AS INTEGER) ELSE x END) AS d, \
+         TRY(coalesce(1 // (x - 2), 999)) AS e, TRY(coalesce(CAST(x AS INTEGER) + CAST(2147483647 AS INTEGER), 1)) AS f, \
+         TRY(coalesce(NULL::INTEGER, x, 1 // 0)) AS g, TRY(lower(coalesce(s, 'Z'))) AS h \
+         FROM (VALUES (0, '1'), (1, 'x'), (2, NULL)) t(x, s) ORDER BY x",
+    );
+    assert_eq!(
+        got,
+        vec![
+            serde_json::json!({"x": 0, "a": 0, "b": null, "c": 1, "d": null, "e": 0,
+                "f": 2147483647, "g": 0, "h": "1"}),
+            serde_json::json!({"x": 1, "a": 1, "b": 1, "c": null, "d": 1, "e": -1,
+                "f": null, "g": 1, "h": "x"}),
+            serde_json::json!({"x": 2, "a": 2, "b": 0, "c": 7, "d": 2, "e": null,
+                "f": null, "g": 2, "h": "z"}),
+        ]
+    );
+    // The casts inside are read as the casts outside are.
+    assert_eq!(
+        one_row(
+            &engine,
+            "SELECT TRY(coalesce(CAST(s AS HUGEINT), 0))::VARCHAR AS a FROM (VALUES ('1_000')) t(s)"
+        ),
+        vec![serde_json::json!({"a": "1000"})]
+    );
+    // A `%` by a value that may be zero is refused rather than left to fall through the branch.
+    let err = engine
+        .sql("SELECT TRY(coalesce(1 % x, 5)) FROM (VALUES (0)) t(x)")
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("TRY is not supported"), "{err}");
+}

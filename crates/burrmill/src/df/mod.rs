@@ -41,6 +41,7 @@ mod nullsub;
 mod onerow;
 mod params;
 mod trycast;
+mod tryexpr;
 mod utility;
 pub use params::Param;
 mod ordering;

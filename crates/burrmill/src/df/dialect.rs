@@ -4678,6 +4678,14 @@ impl IntDiv {
     }
 }
 
+/// `f`, a `//` left NULL by [`guard_zero`], as one that raises: for under `TRY`, whose failure
+/// is that row's NULL.
+pub(super) fn unguarded_intdiv(f: &ScalarUDF) -> Option<Arc<ScalarUDF>> {
+    IntDiv::of(f)
+        .filter(|d| d.guarded)
+        .map(|d| IntDiv::with(d.decimal, false))
+}
+
 /// What DuckDB raises for an exact `//` or `%` by zero, as Arrow's kernels raise it, so
 /// [`super::errors`] restates both alike.
 fn division_by_zero() -> datafusion_common::DataFusionError {
@@ -5153,7 +5161,7 @@ impl AnalyzerRule for DuckSemantics {
                             let t = t.transform_data(|e| timestamp_as_text(e, &schema))?;
                             let t = t.transform_data(|e| dates_as_duckdb(e, &schema))?;
                             let t = t.transform_data(|e| case_nullability(e, &schema))?;
-                            let t = t.transform_data(try_as_duckdb)?;
+                            let t = t.transform_data(|e| try_as_duckdb(e, &schema))?;
                             let t = t.transform_data(|e| {
                                 super::intervals::intervals_as_duckdb(e, &schema)
                             })?;
@@ -5231,7 +5239,7 @@ fn semantics_may_rewrite(e: &Expr) -> bool {
 /// `TRY(x)`: a cast becomes `TRY_CAST`, a function call is evaluated with failures as NULL
 /// ([`super::duckfns::TryCall`]), and what cannot fail passes through. Anything else is refused:
 /// its errors would pass through a `TRY` that promised NULL.
-fn try_as_duckdb(e: Expr) -> DFResult<Transformed<Expr>> {
+fn try_as_duckdb(e: Expr, schema: &DFSchema) -> DFResult<Transformed<Expr>> {
     let Expr::ScalarFunction(f) = &e else {
         return Ok(Transformed::no(e));
     };
@@ -5245,6 +5253,7 @@ fn try_as_duckdb(e: Expr) -> DFResult<Transformed<Expr>> {
         arg = &a.expr;
     }
     Ok(Transformed::yes(match arg {
+        x if super::tryexpr::branches(x) => super::tryexpr::try_expr(x, schema)?,
         x @ (Expr::TryCast(_) | Expr::Column(_) | Expr::Literal(..)) => x.clone(),
         x @ (Expr::Cast(_) | Expr::ScalarFunction(_)) => try_within(x),
         other => {

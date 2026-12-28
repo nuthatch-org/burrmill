@@ -2726,6 +2726,8 @@ test/sql/error/test_try_constant_regex.test	13
 test/sql/error/test_try_constant_regex.test	18
 test/sql/error/test_try_constant_regex.test	30
 test/sql/error/test_try_constant_regex.test	51
+test/sql/error/test_try_constant_regex.test	60
+test/sql/error/test_try_constant_regex.test	65
 test/sql/error/test_try_constant_regex.test	70
 test/sql/error/test_try_in_clause.test	5
 test/sql/error/test_try_in_clause.test	29
@@ -2735,6 +2737,16 @@ test/sql/error/test_try_in_clause.test	49
 test/sql/error/test_try_in_clause.test	56
 test/sql/error/test_try_in_clause.test	93
 test/sql/error/test_try_nested_conditional.test	5
+test/sql/error/test_try_nested_conditional.test	9
+test/sql/error/test_try_nested_conditional.test	18
+test/sql/error/test_try_nested_conditional.test	28
+test/sql/error/test_try_nested_conditional.test	38
+test/sql/error/test_try_nested_conditional.test	48
+test/sql/error/test_try_nested_conditional.test	58
+test/sql/error/test_try_nested_conditional.test	68
+test/sql/error/test_try_nested_conditional.test	76
+test/sql/error/test_try_nested_conditional.test	85
+test/sql/error/test_try_nested_conditional.test	94
 test/sql/execution/column_binding_resolver.test	5
 test/sql/execution/column_binding_resolver.test	8
 test/sql/execution/column_binding_resolver.test	11
@@ -9284,6 +9296,7 @@ test/sql/subquery/any_all/test_correlated_tuple_in.test	11
 test/sql/subquery/any_all/test_correlated_tuple_in.test	14
 test/sql/subquery/any_all/test_correlated_tuple_in.test	17
 test/sql/subquery/any_all/test_correlated_tuple_in.test	24
+test/sql/subquery/any_all/test_correlated_tuple_in.test	33
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	36
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	62
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	68

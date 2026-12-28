@@ -31,6 +31,8 @@ use super::checked::{
 /// Functions allowed to produce an integer or decimal. Anything else that does is refused, so a
 /// new DataFusion function that wraps cannot slip in unexamined.
 const SAFE_SCALARS: &[&str] = &[
+    // `TRY` over a branch, whose own expression went through `checked_within`.
+    "burrmill_try",
     "abs",
     // On a DECIMAL it checks the rounded value against the precision and refuses.
     "round",
@@ -724,6 +726,15 @@ impl CheckedArithmetic {
         }
         Ok(())
     }
+}
+
+/// `e` checked as the rule checks a node's own expressions, for one a call holds out of the plan
+/// ([`super::tryexpr`]).
+pub(super) fn checked_within(e: Expr, schema: &DFSchema) -> Result<Expr> {
+    let rule = CheckedArithmetic::default();
+    let e = e.transform_up(|e| rule.rewrite(e, schema))?.data;
+    check_whitelist(&e, schema)?;
+    Ok(e)
 }
 
 /// Refuses any exact-typed expression the rule does not know to be safe.
