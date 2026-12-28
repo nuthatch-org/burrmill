@@ -1,0 +1,1 @@
+- Compare a `FLOAT` with a decimal literal or a `DECIMAL` column as `FLOAT`, as DuckDB does, so `f = 0.1` finds its row and `CASE`, `JOIN`, `IN` and `BETWEEN` agree with DuckDB; the list forms no longer cast the `FLOAT` into a `DECIMAL` and fail on NaN or infinity.
