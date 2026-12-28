@@ -513,11 +513,23 @@ impl Engine {
     /// Run a query. DDL, DML, COPY, and table functions are refused before they plan.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn sql(&self, sql: &str) -> Result<Vec<RecordBatch>> {
+        self.refuse_long_sql(sql)?;
+        // Collection has no caller callback or read-ahead limit. Fill the vector on
+        // the worker and avoid sizing and sending every batch individually.
+        let token = crate::CancelToken::under(&[&self.cancel], None);
         let mut out = Vec::new();
-        self.sql_for_each(sql, |b| {
-            out.push(b);
-            Ok(())
-        })?;
+        let r = workers::scope(|s| {
+            s.spawn(|| {
+                self.on_worker(sql, &[], &token, None, None, |b| {
+                    out.push(b);
+                    Ok(())
+                })
+            })
+            .map_err(|e| BurrmillError::Substrate(format!("statement thread: {e}")))?
+            .join()
+            .unwrap_or_else(|p| Err(panicked(p)))
+        });
+        self.with_spill_hint(r)?;
         if self.is_deterministic() {
             let schema = match out.first() {
                 Some(b) => b.schema(),
@@ -837,7 +849,6 @@ impl Engine {
     ) -> Result<()> {
         // Parsed first, so malformed SQL is a syntax error as DuckDB reports it, not a refusal.
         self.refuse_long_sql(sql)?;
-        let cached = self.cached_plan(sql, params);
         let admitted = std::sync::OnceLock::new();
         // The statement is planned and runs on a thread of its own, its batches come back here,
         // and `f` stays on the caller's. A host runtime will not be blocked; and without one,
@@ -850,24 +861,9 @@ impl Engine {
             let admitted = &admitted;
             let run = s
                 .spawn(move || {
-                    let planned = match cached {
-                        Some(p) => Planned::Optimized(p),
-                        None => Planned::Fresh(self.plan_fresh(sql, params, token)?),
-                    };
-                    // The host arms the engine's token and clears it. Clearing it here would run a
-                    // statement whose cancel arrived before it, or while it was still being planned.
-                    if token.is_cancelled() {
-                        return Err(BurrmillError::Cancelled);
-                    }
-                    // A cancel also frees a statement queued behind slow ones.
-                    let _pass = self
-                        .gate
-                        .enter_cancellable(token)
-                        .ok_or(BurrmillError::Cancelled)?;
-                    let _ = admitted.set(std::time::Instant::now());
                     // Not `Cancelled`: the caller's `f` refused, and what was read still counts.
                     let gone = || BurrmillError::Substrate("the caller stopped reading".into());
-                    let mut send = |b: RecordBatch| {
+                    let send = |b: RecordBatch| {
                         let wide = b.get_array_memory_size() > READ_AHEAD_BYTES;
                         tx.send((b, wide)).map_err(|_| gone())?;
                         if wide {
@@ -875,10 +871,7 @@ impl Engine {
                         }
                         Ok(())
                     };
-                    cancel::planning(token, || {
-                        self.runtime()
-                            .block_on(self.stream(planned, sql, params, token, &mut send, held))
-                    })
+                    self.on_worker(sql, params, token, held, Some(admitted), send)
                 })
                 .map_err(|e| BurrmillError::Substrate(format!("statement thread: {e}")))?;
             // Refused by `f`: `rx` goes with the loop, the next send fails and the statement ends.
@@ -898,6 +891,40 @@ impl Engine {
             m.exec_nanos += started.elapsed().as_nanos() as u64;
         }
         r
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_worker(
+        &self,
+        sql: &str,
+        params: &[Param],
+        token: &crate::CancelToken,
+        held: Option<&mut QueryMetrics>,
+        admitted: Option<&std::sync::OnceLock<std::time::Instant>>,
+        mut send: impl FnMut(RecordBatch) -> Result<()>,
+    ) -> Result<()> {
+        let cached = self.cached_plan(sql, params);
+        let planned = match cached {
+            Some(p) => Planned::Optimized(p),
+            None => Planned::Fresh(self.plan_fresh(sql, params, token)?),
+        };
+        // The host arms the engine's token and clears it. Clearing it here would run a
+        // statement whose cancel arrived before it, or while it was still being planned.
+        if token.is_cancelled() {
+            return Err(BurrmillError::Cancelled);
+        }
+        // A cancel also frees a statement queued behind slow ones.
+        let _pass = self
+            .gate
+            .enter_cancellable(token)
+            .ok_or(BurrmillError::Cancelled)?;
+        if let Some(admitted) = admitted {
+            let _ = admitted.set(std::time::Instant::now());
+        }
+        cancel::planning(token, || {
+            self.runtime()
+                .block_on(self.stream(planned, sql, params, token, &mut send, held))
+        })
     }
 
     /// A pool refusal on an engine with no spill directory says that one would help.

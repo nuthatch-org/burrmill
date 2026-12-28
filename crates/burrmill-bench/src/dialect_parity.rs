@@ -668,7 +668,7 @@ pub fn run() -> anyhow::Result<()> {
 
 /// `dialect-latency`: each corpus statement both engines answer in under 1,000 rows, timed warm
 /// on each, `REPEATS` rounds (31 unless set) after `WARMUP` (5), the engines alternating first.
-/// Both return Arrow and nothing is encoded; DuckDB gets Burrmill's thread count. One line per
+/// Both return Arrow. Encoding and parity checks are outside the timer; DuckDB gets Burrmill's thread count. One line per
 /// statement, then the count at or under DuckDB's p50 and the worst ratios. `FRESH=1` gives each run
 /// text of its own, so neither engine reuses a plan.
 pub fn latency() -> anyhow::Result<()> {
@@ -679,6 +679,7 @@ pub fn latency() -> anyhow::Result<()> {
     let repeats = crate::env_usize("REPEATS", 31).max(1);
     let fresh = crate::env_flag("FRESH");
     let only = std::env::var("SQL").ok();
+    let stream_collect = crate::env_flag("STREAM_COLLECT");
     // Off the bench's runtime: `Engine::sql` blocks on one of its own.
     std::thread::spawn(move || -> anyhow::Result<()> {
         let corpus: Vec<&str> = match &only {
@@ -690,12 +691,22 @@ pub fn latency() -> anyhow::Result<()> {
             Ok(stmt.query_arrow([])?.map(|b| b.num_rows()).sum())
         };
         let burr_once = |sql: &str| -> anyhow::Result<usize> {
-            Ok(engine.sql(sql)?.iter().map(|b| b.num_rows()).sum())
+            // Reproduce the former Engine::sql collection path on the same build.
+            let batches = if stream_collect {
+                let mut out = Vec::new();
+                engine.sql_for_each(sql, |b| {
+                    out.push(b);
+                    Ok(())
+                })?;
+                out
+            } else {
+                engine.sql(sql)?
+            };
+            Ok(batches.iter().map(|b| b.num_rows()).sum())
         };
-        let p50 = |v: &mut Vec<u128>| {
-            v.sort_unstable();
-            v[v.len() / 2]
-        };
+        let mut duck_tail = Vec::new();
+        let mut burr_tail = Vec::new();
+        let mut differences = 0;
         let mut timed = Vec::new();
         let mut skipped = 0;
         for sql in corpus {
@@ -706,6 +717,21 @@ pub fn latency() -> anyhow::Result<()> {
             if n != m || n >= 1000 {
                 skipped += 1;
                 continue;
+            }
+            let want = crate::encode_parity::nuthatch_rows(&duck, sql)?;
+            let mut rows = Vec::new();
+            for batch in engine.sql(sql)? {
+                rows.extend(burrmill::df::encode::rows(&batch)?);
+            }
+            let mut streamed = Vec::new();
+            engine.sql_for_each(sql, |b| {
+                streamed.extend(burrmill::df::encode::rows(&b)?);
+                Ok(())
+            })?;
+            anyhow::ensure!(rows == streamed, "collection changed rows for {sql}");
+            if want != Value::Array(rows) {
+                differences += 1;
+                println!("DIFF\t{sql}");
             }
             let (mut d, mut b) = (Vec::new(), Vec::new());
             for round in 0..warmup + repeats {
@@ -730,12 +756,22 @@ pub fn latency() -> anyhow::Result<()> {
                     d.push(duck);
                 }
             }
-            let (d, b) = (p50(&mut d), p50(&mut b));
+            let (d, d95) = percentiles(d);
+            let (b, b95) = percentiles(b);
+            duck_tail.push(d95);
+            burr_tail.push(b95);
             let ratio = b as f64 / d.max(1) as f64;
-            println!("LAT\tduck_us={d}\tburr_us={b}\tratio={ratio:.2}\trows={n}\t{sql}");
+            println!("LAT\tduck_us={d}\tburr_us={b}\tduck_p95_us={d95}\tburr_p95_us={b95}\tratio={ratio:.2}\trows={n}\t{sql}");
             timed.push((ratio, d, b, sql));
         }
         anyhow::ensure!(!timed.is_empty(), "no statement answered by both engines");
+        println!(
+            "MEDIANS\tduck_p50_us={}\tburr_p50_us={}\tduck_p95_us={}\tburr_p95_us={}\tdifferences={differences}",
+            percentiles(timed.iter().map(|r| r.1).collect()).0,
+            percentiles(timed.iter().map(|r| r.2).collect()).0,
+            percentiles(duck_tail).0,
+            percentiles(burr_tail).0,
+        );
         let at_or_under = timed.iter().filter(|r| r.2 <= r.1).count();
         let geomean = (timed.iter().map(|r| r.0.ln()).sum::<f64>() / timed.len() as f64).exp();
         let duck_sum: u128 = timed.iter().map(|r| r.1).sum();
@@ -747,7 +783,7 @@ pub fn latency() -> anyhow::Result<()> {
         println!(
             "LATENCY\tstatements={}\tat_or_under={at_or_under}\tskipped={skipped}\t\
              geomean_ratio={geomean:.2}\tduck_sum_us={duck_sum}\tburr_sum_us={burr_sum}\t\
-             threads={threads}\trepeats={repeats}\tfresh={fresh}",
+             threads={threads}\trepeats={repeats}\tfresh={fresh}\tstream_collect={stream_collect}",
             timed.len()
         );
         std::thread::spawn(move || drop(engine))
@@ -757,6 +793,13 @@ pub fn latency() -> anyhow::Result<()> {
     })
     .join()
     .expect("latency thread")
+}
+
+// Nearest rank, including when a single round is requested.
+fn percentiles(mut samples: Vec<u128>) -> (u128, u128) {
+    samples.sort_unstable();
+    let rank = |p: usize| samples[(p * samples.len()).div_ceil(100) - 1];
+    (rank(50), rank(95))
 }
 
 fn corpus_len(adhoc: &Option<String>) -> usize {

@@ -1,0 +1,317 @@
+sql	control_duck_p50_us	control_burr_p50_us	control_duck_p95_us	control_burr_p95_us	direct_duck_p50_us	direct_burr_p50_us	direct_duck_p95_us	direct_burr_p95_us	matches_duckdb
+SELECT printf('%d-x', 42) AS a, printf('%5d|%-5d|%05d|%+d|% d', 42, 42, 42, 42, 42) AS b, printf('%x %X %o %#x %#o', 255, 255, 8, 255, 8) AS c, printf('%c%%', 65) AS d	866	283	1095	429	440	157	618	303	True
+SELECT printf('%s and %s', 'a', 'b') AS a, printf('%10s|%-10s|%.2s', 'abc', 'abc', 'abc') AS b, printf('%d', -7) AS d	616	214	778	392	366	147	465	244	True
+SELECT printf('%s', true) AS a	437	153	504	185	280	132	424	206	True
+SELECT printf('%d', true) AS a	444	148	542	202	254	139	357	226	True
+SELECT printf('%x', -1) AS a	419	148	529	183	187	148	363	260	True
+SELECT printf('%d', CAST(value AS HUGEINT)) AS a FROM transfer ORDER BY block_number, log_index	4568	1525	5416	1677	2744	1147	3181	1412	True
+SELECT printf('%f|%.2f|%10.3f|%-10.1f|%+.1f', 3.14159::DOUBLE, 2.675::DOUBLE, -1.5::DOUBLE, 0.05::DOUBLE, 1::DOUBLE) AS a, printf('%e|%.2E|%g|%g|%g|%#g|%G', 12345.678::DOUBLE, 0.000123::DOUBLE, 100000::DOUBLE, 1000000::DOUBLE, 0.0001::DOUBLE, 1.5::DOUBLE, 1e-10::DOUBLE) AS b	943	384	1444	581	784	336	942	503	True
+SELECT printf('%d|%s', block_number, "from") AS a, printf('%.4f', CAST(value AS DOUBLE) / 1e18) AS b, printf('%s', NULL) AS d FROM transfer ORDER BY block_number, log_index	4956	1856	5685	2172	3415	1480	3959	1724	True
+SELECT format('{}', 42) AS a, format('{}', -7) AS b, format('{:s}', 'x') AS c, format('{}', CAST(value AS HUGEINT)) AS d FROM transfer ORDER BY block_number, log_index	6585	1942	12304	2393	2942	1116	3325	1398	True
+SELECT format('{} and {}', 'a', 42) AS a, format('{1} {0}', 'x', 'y') AS b, format('{:>6}|{:<6}|{:^6}|{:*^7}', 'ab', 'ab', 'ab', 'ab') AS c, format('{:.2f}|{:08.3f}|{:+d}|{:x}|{:#x}|{:05d}', 3.14159::DOUBLE, -2.5::DOUBLE, 5, 255, 255, 42) AS d	1331	486	1570	674	522	280	703	343	True
+SELECT format('{}', 0.1::DOUBLE) AS a, format('{}', 1e20::DOUBLE) AS b, format('{}', 1e-7::DOUBLE) AS c, format('{}', 123456.789::DOUBLE) AS d, format('{}', 1e15::DOUBLE) AS e, format('{}', 1e16::DOUBLE) AS f, format('{}', 2.0::DOUBLE) AS g, format('{}', true) AS h, format('{{}} {}', block_number) AS i FROM transfer ORDER BY block_number LIMIT 1	6190	2612	12528	3919	4173	1872	6399	2378	True
+SELECT to_json(struct_pack("a" := block_number, b := "from", c := enabled)) AS j FROM transfer ORDER BY block_number, log_index	5448	1821	8851	2372	3345	1179	5783	1589	True
+SELECT to_json(list(s)) AS j FROM (SELECT struct_pack(k := log_index, v := value) AS s FROM transfer ORDER BY block_number DESC, log_index LIMIT 5) t	8379	3740	14864	4398	5214	2554	6265	3295	True
+SELECT b.block_number, coalesce((SELECT to_json(list(t.s)) FROM (SELECT struct_pack("id" := c."to", "n" := c.log_index) AS s FROM transfer c WHERE c."from" = b."from" ORDER BY c.block_number DESC, c.log_index LIMIT 3) t), '[]') AS j FROM transfer b ORDER BY b.block_number, b.log_index	23217	11917	38807	19244	11463	9186	15700	10292	True
+SELECT coalesce((SELECT to_json(list(t.s)) FROM (SELECT struct_pack("id" := c."to") AS s FROM transfer c WHERE c.block_number < 0) t), '[]') AS j	5369	2646	7714	3026	4590	2372	5358	2973	True
+SELECT to_json('a"b\c/' || chr(10) || chr(9) || chr(1) || chr(31) || chr(127) || 'é€😀') AS j	1248	427	1452	540	795	195	1028	339	True
+SELECT to_json(CAST(value AS HUGEINT)) AS a, to_json(block_number) AS b, to_json("from") AS c FROM transfer ORDER BY block_number, log_index LIMIT 3	7644	2148	18541	3902	4771	1571	5615	2266	True
+SELECT to_json(NULL) AS a, to_json(struct_pack(x := NULL, y := 1)) AS b, to_json([1, NULL, 3]) AS c, to_json(true) AS d, to_json(struct_pack("we""ird" := 'v')) AS e	1380	522	1650	670	680	262	847	339	True
+SELECT to_json(list(x)) AS j FROM (SELECT 1 AS x WHERE false) t	1423	783	16039	10040	840	449	1140	681	True
+SELECT b.block_number, b.log_index, (SELECT string_agg(t.v, ',') FROM (SELECT c.value AS v FROM transfer c WHERE b."from" = c."from" AND c.log_index >= 0 ORDER BY c.value DESC, c.log_index LIMIT 2 OFFSET 1) t) AS j FROM transfer b ORDER BY 1, 2	21404	7766	38975	13991	11510	6458	18668	8290	True
+SELECT b.block_number, (SELECT to_json(list(t.s)) FROM (SELECT struct_pack("id" := c."to") AS s FROM transfer c WHERE c."from" = b."from" ORDER BY c.block_number LIMIT 0) t) AS j FROM transfer b ORDER BY b.block_number, b.log_index	18888	6406	41755	6826	13613	6012	20277	8437	True
+SELECT count(*) FROM transfer	3449	1131	7983	1559	2732	1029	4132	1251	True
+SELECT sum(value_dec) FROM transfer	4074	1436	7202	1857	2570	1139	3567	1824	True
+SELECT sum(value_dec) FROM wide	3826	1658	10225	9549	2893	1331	3509	1575	True
+SELECT sum(block_number) FROM transfer	3810	1339	9374	1696	3417	1090	4481	1749	True
+SELECT avg(block_number) FROM transfer	3339	1293	6840	1492	2512	896	2902	1393	True
+SELECT avg(block_number - log_index) AS a, avg(CAST(value AS HUGEINT)) AS b, avg(CAST("tokensRewards" AS DECIMAL(10,2))) AS c, avg(greatest(18, log_index)) AS d FROM transfer	4845	1873	23686	8655	3991	1383	9797	1820	True
+SELECT "from", avg(block_number) AS a FROM transfer GROUP BY 1 ORDER BY 1	6505	2108	15041	3626	4147	1755	5072	2083	True
+SELECT block_number, avg(log_index) OVER (ORDER BY block_number, log_index) AS a FROM transfer ORDER BY 1, 2	5881	2255	11312	3046	4506	1879	10801	2992	True
+SELECT block_number / 100 AS q FROM transfer ORDER BY 1	4932	1489	11549	6363	3161	1143	3638	1331	True
+SELECT block_number // 100 AS b, count(*) AS n FROM transfer GROUP BY 1 ORDER BY 1	6123	1923	11980	4244	3704	1406	5066	1937	True
+SELECT CAST(value AS HUGEINT) * 2 AS v FROM transfer ORDER BY 1	4676	1317	16107	1754	4292	1486	5672	2267	True
+SELECT -CAST(value AS HUGEINT) AS v FROM transfer ORDER BY 1	4961	1482	11237	4233	3273	1173	4887	1793	True
+SELECT "from", sum(CAST(value AS HUGEINT)) AS s FROM transfer GROUP BY 1 ORDER BY 1	6415	1995	15616	4333	4112	1509	4876	1890	True
+SELECT to_timestamp(block_timestamp) AS t FROM transfer ORDER BY 1 LIMIT 2	4266	1730	8924	2845	2555	1180	3133	1612	True
+SELECT date_trunc('day', to_timestamp(block_timestamp)) AS d, count(*) AS n FROM transfer GROUP BY 1 ORDER BY 1	6560	2056	13612	2541	4135	1618	5232	2166	True
+SELECT extract(year FROM to_timestamp(block_timestamp)) AS y FROM transfer LIMIT 1	4262	1275	7005	1703	2869	1142	4386	1527	True
+SELECT round(CAST(value AS DOUBLE) / 1e18, 4) AS r FROM transfer ORDER BY 1	4532	1685	11494	2222	3483	1366	4079	1564	True
+SELECT lower("to") AS t FROM transfer ORDER BY 1	3944	1243	13902	4912	3871	1221	11240	1810	True
+SELECT count(*) AS n FROM transfer WHERE enabled = 'true'	4647	2556	9808	2702	3405	2150	4619	2629	True
+SELECT count(*) AS n FROM transfer WHERE "tokensRewards" = 10	4390	2836	5066	3448	4385	2710	7352	5290	True
+SELECT count(*) AS n FROM transfer WHERE "tokensRewards" IN (5, 7, 10)	4433	2018	5687	5271	3665	1729	4570	2288	True
+SELECT count(*) AS n FROM transfer WHERE CAST("tokensRewards" AS INTEGER) > 9	4450	1837	11154	2167	4398	2051	5981	2648	True
+SELECT count(*) AS n FROM transfer WHERE enabled = true	4254	1733	8264	1967	4017	1739	7497	2236	True
+SELECT count(*) AS n FROM transfer WHERE enabled AND true	4193	1573	9957	4461	4242	1751	5921	2387	True
+SELECT count(*) AS n FROM transfer WHERE NOT enabled	4303	1860	9253	4886	3732	1661	5515	2218	True
+SELECT "tokensRewards" <> 5 AS ne FROM transfer ORDER BY 1	4784	1631	11292	1813	4607	1516	8661	2343	True
+SELECT CAST(value AS HUGEINT), block_number // 2, NOT (block_number > 2) FROM transfer ORDER BY 2	5658	2020	10512	4762	4880	1799	5508	2378	True
+SELECT "Value", VALUE, "TOKENSREWARDS", t."FROM", "Value" || 'x', sum(Block_Number) OVER () FROM Transfer t ORDER BY 1	6134	2673	12012	4525	5572	2337	8126	3919	True
+SELECT count(*) FROM TRANSFER T WHERE t.ENABLED = 'true'	3859	2264	4632	3811	3178	1917	8333	2678	True
+SELECT table_name FROM information_schema.tables WHERE NOT starts_with(table_name, '__hot_') ORDER BY table_name	3385	1039	7314	3517	2220	732	2783	1057	True
+SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'transfer' ORDER BY ordinal_position	6749	1437	12671	2095	4384	1136	5257	1435	True
+SELECT table_catalog, table_schema, table_name, table_type FROM information_schema.tables ORDER BY 3	3715	830	6806	918	2650	599	3272	768	True
+SELECT column_name, ordinal_position, is_nullable FROM information_schema.columns WHERE table_name = 'label' ORDER BY 2	6574	1341	11746	1753	5054	1060	6395	1300	True
+SELECT *, value_dec, "from" FROM transfer ORDER BY block_number, log_index	7288	2429	12716	2733	4287	1546	5857	1879	True
+SELECT 1 AS a, 2 AS a, block_number AS a FROM transfer ORDER BY 3	5155	1417	9208	1684	2315	893	2966	1158	True
+SELECT block_number - 1 AS a, COALESCE(block_number - log_index, 0) AS b, CASE WHEN log_index = 0 THEN 0 ELSE block_number END AS c, block_number * 2 + 1 AS d FROM transfer ORDER BY 1	6021	1932	10013	2211	2947	1133	3432	1259	True
+SELECT t."from", CAST(t.block_number / 10 AS BIGINT) AS block_number FROM transfer t ORDER BY t.block_number DESC	5220	1842	8903	2101	2476	934	2892	1241	True
+SELECT CAST(0.5::DOUBLE AS BIGINT) a, CAST(1.5::DOUBLE AS BIGINT) b, CAST(2.5::DOUBLE AS BIGINT) c, CAST(-0.5::DOUBLE AS BIGINT) d, CAST(-1.5::DOUBLE AS BIGINT) e, CAST(0.6::DOUBLE AS BIGINT) f, CAST(2.5::DECIMAL(3,1) AS BIGINT) l, CAST(-2.5::DECIMAL(3,1) AS BIGINT) m, CAST(2.4::DECIMAL(3,1) AS BIGINT) n	1685	568	1827	720	826	240	1075	441	True
+SELECT CAST(CAST(value AS DOUBLE) / 3 AS BIGINT) AS q, CAST(block_number / 4 AS INTEGER) AS r FROM transfer WHERE block_number < 100 ORDER BY 1, 2	5751	2972	11353	3239	2445	1562	3331	2181	True
+SELECT k FROM (SELECT block_number * 100000 + log_index AS k FROM transfer UNION ALL SELECT block_number * 100000 + log_index FROM transfer) ORDER BY 1 LIMIT 3	7844	3401	11177	3805	3842	1847	5093	2556	True
+SELECT CAST('0x1F' AS BIGINT) a, CAST(' 0x1f' AS BIGINT) b, CAST('0b101' AS BIGINT) c, CAST('0x1_f' AS INTEGER) d, CAST('0x7fffffffffffffff' AS BIGINT) e, CAST('42' AS BIGINT) f	928	381	1133	624	526	199	726	380	True
+SELECT decode(from_hex('68c3a96c6c6f')) a, decode(from_hex('')) b, from_hex('abc') c, from_hex('4142') d	875	375	1102	595	472	142	663	331	True
+SELECT decode(unhex('68c3a96c6c6f')) a, unhex('4142') b, TRY(unhex('zz')) IS NULL c	912	361	1093	557	357	186	641	395	True
+SELECT typeof(CAST(1 AS INTEGER)) a, typeof('x') b, typeof(1.5) c, typeof(TRUE) d, typeof(CAST(1 AS BIGINT)) e, typeof(DATE '2024-01-01') f, typeof(NULL) g, typeof(CAST(1 AS DOUBLE)) h, typeof(CAST(1 AS DECIMAL(38,0))) i	1307	537	1632	769	499	233	904	358	True
+SELECT typeof(v) AS t, count(*) AS n FROM (VALUES (CAST(1 AS BIGINT)), (2)) x(v) GROUP BY 1	2464	1100	6715	3410	992	438	1119	622	True
+SELECT typeof(block_number) a, typeof("value") b, typeof(to_timestamp(block_timestamp)) c, typeof(count(*)) d FROM transfer GROUP BY ALL ORDER BY ALL LIMIT 1	6552	2396	7412	2825	3829	1748	5081	2105	True
+SELECT typeof(1) AS a	549	289	4516	637	504	235	673	503	True
+SELECT k, count(DISTINCT (a, b)) AS n, count(DISTINCT a) AS m FROM (VALUES (1, 1, 'x'), (1, 1, 'x'), (1, 1, NULL), (1, NULL, NULL), (1, NULL, ''), (2, 2, 'y'), (2, 3, 'y')) t(k, a, b) GROUP BY k ORDER BY k	5508	1511	12199	1811	2883	1111	3853	1583	True
+SELECT DATE '1970-01-01' + CAST(d AS INTEGER) AS day FROM range(106750, 106755) t(d) ORDER BY 1	1941	3510	7840	7582	1248	2274	1604	2687	True
+SELECT DATE '2024-03-01' - 1 AS a, 5 + DATE '2024-02-27' AS b, DATE '1970-01-01' + 115739 AS c, DATE '2024-03-01' + CAST(-366 AS INTEGER) AS d	1154	471	2460	570	740	243	1036	476	True
+SELECT h, TRY(CAST(decode(unhex(substr(h, 3))) AS VARCHAR)) AS s FROM (VALUES ('0x6162'), ('0xzz'), ('0xff'), ('0x'), (NULL)) t(h) ORDER BY h	2387	1202	7187	1469	1777	947	2133	1190	True
+SELECT h, count(TRY(CAST(decode(unhex(substr(h, 1))) AS VARCHAR))) OVER () AS n FROM (VALUES ('6162'), ('zz'), ('ff')) t(h) ORDER BY h	2552	1434	7359	1811	1863	1164	2277	1517	True
+SELECT sum(length(TRY(CAST(decode(unhex(substr(h, 3))) AS VARCHAR)))) AS s, count(*) AS n FROM (VALUES ('0x6162'), ('0xzz'), ('0xff')) t(h)	1748	940	2629	1277	1264	713	1716	1023	True
+SELECT count(*) n, min(day) lo, max(day) hi FROM (SELECT DATE '1970-01-01' + CAST(d AS INTEGER) AS day FROM range(11575, 115740) t(d)) x	7655	7944	11364	8381	3585	6038	4599	10054	True
+SELECT CAST(('0x' || substr('000000000000000000000000000000000000000000000000000000000000002a', 49, 16)) AS BIGINT) AS n	883	361	1001	504	592	182	995	477	True
+SELECT max("from") AS m FROM transfer	4042	1337	8819	1631	2919	1076	3933	1395	True
+SELECT (block_number, log_index) > (2, 0) AS gt FROM transfer ORDER BY block_number, log_index	5387	1623	9408	1922	5197	1553	10010	2780	True
+SELECT CAST(block_number AS UBIGINT) AS b FROM transfer ORDER BY 1 LIMIT 1	4205	1758	8512	2090	3863	1738	5250	2214	True
+SELECT "tokensRewards" AS r FROM transfer ORDER BY 1	4347	1492	10614	1659	4529	1407	10763	2728	True
+SELECT t."to", l.name FROM transfer t LEFT JOIN label l ON l.addr = t."to" ORDER BY 1, 2	7076	2375	11557	2725	5778	2116	7123	3137	True
+SELECT count(DISTINCT "from") AS n FROM transfer	5166	1400	10824	1817	3384	1148	4598	1705	True
+SELECT "from" || ':' || CAST(block_number AS VARCHAR) AS k FROM transfer ORDER BY 1	4874	1575	9088	1854	2709	1129	3035	1232	True
+SELECT 1 = true AS a, 2 = true AS b, 0 = false AS c, 1 < true AS d, 2 > false AS e, 1.5 = true AS f	1114	444	1299	617	493	242	657	338	True
+SELECT block_number FROM transfer WHERE (block_number = 1) = true OR log_index = true ORDER BY 1	5428	2047	11071	2501	3328	1580	4891	2155	True
+SELECT true IN (1, 2) AS a, 1 IN (true, false) AS b, 2 IN (true) AS c	1008	472	4893	658	712	243	936	405	True
+SELECT 1 IS DISTINCT FROM 2 AND 3 IS DISTINCT FROM 3 OR 4 IS NOT DISTINCT FROM 4 AS v	776	370	999	615	237	149	431	209	True
+SELECT block_number FROM transfer WHERE "from" IS DISTINCT FROM '0xa' AND log_index = 0 OR "to" IS NOT DISTINCT FROM '0xe' ORDER BY 1	5356	2505	9346	2873	3120	1668	3913	2171	True
+SELECT CAST(2.5::DOUBLE AS HUGEINT) AS a, CAST(-3.5::DOUBLE AS HUGEINT) AS b, CAST(2.5::DOUBLE AS DECIMAL(38,0)) AS c	1084	407	1247	554	477	224	653	272	True
+SELECT value, TRY_CAST(value AS HUGEINT) IS NULL AS a, TRY_CAST(value AS HUGEINT) IS NOT NULL AS b, TRY_CAST(value AS DECIMAL(38,0)) AS c FROM wide ORDER BY 1	4297	1575	8301	5938	3525	1111	4421	1610	True
+SELECT sum(TRY_CAST(value AS HUGEINT)) AS s, (SELECT sum(d) FROM (SELECT TRY_CAST(value AS HUGEINT) AS d FROM wide) t) AS t FROM wide	5964	2080	8896	2660	3669	1465	4769	1896	True
+SELECT TRY_CAST(1e38::DOUBLE AS HUGEINT) AS a, TRY_CAST(1.7014118346046923e38::DOUBLE AS HUGEINT) AS b, TRY_CAST(-1.7014118346046923e38::DOUBLE AS HUGEINT) AS c, TRY_CAST('nan'::DOUBLE AS HUGEINT) AS d, TRY_CAST(2.5::DOUBLE AS HUGEINT) AS e, TRY_CAST(-2.5::FLOAT AS HUGEINT) AS f	1026	361	1563	646	597	245	729	295	True
+SELECT value, TRY_CAST(CAST(value AS DOUBLE) * 1.5 AS HUGEINT) IS NULL AS a, TRY_CAST(CAST(value AS FLOAT) * 1.5 AS HUGEINT) IS NOT NULL AS b, TRY_CAST(CAST(value AS DOUBLE) * 2 AS HUGEINT) IS NULL AS c FROM wide ORDER BY 1	4070	1641	6507	1843	2290	1071	2621	1260	True
+SELECT sum(TRY_CAST(CAST(value AS DOUBLE) * 1.5 AS HUGEINT)) AS s, (SELECT sum(d) FROM (SELECT TRY_CAST(CAST(value AS FLOAT) * 1.5 AS HUGEINT) AS d FROM wide) t) AS t FROM wide	5536	2032	12193	2205	3838	1569	4960	2411	True
+SELECT sum(TRY_CAST(x AS HUGEINT)) AS s FROM (VALUES (1.5e38::DOUBLE), (-1.5e38::DOUBLE), (2.5::DOUBLE), (1.7014118346046923e38::DOUBLE), ('nan'::DOUBLE)) t(x)	1400	849	1819	1308	842	482	1241	804	True
+SELECT TRY_CAST(CAST('99999999999999999999999999999999999999' AS DECIMAL(38,0)) AS HUGEINT) AS a, TRY_CAST(CAST('-9999999999999999999999999999999999999.5' AS DECIMAL(38,1)) AS HUGEINT) AS b, TRY_CAST(2.5::DECIMAL(10,1) AS HUGEINT) AS c, TRY_CAST(-2.5::DECIMAL(10,1) AS HUGEINT) AS d	1450	469	1696	580	1000	313	1166	582	True
+SELECT CAST(CAST('47582028310819253533' AS HUGEINT) AS DOUBLE) AS a, CAST(CAST('9791626625542365.709860864' AS DECIMAL(38,9)) AS DOUBLE) AS b	899	377	1026	440	512	210	625	377	False
+SELECT CAST(value AS HUGEINT)::DOUBLE / 3 AS d FROM transfer ORDER BY 1	4392	1482	7300	1692	1873	958	2815	1213	True
+SELECT 1.5 AS a, 1.5 + 1 AS b, 1.5 * 2.25 AS c, 0.5 AS d, -2.50 AS e, 100.0 / 3 AS f, 1e3 AS g, 1.5e2 AS h, 0.001 AS i	1115	499	1440	653	433	209	524	236	True
+SELECT 1.5 - 0.25 AS a, 10.5 % 3 AS b, block_number * 1.5 AS c, block_number + 0.25 AS d FROM transfer ORDER BY 1, 3	5445	1713	9760	1919	2302	1051	3505	1499	True
+SELECT round(2.345, 2) AS a, CAST(1.25 AS DOUBLE) AS b, 1.10 = 1.1 AS c, 12345678901234567890.5 AS d	1049	459	8026	2351	519	107	730	336	True
+SELECT round(9.995, 2) AS a, round(-2.345, 2) AS b, round(2.345) AS c, round(2.345, 5) AS d, round(1234.5, -2) AS e, round(2.5) AS f, round(-2.5) AS g	1133	401	1322	559	549	249	685	398	True
+SELECT round(CAST(value AS HUGEINT) / 7, 3) AS r FROM transfer ORDER BY 1	4560	1361	10007	1832	1944	1080	2707	1414	True
+SELECT * FROM (SELECT block_number, block_number FROM transfer) ORDER BY 1	4901	1432	11670	7720	1570	859	1808	1081	True
+SELECT count(*) AS n FROM (SELECT t."to", l.addr AS "to" FROM transfer t JOIN label l ON l.addr = t."to")	6158	2918	11241	3307	3026	1888	3739	2256	True
+SELECT * FROM (SELECT t."from", l.* FROM transfer t JOIN label l ON l.addr = t."from") ORDER BY 1, 2, 3	7094	3217	13203	3601	3163	1611	4084	2387	True
+WITH x AS (SELECT block_number, block_number + 0 FROM transfer) SELECT * FROM x ORDER BY 1	4545	1451	5099	1643	2384	754	2712	972	True
+SELECT * FROM (SELECT l.addr, l.* FROM label l) ORDER BY 1	3429	1469	5401	4622	1306	788	1928	1095	True
+SELECT block_number FROM (SELECT block_number, block_number FROM transfer) ORDER BY 1	4055	1196	7987	1340	2524	845	3331	1089	True
+SELECT * FROM (SELECT * FROM label a JOIN label b ON a.addr = b.addr) ORDER BY 1	6322	3242	13069	3596	3345	1896	4890	2225	True
+SELECT TRY_CAST('0xa' AS BIGINT) a, TRY_CAST('0XA' AS BIGINT) b, TRY_CAST('0xzz' AS BIGINT) c, TRY_CAST(' 12 ' AS BIGINT) d, TRY_CAST('abc' AS BIGINT) e, TRY_CAST('0xffffffffffffffff' AS BIGINT) f, TRY_CAST('1.5' AS BIGINT) g, TRY_CAST('' AS BIGINT) h	1035	449	1143	570	375	212	527	238	True
+SELECT CAST(' 12 ' AS BIGINT) d, CAST('1.5' AS BIGINT) g, CAST('-2.5' AS BIGINT) i, CAST('1e2' AS BIGINT) j, CAST('+7' AS BIGINT) k	851	386	913	465	338	182	460	209	True
+SELECT TRY_CAST("from" AS BIGINT) AS f, TRY_CAST(value AS INTEGER) AS v FROM transfer ORDER BY block_number, log_index	4733	1692	10020	1945	2200	864	2866	1130	True
+SELECT f, sum(v) AS s, count(*) AS n FROM (SELECT "to" AS f, TRY_CAST(lower("from") AS BIGINT) AS v FROM transfer) GROUP BY f ORDER BY 1	6066	2112	12293	2348	3379	1339	3771	1731	True
+SELECT sum(TRY_CAST("from" AS BIGINT)) AS a, sum(TRY_CAST(value AS HUGEINT)) AS b, sum(TRY_CAST(enabled AS BIGINT)) AS c FROM transfer	4002	1452	8362	1656	1726	728	1998	1050	True
+SELECT block_number AS x FROM transfer INTERSECT SELECT 3 ORDER BY 1	6862	2336	11042	2607	2726	1173	3082	1349	True
+SELECT CAST(block_number AS BIGINT) - 10 AS x FROM transfer EXCEPT SELECT log_index FROM transfer ORDER BY 1	9244	2708	15130	3138	4506	1581	5942	2226	True
+SELECT block_number AS x FROM transfer EXCEPT ALL SELECT log_index FROM transfer ORDER BY 1	12040	3330	18715	3744	4247	1855	5453	2475	True
+SELECT block_number AS x FROM transfer UNION SELECT -1 ORDER BY 1	11331	2283	17118	2685	3736	1512	4313	1964	True
+SELECT "to" AS x FROM transfer INTERSECT ALL SELECT "from" FROM transfer ORDER BY 1	12752	3448	21050	5910	4659	2221	5005	2428	True
+SELECT "to" AS x, log_index AS y FROM transfer EXCEPT ALL SELECT "from", 0 FROM transfer ORDER BY 1, 2	11539	4416	31144	9256	5795	3163	6732	3464	True
+SELECT n AS x FROM (VALUES (1), (1), (1), (NULL), (NULL), (2)) t(n) INTERSECT ALL SELECT n FROM (VALUES (1), (1), (NULL), (3)) u(n) ORDER BY 1	3987	2525	9726	2891	1687	1209	1865	1617	True
+SELECT n AS x FROM (VALUES (1), (1), (1), (NULL), (NULL), (2)) t(n) EXCEPT ALL SELECT n FROM (VALUES (1), (NULL), (3)) u(n) ORDER BY 1	5706	2473	13812	2973	1606	1621	1788	2134	True
+SELECT DISTINCT "to" AS x FROM transfer EXCEPT ALL SELECT "from" FROM transfer ORDER BY 1	13768	3016	24141	3769	4770	1935	43157	2457	True
+SELECT 32 AS x FROM transfer EXCEPT ALL SELECT CAST(log_index AS BIGINT) * block_number FROM transfer ORDER BY 1	8791	2424	13033	3477	4946	2227	6586	2769	True
+SELECT log_index AS x FROM transfer EXCEPT SELECT greatest(log_index, CAST(block_number AS BIGINT)) FROM transfer ORDER BY 1	8606	2779	13454	3258	4409	1570	5876	1961	True
+SELECT log_index AS x FROM transfer INTERSECT SELECT 1.5 ORDER BY 1	5884	2692	10919	3060	2835	1317	3733	1865	True
+SELECT "to" AS t FROM transfer ORDER BY 1 DESC LIMIT 3	3449	1422	6386	1870	1695	754	2279	1372	True
+SELECT n FROM (VALUES (1), (NULL), (2)) t(n) ORDER BY n DESC	1214	537	3911	854	389	404	544	666	True
+SELECT string_agg(n::VARCHAR, ',' ORDER BY n DESC) AS a FROM (VALUES (1), (NULL), (2)) t(n)	2206	834	2910	1044	704	349	871	419	True
+SELECT CAST(to_timestamp(block_timestamp) AS VARCHAR) AS a, to_timestamp(block_timestamp) || '|' AS b FROM transfer ORDER BY 1	5652	1648	10236	1919	1696	606	1911	729	True
+SELECT year(to_timestamp(block_timestamp)) AS y, month(to_timestamp(block_timestamp)) AS m, dayofweek(to_timestamp(block_timestamp)) AS w, epoch(to_timestamp(block_timestamp)) AS e, hour(to_timestamp(block_timestamp)) AS h FROM transfer ORDER BY 1, 2, 3, 4	5580	1829	6380	2048	2158	781	2637	979	True
+SELECT strftime(to_timestamp(block_timestamp), '%Y-%m-%d %H:%M|%b %a %j') AS s, date_diff('day', to_timestamp(1700000000), to_timestamp(block_timestamp)) AS d, datediff('month', to_timestamp(1700000000), to_timestamp(block_timestamp)) AS m FROM transfer ORDER BY 1	5456	1625	11739	1937	2310	841	2587	985	True
+SELECT sign(CAST(block_number AS BIGINT) - 3) AS a, sign(-2.5) AS b, NULLIF(block_number, 2) AS c FROM transfer ORDER BY block_number, log_index	5064	1786	6740	2020	2246	944	2687	1416	True
+SELECT CAST(3 AS BIGINT) - CAST(5 AS UBIGINT) AS d, CAST(3 AS UBIGINT) * CAST(-5 AS BIGINT) AS m, CAST(3 AS INTEGER) + CAST(5 AS UINTEGER) AS e	721	290	922	475	322	251	524	346	True
+SELECT CAST(log_index AS BIGINT) - block_number AS d FROM transfer ORDER BY block_number, log_index	4818	1526	5409	1808	1674	792	1807	963	True
+SELECT avg(CAST(x AS UBIGINT) * 2982776736) AS a, sum(CAST(x AS UBIGINT) * 2982776736) AS s FROM range(1000000000, 1000000063) t(x)	1513	3628	2528	4329	537	1445	744	2219	True
+SELECT max(CAST(x AS UBIGINT)), max(CAST(x AS BIGINT)), max(x), max(x) + 1 AS d FROM range(1, 6) t(x)	1742	4342	3397	5379	555	1458	801	1722	True
+SELECT x % 2 AS k, sum(CAST(x AS UBIGINT)) AS a FROM range(1, 6) t(x) GROUP BY 1 HAVING sum(CAST(x AS BIGINT)) > 4 ORDER BY sum(x) DESC	3015	5316	7804	6595	1098	2214	1260	3375	True
+SELECT avg(CAST(x AS UBIGINT) * 2982776736) AS a, avg(CAST(x AS BIGINT) * 2982776736) AS b FROM range(1000000000, 1000000063) t(x)	1500	3878	2641	4441	533	1468	649	1626	True
+SELECT epoch(to_timestamp(ts)) = COALESCE(ts, w) AS eq, 1.5::DOUBLE < CAST(2 AS HUGEINT) AS lt FROM (VALUES (CAST(1700000000 AS UBIGINT), CAST(3 AS BIGINT))) t(ts, w)	1155	643	1530	976	579	424	830	656	True
+SELECT extract(minute FROM to_timestamp(ts)) AS x FROM (VALUES (CAST(1700000040 AS UBIGINT)), (CAST(1700000100 AS UBIGINT)), (CAST(1700000160 AS UBIGINT))) t(ts) EXCEPT ALL SELECT abs(a) FROM (VALUES (CAST(1 AS BIGINT)), (CAST(-2 AS BIGINT))) u(a) ORDER BY 1	4513	2789	9367	3379	1763	1130	2706	1558	True
+SELECT CASE WHEN true THEN extract(minute FROM to_timestamp(ts)) ELSE (w - ts) END AS x FROM (VALUES (CAST(1700000040 AS UBIGINT), CAST(3 AS BIGINT))) t(ts, w) EXCEPT ALL SELECT abs(a) FROM (VALUES (CAST(1 AS BIGINT))) u(a) ORDER BY 1	3920	3249	9595	3874	2472	2131	2817	2611	True
+SELECT "from", arg_max(block_number, block_timestamp * 10 + log_index) AS a, arg_min("to", block_timestamp * 10 + log_index) AS b, max_by(value, block_timestamp * 10 + log_index) AS c, min_by(value, block_timestamp * 10 + log_index) FILTER (WHERE value <> '4') AS d FROM transfer GROUP BY 1 ORDER BY 1	7235	2714	12977	5712	3424	1390	4481	1985	True
+SELECT arg_max(x, y) AS a, arg_min(x, y) AS b FROM (VALUES (1, 5), (NULL, 9), (3, NULL), (4, 6)) t(x, y)	822	652	1060	935	540	627	886	806	True
+SELECT "from", last(value ORDER BY block_number, log_index) AS a, first(value ORDER BY block_number, log_index) AS b, last("to" ORDER BY block_number, log_index) FILTER (WHERE value <> '4') AS c FROM transfer GROUP BY 1 ORDER BY 1	4499	1566	8322	2106	3654	1208	5122	1548	True
+SELECT last(x ORDER BY y) AS a, first(x ORDER BY y) AS b, last(x ORDER BY y) FILTER (WHERE x IS NOT NULL) AS c FROM (VALUES (1, 5), (NULL, 9), (3, 2), (4, 6)) t(x, y)	966	683	1422	797	992	515	1188	685	True
+SELECT CAST(sum(CAST(value AS BIGNUM)) AS VARCHAR) AS s, CAST(CAST(0 AS BIGNUM) - CAST(value AS BIGNUM) AS VARCHAR) AS neg FROM transfer GROUP BY value ORDER BY value	4014	1645	6466	2129	2489	1088	2766	1442	True
+SELECT hex(10) AS a, hex(255) AS b, hex(0) AS c, lpad(hex(block_number & 255), 2, '0') AS d, regexp_full_match("from", '0x[0-9a-f]+') AS e, regexp_full_match("from", '0x') AS f FROM transfer ORDER BY block_number, log_index	3924	1789	5109	2219	2348	1095	3058	1331	True
+WITH RECURSIVE f(a, b, c, d) AS (SELECT DISTINCT 1, CAST(0 AS BIGNUM), CAST(0 AS BIGNUM), 0 UNION ALL SELECT a + 1, b, c, d FROM f WHERE a < 3) SELECT a, CAST(b AS VARCHAR) AS b, d FROM f ORDER BY a	2560	5801	3173	7229	2136	5947	2608	6774	True
+WITH c(id, b) AS (VALUES (1, 10), (1, 10), (1, 30), (2, 10), (3, 50)), d(id, b, v) AS (VALUES (1, 5, 'early'), (1, 20, 'mid'), (1, 40, 'late'), (2, 15, 'two'), (3, 40, 'before')) SELECT c.id, c.b, (SELECT d.v FROM d WHERE d.id = c.id AND d.b > c.b ORDER BY d.b DESC LIMIT 1) AS v FROM c ORDER BY c.id, c.b	4095	3121	4726	3632	2938	1785	3491	2785	True
+WITH c(id, b) AS (VALUES (1, 10), (1, 10), (1, 30), (2, 10), (3, 50)), d(id, b, v) AS (VALUES (1, 5, 'early'), (1, 20, 'mid'), (1, 40, 'late'), (2, 15, 'two'), (3, 40, 'before')) SELECT c.id, c.b, x.v FROM c LEFT JOIN LATERAL (SELECT d.v FROM d WHERE d.id = c.id AND d.b > c.b ORDER BY d.b ASC LIMIT 1) x ON true ORDER BY c.id, c.b	5419	3527	6549	4320	2979	1843	3472	2940	True
+WITH c(id, b) AS (VALUES (1, 10), (1, 10), (1, 30), (2, 10), (3, 50)), d(id, b, v) AS (VALUES (1, 5, 'early'), (1, 20, 'mid'), (1, 40, 'late'), (2, 15, 'two'), (3, 40, 'before')) SELECT c.id, c.b, x.v FROM c CROSS JOIN LATERAL (SELECT d.v, d.b FROM d WHERE d.id = c.id AND d.b > c.b ORDER BY d.b DESC LIMIT 2) x ORDER BY c.id, c.b, x.b	9262	4675	14432	8781	3315	2109	3853	3221	True
+WITH c(id, b) AS (VALUES (1, 10), (1, 10), (1, 30), (2, 10), (3, 50)) SELECT c.id, c.b, r.x, r.y FROM c CROSS JOIN LATERAL (SELECT CASE WHEN c.b > 20 THEN c.b * 2 ELSE 0 END AS x, c.id + 100 AS y) r ORDER BY c.id, c.b	6083	1544	10343	1715	1460	478	1643	811	True
+WITH s AS (SELECT true AS p WHERE false) SELECT coalesce((SELECT p FROM s), false) AS x, (SELECT p FROM s) IS NULL AS y	2325	886	6002	1041	653	247	715	301	True
+SELECT log_index >> 8 AS a, log_index >> 64 AS b, (log_index >> 1) & 255 AS d, log_index << 3 AS e FROM transfer ORDER BY 1	5643	1630	11555	2442	1780	605	2478	864	True
+SELECT CAST(-1000 AS BIGINT) >> 70 AS a, CAST(-1000 AS BIGINT) >> 3 AS b, CAST(1000 AS INTEGER) >> 40 AS c, CAST(1 AS UBIGINT) << 63 AS d	884	253	1382	488	400	146	632	314	True
+WITH pool(id, liquidity) AS (VALUES ('0xaaa', 5), ('0xbbb', 6), ('0xbbb', 8)), swap(id, pool) AS (VALUES ('s1', '0xaaa'), ('s2', '0xaaa'), ('s5', '0xccc')) SELECT c.id, (SELECT p.liquidity FROM pool p WHERE p.id = c.pool) AS l FROM swap c ORDER BY 1	3765	3078	8467	3612	1150	1197	1467	1907	True
+WITH pool(id, liquidity) AS (VALUES ('0xaaa', 5), ('0xbbb', 6)), swap(id, pool) AS (VALUES ('s1', '0xaaa'), ('s2', '0xaaa'), ('s3', '0xaaa'), ('s4', '0xbbb')) SELECT b.id, (SELECT to_json(list(t.s)) FROM (SELECT struct_pack("id" := c.id, "pool" := (SELECT struct_pack("id" := p.id, "liquidity" := p.liquidity) FROM pool p WHERE p.id = c.pool)) AS s FROM swap c WHERE c.pool = b.id ORDER BY c.id LIMIT 2 OFFSET 1) t) AS l FROM pool b ORDER BY 1	18222	9381	22954	17924	4342	3230	5052	5316	True
+SELECT "from", coalesce((SELECT true FROM label WHERE addr = 'nobody'), false) AS x FROM transfer ORDER BY 1 LIMIT 2	7653	3183	15055	7596	3303	1420	3709	1863	True
+WITH RECURSIVE t(n, s) AS MATERIALIZED (SELECT 1, CAST('1' AS BIGNUM) UNION ALL SELECT n + 1, s + CAST('1000000000000000000' AS BIGNUM) FROM t WHERE n < 4) SELECT n, CAST(s AS VARCHAR) AS s FROM t ORDER BY n	7702	8880	23859	9705	1329	4368	1808	5022	True
+SELECT json_extract_string('{"a": {"b": 7}, "c": [1, 2]}', '$.a.b') AS a, json_extract('{"a": {"b": 7}}', '$.a') AS b, json_extract_string('{"c": [1, 2]}', '$.c[1]') AS c, json_extract_string('{"a": 1}', '$.zz') AS d	1047	487	1240	642	413	182	573	280	True
+SELECT '{"a": 1, "b": "x"}'->>'b' AS a, '{"a": {"k": 2}}'->'a' AS b, '{"a": {"k": 2}}'->>'$.a.k' AS c	909	395	1060	496	343	140	433	184	True
+SELECT json_type('{"a": 1}') AS a, json_type('[1]') AS b, json_type('1.5') AS c, json_type('"x"') AS d, json_type('1') AS e, json_type('-1') AS f, json_type('0') AS g	1060	489	1233	585	405	162	445	259	True
+SELECT json_extract('{"a": [1, {"b": null}], "c": "x", "d": 1.50, "e": 12345678901234567890}', '$.a[1]') a, json_extract_string('{"a": {"b": null}}', '$.a.b') b, json_extract_string('{"c": "x"}', 'c') c, json_extract('[10, 20]', 1) d, json_extract_string('{"d": 1.50}', '$.d') e, json_extract('{"e": 12345678901234567890}', '$.e') f, json_type('{"e": 12345678901234567890}', '$.e') g, json_type('{"x": -1}', '$.x') h, json_type('null') i, json_type('true') j, json_extract('{"a b": 1}', '$."a b"') k, json_extract('[1,2,3]', '$[#-1]') l, json_extract('{"a":1}', '$.z') m	1939	689	2255	900	861	344	1070	436	True
+SELECT '[1,2]'->1 AS v, '{"a": {"b": 3}}'->'a'->>'b' AS w, json_extract_string(NULL, '$.a') AS x	1083	472	1254	629	492	283	700	417	True
+SELECT from_json('{"a": 1, "b": "x"}', '{"a": "INTEGER", "b": "VARCHAR"}').b AS b	982	401	1163	512	442	216	540	390	True
+SELECT s.a, s.b, s.c, s.d, s.e FROM (SELECT from_json('{"a": "5", "b": 7, "c": 2.5, "d": true}', '{"a": "INTEGER", "b": "VARCHAR", "c": "DOUBLE", "d": "BOOLEAN", "e": "VARCHAR"}') AS s)	1827	849	2125	1085	822	491	1018	586	True
+SELECT from_json('{"a": "x"}', '{"a": "INTEGER"}').a AS a, from_json('{"A": 1}', '{"a": "INTEGER"}').a AS c, from_json('{"n": {"k": "v"}}', '{"n": {"k": "VARCHAR"}}').n.k AS k, len(from_json('{"a": [1, 2]}', '{"a": ["BIGINT"]}').a) AS n	1668	558	1932	656	779	262	989	454	True
+SELECT TRY(CAST('x' AS INTEGER)) AS a, TRY(1 // 0) AS b, TRY(CAST('7' AS INTEGER)) AS c	1048	413	1515	607	433	265	530	401	True
+SELECT j, TRY(json_extract_string(j, '$.a')) AS a FROM (VALUES ('{"a": 1}'), ('bad'), (NULL), ('{"a": "x"}')) t(j) ORDER BY 1	2237	1084	7904	1336	857	494	1047	576	True
+SELECT TRY(from_hex(h)) IS NULL AS failed FROM (VALUES ('4142'), ('zz'), ('00')) t(h) ORDER BY h	2293	1241	6400	1493	694	575	858	721	True
+SELECT "from", block_number FROM transfer QUALIFY row_number() OVER (PARTITION BY "from" ORDER BY block_number DESC, log_index DESC) = 1 ORDER BY 1	7613	3320	12661	3711	2807	1670	3494	1987	True
+SELECT block_number, sum(log_index) OVER w AS s FROM transfer WINDOW w AS (ORDER BY block_number, log_index) ORDER BY 1, 2	6396	2477	12612	3779	2824	1326	3038	1662	True
+SELECT "from", block_number, log_index, last_value(CASE WHEN log_index % 3 = 0 THEN block_number END IGNORE NULLS) OVER (PARTITION BY "from" ORDER BY block_number, log_index ROWS UNBOUNDED PRECEDING) AS l FROM transfer ORDER BY 1, 2, 3	8254	2468	13768	2806	2862	1252	3486	1516	True
+SELECT block_number, log_index, log_index FROM transfer UNION ALL SELECT block_number, block_number, log_index FROM transfer ORDER BY 1, 2, 3	8160	2952	11051	3540	2844	1524	3975	1818	True
+SELECT count(*), count(DISTINCT b) FROM (SELECT block_number AS a, log_index AS b FROM transfer UNION ALL SELECT block_number, block_number FROM transfer) s	9090	2890	20730	4174	3539	1444	4454	1972	True
+SELECT "from", block_number, log_index, first_value(CASE WHEN log_index % 3 = 1 THEN log_index END IGNORE NULLS) OVER (PARTITION BY "from" ORDER BY block_number, log_index) AS f FROM transfer ORDER BY 1, 2, 3	8570	2644	12168	2976	3487	1526	3789	1806	True
+SELECT range AS r FROM range(3) ORDER BY 1	1765	1943	5363	2297	569	853	753	1045	True
+SELECT * FROM range(2, 11, 4) ORDER BY 1	1690	1617	5880	1969	606	668	743	833	True
+SELECT * FROM generate_series(5, 1, -2) ORDER BY 1 DESC	1717	1683	7977	1949	672	817	992	982	True
+SELECT count(*) AS n FROM range(0)	1136	2046	4075	2369	455	1059	651	1346	True
+SELECT r.x, t.block_number FROM range(1, 3) r(x) JOIN transfer t ON t.block_number = r.x ORDER BY 1, 2	6609	6358	11982	6780	2787	3855	3358	4152	True
+SELECT * FROM generate_series(1, 3) t(x) ORDER BY 1	1580	2025	7382	2376	849	1299	1163	1648	True
+SELECT unnest([1, 2, 3]) AS u	871	556	1031	894	480	352	676	739	True
+SELECT x FROM (VALUES (1), (2), (3)) t(x) WHERE x = 3 OR x NOT IN (SELECT y FROM (VALUES (1), (NULL)) s(y)) ORDER BY 1	3115	3174	9788	4506	1729	2161	2176	56147	True
+SELECT x FROM (VALUES (1), (2), (3)) t(x) WHERE CASE WHEN x NOT IN (SELECT y FROM (VALUES (1), (NULL)) s(y)) THEN true ELSE x = 3 END ORDER BY 1	3219	4334	8650	4714	1590	2574	59806	3320	True
+SELECT x FROM (VALUES (1), (2), (3)) t(x) WHERE x = 3 OR x IN (SELECT y FROM (VALUES (1), (NULL)) s(y)) ORDER BY 1	3107	3326	7176	3774	1254	1506	61426	2311	True
+SELECT x FROM (VALUES (1), (2), (3)) t(x) WHERE x NOT IN (SELECT y FROM (VALUES (1), (NULL)) s(y)) ORDER BY 1	2803	1416	7577	1669	863	512	2117	640	True
+SELECT (SELECT count(DISTINCT addr) FROM label) AS n_all, (SELECT count(DISTINCT addr) FROM label WHERE addr NOT IN (SELECT "to" AS addr FROM transfer WHERE log_index > 0)) AS n_active	11880	4463	23220	5111	4613	2493	42399	3371	True
+SELECT "from", "from" IN (SELECT "to" FROM transfer) AS bare_outer, t."from" IN (SELECT "to" FROM transfer) AS qualified FROM transfer t ORDER BY block_number, log_index	11975	12228	22035	12960	5446	7697	6047	8773	True
+SELECT 7.5::DOUBLE // 2 AS a, -7.5::DOUBLE // 2 AS b, 7::DOUBLE // 0 AS c, CAST(7 AS BIGINT) // 2.0::DOUBLE AS f, 1.5 // 1 AS g, block_number // 2.5 AS h FROM transfer ORDER BY block_number, log_index	6518	1873	7163	2167	2980	956	3633	1250	True
+SELECT "from", bool_and(enabled = 'true') AS a, count(value = '10') AS b, bool_or('10' = value) AS c, bool_or("from" = "to") AS d FROM transfer GROUP BY 1 ORDER BY 1	7318	2499	13893	2820	2888	1252	3472	1606	True
+SELECT "from", count(DISTINCT CASE WHEN "to" <> "from" THEN "to" ELSE '0xz' END) AS d, count(*) AS n FROM transfer GROUP BY 1 ORDER BY 1	7985	2336	14078	2716	3317	1317	4049	1653	True
+SELECT k, count(*) AS n FROM (SELECT CASE WHEN "to" <> "from" THEN "to" ELSE '0xz' END AS k FROM transfer GROUP BY 1) GROUP BY 1 ORDER BY 1	7399	2271	8011	2753	2991	1018	3637	1287	True
+SELECT to_timestamp(64814395658) AS a, to_timestamp(1.5) AS b, to_timestamp(-1.5) AS c, CAST(to_timestamp(64814395658) AS VARCHAR) AS d	1176	458	1343	607	468	269	754	373	True
+SELECT x, x IN (SELECT y FROM (VALUES (1), (NULL)) s(y)) AS a, x NOT IN (SELECT y FROM (VALUES (1), (NULL)) s(y)) AS b, x IN (SELECT y FROM (VALUES (1)) s(y)) AS c, x IN (SELECT y FROM (VALUES (1)) s(y) WHERE false) AS d FROM (VALUES (1), (2), (NULL)) t(x) ORDER BY x	5437	13374	11047	13995	2558	5866	2890	8450	True
+SELECT block_number, "to" IN (SELECT addr FROM label) AS labelled, EXISTS (SELECT 1 FROM label l WHERE l.addr = t."from") AS known, NOT EXISTS (SELECT 1 FROM label l WHERE l.addr = t."to" AND l.name = 'carol') AS not_carol FROM transfer t ORDER BY block_number, log_index	15931	11313	22566	12297	6724	4582	7441	6670	True
+SELECT "from", count(*) FILTER (WHERE true) AS n, bool_or("to" IN (SELECT addr FROM label WHERE name <> 'alice')) AS any_label FROM transfer GROUP BY 1 ORDER BY 1	8752	9375	13967	10272	3104	3402	3777	3729	True
+SELECT CASE WHEN EXISTS (SELECT 1 FROM label l WHERE lower(l.addr) = lower(t."from")) THEN 'known' ELSE 'unknown' END AS k FROM transfer t ORDER BY block_number, log_index	10988	4136	17403	6805	3870	2152	4972	2660	True
+SELECT block_number, log_index, (SELECT sum(length(name)) FROM label l WHERE lower(l.addr) = lower(t."from") AND l.name <> 'x') AS n, (SELECT max(l.name) FROM label l WHERE upper(l.addr) = upper(t."to")) AS m FROM transfer t ORDER BY 1, 2	21917	7001	31175	11824	6132	2769	7591	3076	True
+SELECT "from" FROM transfer t WHERE (SELECT count(*) FROM label l WHERE lower(l.addr) = lower(t."from")) = 0 ORDER BY 1	13931	3917	22799	4653	4367	1602	5636	2151	True
+SELECT t."from", bool_or(EXISTS (SELECT 1 FROM label x WHERE x.addr = t."to")) AS a, sum(CASE WHEN t."to" IN (SELECT addr FROM label) THEN 1 ELSE 0 END) AS s, count(*) AS n FROM transfer t JOIN label l ON lower(l.addr) = lower(t."from") GROUP BY 1 ORDER BY 1	17026	8727	56545	10943	6261	3303	7073	4045	True
+SELECT t.block_number, t.log_index, "to" IN (SELECT "to" FROM transfer x WHERE x.log_index > 0) AS a, "to" NOT IN (SELECT "to" FROM transfer x WHERE x.block_number > 2) AS b FROM transfer t LEFT JOIN label l ON l.addr = t."from" ORDER BY 1, 2	13415	15633	22258	23895	7287	6740	66039	71863	True
+SELECT block_number AS x FROM transfer t WHERE EXISTS (SELECT 1 FROM label l WHERE l.addr = t."from") UNION ALL SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM label l WHERE l.addr = t."to") THEN 1 ELSE 0 END FROM transfer t ORDER BY 1	12624	6182	17669	7876	6665	3280	63686	58701	True
+SELECT "from", sum(CASE WHEN "to" IN (SELECT addr FROM label) THEN 1 ELSE 0 END) AS to_labelled, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM label l WHERE l.addr = transfer."from")) AS from_labelled FROM transfer GROUP BY 1 HAVING bool_or("to" NOT IN (SELECT addr FROM label)) IS NOT NULL ORDER BY 1	15844	12559	21687	28617	6147	7693	45902	46660	True
+SELECT date_trunc('day', CAST(to_timestamp(block_timestamp) AS DATE)) AS a, CAST(to_timestamp(block_timestamp) AS DATE) + INTERVAL 33 HOUR AS b, CAST(to_timestamp(block_timestamp) AS DATE) + 3 AS c FROM transfer ORDER BY 1, 2	7078	2020	11171	3769	3163	1051	4204	1503	True
+SELECT CASE WHEN log_index = 0 THEN CAST(value AS DECIMAL(20,2)) ELSE 2.5::DOUBLE END AS a, COALESCE(TRY_CAST(value AS HUGEINT), 0.5::DOUBLE) AS b FROM transfer ORDER BY block_number, log_index	5268	1934	10947	2473	3208	1291	3706	1637	True
+SELECT log_index FROM transfer WHERE block_number - 95 > 0	3894	1675	8201	2081	1976	931	2296	1067	True
+SELECT length('héllo') AS a, char_length('ab') AS b, length("from") AS c FROM transfer ORDER BY block_number, log_index	6150	1788	11314	2435	3000	1052	3270	1387	True
+SELECT count(*) AS n FROM (SELECT * FROM transfer x JOIN transfer y ON x.block_number = y.block_number)	8535	3113	14629	6555	4648	1898	5137	2270	True
+WITH j AS (SELECT * FROM label a JOIN label b ON a.addr = b.addr) SELECT addr_1, name_1 FROM j ORDER BY 1	7522	3651	19741	11216	3020	1840	3462	2284	True
+SELECT block_number FROM transfer WHERE block_number > 1.5 AND block_number < 150.0 ORDER BY 1	4950	1943	10079	2666	2679	1125	3145	1485	True
+SELECT sum(block_number * 0.5) AS s, avg(block_number) + 0.5 AS a FROM transfer	4986	1613	11049	2096	2328	801	2600	1026	True
+SELECT list_reduce([1, 2, 3], lambda a, x: a * 10 + x) AS a, list_reduce([1.5, 2.25], lambda a, x: a + x) AS b	1295	396	1434	592	580	275	655	391	True
+SELECT "from", list_reduce(list(block_number ORDER BY block_number, log_index), lambda a, x: a * 1000 + x) AS r FROM transfer GROUP BY 1 ORDER BY 1	9811	2262	18960	3241	4294	1256	5085	1993	True
+SELECT block_number, block_number - 95 > 0 AS a, 200 - block_number < 100 AS b, block_number * 2 = 300 AS c, block_number * 2 = 301 AS d, block_number * 2 <> 301 AS e, block_number + 5 = 3 AS f, block_number * -2 < -4 AS g FROM transfer ORDER BY 1, 2	7426	1645	14266	6853	4073	970	4525	1305	True
+SELECT block_number, log_index, (log_index - 87) BETWEEN 10 AND 49 AS a, (block_number - 2) NOT BETWEEN 0 AND 100 AS b, (200 - block_number) BETWEEN 50 AND 199 AS c, block_number BETWEEN 2 AND 3 AS d, log_index BETWEEN -1 AND 1 AS e FROM transfer WHERE (log_index - 1) NOT BETWEEN 5 AND 9 ORDER BY 1, 2	8304	2822	23450	3090	3988	1605	4540	1892	True
+SELECT count(*) FILTER (WHERE block_number + 1 - 2 > 0) AS a, count(*) FILTER (WHERE 0 < block_number - 2) AS b, count(*) FILTER (WHERE block_number - NULL > 0) AS c, count(*) FILTER (WHERE 3 - block_number >= 1) AS d FROM transfer	5739	1549	6234	1904	2921	894	3261	1195	True
+SELECT "from", avg(CASE WHEN log_index > 0 THEN -8 ELSE 2.5 END) AS a, avg(round(block_number / 7, 1) - 28) AS b FROM transfer GROUP BY 1 ORDER BY 1	7226	2258	13395	2480	3383	1307	3802	1575	True
+SELECT epoch(date_trunc('month', to_timestamp(block_timestamp))) AS x FROM transfer UNION ALL SELECT CAST(block_number AS HUGEINT) FROM transfer ORDER BY 1	7220	2886	9060	3364	2989	1592	4091	1895	True
+SELECT CAST(log_index AS DOUBLE) AS x FROM transfer UNION SELECT CAST(block_number AS DECIMAL(10,2)) FROM transfer ORDER BY 1	8012	2676	14358	3204	3202	1259	3514	1661	True
+SELECT epoch(to_timestamp(block_timestamp)) AS x FROM transfer EXCEPT SELECT CAST(block_number AS HUGEINT) * 2 FROM transfer ORDER BY 1	9855	3539	14486	4198	3532	1371	4651	1585	True
+SELECT greatest(log_index, 1) AS x FROM transfer EXCEPT SELECT CASE WHEN log_index = 1 THEN 18 ELSE CASE WHEN block_number > 2 THEN block_number ELSE -CAST(log_index AS BIGINT) END END FROM transfer ORDER BY 1	9973	3433	15988	3717	4943	1836	5766	2209	True
+SELECT CAST(to_timestamp(block_timestamp) AS DATE) + 1 AS d FROM transfer ORDER BY 1	4699	1507	11119	1762	1688	712	2305	918	True
+SELECT "from", count(*) AS n FROM transfer t GROUP BY 1 HAVING count(*) FILTER (WHERE t."to" IN (SELECT addr FROM label)) > 0 ORDER BY 1	8720	8041	40833	9243	3675	3079	5233	5015	True
+SELECT block_number, log_index, (SELECT count(*) FROM label x WHERE x.addr = t."to" AND length(x.name) > t.log_index) AS s, (SELECT max(length(x.name)) + 1 FROM label x WHERE length(x.name) > t.log_index + 2) AS m FROM transfer t ORDER BY 1, 2	21393	10208	31457	10902	8235	4711	10139	6143	True
+SELECT block_number, log_index, (SELECT count(*) FROM label x WHERE length(x.name) < t.block_number) + 1 AS c FROM transfer t ORDER BY 1, 2	15547	6155	59631	12696	4841	2736	5626	3541	True
+SELECT count(*) AS n FROM transfer t WHERE (SELECT count(*) FROM label x WHERE length(x.name) > t.log_index + 3) = 0	12021	6780	18804	7217	4308	2613	4723	3113	True
+SELECT t.block_number, (SELECT sum(length(x.name)) FROM label x WHERE x.addr <> t."from") AS s FROM transfer t JOIN transfer u ON u.block_number = t.block_number AND u.log_index = t.log_index ORDER BY 1, 2	16141	10228	22654	11783	6373	4146	8041	6276	True
+SELECT t.block_number, t.log_index, (SELECT avg(length(x.name)) FROM label x WHERE x.addr > t."from") AS a, (SELECT string_agg(x.name, ',' ORDER BY x.name) FROM label x WHERE x.addr < t."to") AS g, (SELECT bool_or(x.name > 'b') FROM label x WHERE x.addr < t."to") AS b FROM transfer t ORDER BY 1, 2	23439	10571	29042	11304	12088	6629	13548	7433	True
+SELECT lower("from") AS f, count(*) AS n FROM transfer GROUP BY ALL ORDER BY ALL	5862	2025	12256	2268	2441	963	2798	1303	True
+SELECT lower("to") AS f, log_index FROM transfer UNION SELECT "from", 7 FROM transfer ORDER BY ALL DESC NULLS FIRST	8147	2592	15858	3221	4284	1550	5281	1980	True
+SELECT "from", array_length(list(block_number ORDER BY block_number, log_index)) AS n, list(log_index ORDER BY block_number, log_index)[1] AS f, list_sort(list(block_number))[-1] AS l FROM transfer GROUP BY 1 ORDER BY 1	13296	2121	19210	2604	5113	1050	5720	1303	True
+SELECT x, round(x / 7, 1) - CAST(1 AS HUGEINT) AS a, (x / 7) - CAST(1 AS HUGEINT) AS d FROM range(-5, 5) t(x) ORDER BY x	2315	4794	5430	5454	826	1849	1135	2072	True
+SELECT TRY_CAST("value" AS BIGINT) AS k, "value" AS v, count(*) AS n FROM transfer GROUP BY 1, 2 ORDER BY 2	5420	1847	11650	2153	2427	837	2623	1099	True
+SELECT substr("value", -3, 2) AS a, substr("value", 0, 2) AS b, substr("value", -2) AS c, substr("value", 2, -2) AS d FROM transfer ORDER BY block_number, log_index	6077	1744	11365	2103	2171	697	2352	793	True
+SELECT substr('naïve', -2, 2) AS a, substr('abcdef', -10) AS b, substr('abcdef', 5, -3) AS c, substr('ééé', 0, 2) AS d	1086	469	7428	4087	335	155	378	176	True
+SELECT string_split('a,b,c', ',')[1] AS a, string_split('a,,c', ',')[2] AS b, string_split('abc', '')[2] AS c, string_split('ab', NULL)[1] AS d, string_split('', '')[1] AS e, str_split('a::b', '::')[-1] AS f	1372	430	1666	1894	463	173	542	199	True
+SELECT "from", string_split(COALESCE(substr("value", -4), ''), '')[1] AS c FROM transfer ORDER BY block_number, log_index	6110	2107	10295	2534	1977	750	2080	802	True
+SELECT xor(block_number, 7) AS a, xor(log_index, 3) AS b, xor(CAST(block_number AS BIGINT), log_index) AS c FROM transfer ORDER BY block_number, log_index	6026	1772	12104	2173	2040	664	2237	836	True
+SELECT xor(1, 2) AS a, xor(-1, 1) AS b, least(block_number, 2) AS c, power(2, log_index) AS d FROM transfer ORDER BY block_number, log_index	4796	1562	6378	2150	2301	847	2528	1002	True
+SELECT [1, 2, 3][1] AS a, [1, 2, 3][-1] AS b, list_reduce([1, 2, block_number], lambda a, x: a + x) AS r FROM transfer ORDER BY block_number	5958	1958	10523	2294	2482	828	2819	1132	True
+SELECT [5, block_number, 4][1] AS a, [5, block_number, 4][2] AS b, [5, block_number, 4][-1] AS c, [-1, block_number][1] AS n FROM transfer ORDER BY block_number	5368	2004	11705	2304	2562	820	2808	1070	True
+SELECT t.block_number, l.name FROM transfer t FULL JOIN label l ON l.addr = t."to" ORDER BY 1, 2	8179	2616	12917	6290	3503	1351	4096	1840	True
+SELECT t.block_number, v.n FROM transfer t JOIN (VALUES (0), (1), (NULL)) v(n) ON t.log_index = v.n ORDER BY 1, 2	5973	3204	9350	7165	5566	3560	78926	76952	True
+SELECT unnest(string_split('a,b,c', ',')) AS c	608	447	847	569	668	463	4558	1848	True
+SELECT decode(from_hex('6162')) AS t, from_hex('abc') AS b, (block_number::VARCHAR) AS s, (5::HUGEINT) AS h FROM transfer ORDER BY block_number LIMIT 1	3929	1956	9400	2471	3063	1589	69661	77058	True
+SELECT [x * 2 FOR x IN [1, 2, 3]][1] AS a, [x * 2 FOR x IN [1, 2, 3]][-1] AS b, [x * 2 FOR x IN [1, 2, 3] IF x > 1][1] AS c	1347	363	1646	415	1394	367	3300	75973	True
+SELECT list_reduce([CAST(strpos('0123456789abcdef', c) - 1 AS HUGEINT) FOR c IN string_split(substr('00ab10ff', -4), '')], lambda acc, d: acc * 16 + d) AS h	879	322	1254	425	1205	415	4645	71140	True
+SELECT [c FOR c IN string_split("value", '') IF c <> '0'][1] AS c FROM transfer ORDER BY block_number, log_index	5809	1553	6610	2187	5311	2718	77502	75900	True
+SELECT lower("to") AS p, CAST(SUM(CAST("value" AS HUGEINT)) AS VARCHAR) AS value FROM transfer GROUP BY 1 ORDER BY SUM(CAST("value" AS HUGEINT)) DESC	4594	1700	7972	2459	4487	1588	79819	5005	True
+SELECT value_dec // 1000000000000000000 AS a FROM transfer ORDER BY block_number, log_index	4388	1451	6703	2142	3551	1213	76418	68242	True
+SELECT sum(value_dec) // 3 AS a, 1::DECIMAL(38,0) // 3 AS b, CAST(7 AS HUGEINT) // 2 AS c, CAST(7 AS DECIMAL(10,0)) // 2 AS d, CAST(7 AS BIGNUM) // 2 AS e, sum(block_number) // 2 AS f FROM transfer	4962	1700	5768	2538	4634	1363	76821	75414	False
+SELECT COALESCE(CAST(7 AS HUGEINT), 0) // CAST(2 AS HUGEINT) AS a, COALESCE(CAST(7 AS HUGEINT), 0) // 2 AS b, IFNULL(CAST(7 AS HUGEINT), 0) // 2 AS c	745	279	982	768	785	339	75680	2314	True
+SELECT CASE WHEN true THEN CAST(7 AS HUGEINT) ELSE 0 END // 2 AS a, CASE WHEN true THEN CAST(7 AS HUGEINT) ELSE -CAST(7 AS HUGEINT) END // 2 AS b	1043	213	1221	334	758	411	5637	69043	True
+SELECT CAST(7 AS HUGEINT) // CAST(2 AS HUGEINT) AS a, CAST(7 AS DECIMAL(10,0)) // 2 AS b, CAST(CAST(7 AS HUGEINT) AS DECIMAL(38,0)) // 2 AS c	800	298	1283	481	881	401	6998	72530	True
+SELECT sum(CAST(value AS HUGEINT)) // 3 AS a, COALESCE(sum(CAST(value AS HUGEINT)), 0) // 3 AS b FROM transfer	3597	1475	4314	1804	2769	1282	4912	77116	True
+SELECT greatest(CAST(7 AS HUGEINT), 0) // 2 AS a, least(CAST(7 AS HUGEINT), 9) // 2 AS b, NULLIF(CAST(7 AS HUGEINT), 0) // 2 AS c	767	258	928	443	996	423	6859	71241	True
+SELECT COALESCE(value_dec, 0) // 2 AS a, COALESCE(CAST(7 AS HUGEINT), CAST(0 AS DECIMAL(38,0))) // 2 AS b, CASE WHEN true THEN CAST(7 AS HUGEINT) ELSE CAST(0 AS DECIMAL(10,0)) END // 2 AS c FROM transfer ORDER BY block_number, log_index	4140	1585	5937	2183	4994	1357	73892	75256	True
+SELECT COALESCE(CAST(value AS HUGEINT), block_number) // 2 AS a, CAST(7 AS HUGEINT) * (1000000 - COALESCE(CAST(3 AS HUGEINT), 0)) // 1000000 AS b FROM transfer ORDER BY block_number, log_index	4535	1452	5695	2105	4148	1258	81324	72258	True
+SELECT d // 2 AS a, x // 4 AS b FROM (SELECT COALESCE(CAST(value AS HUGEINT), 0) AS d, CASE WHEN log_index > 0 THEN CAST(value AS HUGEINT) ELSE 0 END AS x FROM transfer) t ORDER BY 1, 2	2971	1405	3963	1735	3485	1296	79734	71642	True
+SELECT COALESCE(CAST(7 AS UBIGINT), CAST(7 AS HUGEINT)) // 2 AS a, COALESCE(CAST(7 AS INTEGER), CAST(7 AS DECIMAL(10,0))) // 2 AS b	669	276	947	492	657	262	5253	628	True
+SELECT IFNULL(CAST(value AS HUGEINT), 0) AS a, IFNULL(value_dec, 0) AS c, IFNULL(block_number, 0) AS d, IFNULL(NULL, 'x') AS e FROM transfer ORDER BY block_number, log_index	3748	1647	4908	2318	3572	1437	73673	75049	True
+SELECT IFNULL(block_number, 0), ifnull("from", 'z') FROM transfer ORDER BY block_number, log_index	2742	1420	3004	1724	3445	1217	78573	70484	True
+SELECT "from" AS who, sum(value_dec) AS s FROM transfer GROUP BY who ORDER BY -s	4720	1502	5971	2032	4901	1431	75726	75604	True
+SELECT "from" AS who, sum(value_dec) AS s FROM transfer GROUP BY who ORDER BY s::DOUBLE DESC, who	4200	1760	7010	2168	5055	1424	82557	75957	True
+SELECT "from" AS who, sum(value_dec) AS s FROM transfer GROUP BY who ORDER BY CAST(s AS VARCHAR), who	4388	1740	5592	2233	4142	1361	77814	76022	True
+SELECT CAST(-9223372036854775807 AS BIGINT) % -1 AS a, CAST(-7 AS BIGINT) % -2 AS b, CAST(-2147483647 AS INTEGER) % -1 AS c	661	250	859	361	668	340	3463	72999	True
+SELECT CAST('-9223372036854775808' AS HUGEINT) % -1 AS a, CAST('-99999999999999999999999999999999999999' AS HUGEINT) % CAST(-1 AS HUGEINT) AS b, CAST('-7' AS HUGEINT) % -2 AS c	595	222	966	408	741	343	74240	5589	True
+SELECT string_agg(x, ',' ORDER BY x DESC) AS s, to_json(array_agg(x)) AS l, to_json(list(x)) AS m FROM (VALUES ('a'), ('c'), ('b'), (NULL)) t(x)	2214	999	2489	1184	3137	1248	70498	70527	True
+SELECT "from", string_agg(value, ',' ORDER BY block_number DESC, log_index DESC) AS s, to_json(list(value)) AS m FROM transfer GROUP BY 1 ORDER BY 1	6832	1704	8819	2113	12913	1883	84906	69356	True
+SELECT 'ab' LIKE 'a\b' AS a, 'a\b' LIKE 'a\\b' AS b, 'a%' LIKE 'a$%' ESCAPE '$' AS d, 'a$' LIKE 'a$$' ESCAPE '$' AS f, 'a_c' LIKE 'a\_c' ESCAPE '\' AS g, 'A%' ILIKE 'a#%' ESCAPE '#' AS h, 'a' LIKE 'a' ESCAPE '' AS i	740	339	958	473	1017	515	11642	76913	True
+SELECT "from" LIKE '0x_' AS a, "value" LIKE '25%' AS b, "from" || '\' LIKE '%\' AS c FROM transfer ORDER BY block_number, log_index	3583	1625	5085	2224	7965	4129	73156	76731	True
+SELECT s LIKE p AS m FROM (VALUES ('a\b', 'a\b'), ('ab', 'a\b'), ('a\b', 'a\\b'), ('x', NULL)) t(s, p)	649	509	867	634	1125	803	9466	67816	True
+SELECT TRY_CAST('1e3' AS DECIMAL(38,0)) a, TRY_CAST('1.5e18' AS HUGEINT) b, TRY_CAST('1_000' AS HUGEINT) c, TRY_CAST(' 12 ' AS HUGEINT) d, TRY_CAST('+7' AS DECIMAL(38,0)) e, TRY_CAST('1.5' AS DECIMAL(38,0)) f, TRY_CAST('-2.5' AS HUGEINT) g, TRY_CAST('0x10' AS HUGEINT) h, TRY_CAST('abc' AS HUGEINT) i, TRY_CAST('' AS DECIMAL(38,0)) j	1011	415	1301	550	1008	332	14537	69834	True
+SELECT TRY_CAST('1e38' AS DECIMAL(38,0)) a, TRY_CAST('99999999999999999999999999999999999999.5' AS DECIMAL(38,0)) c, TRY_CAST('123' AS DECIMAL(2,0)) d, TRY_CAST('1e2' AS DECIMAL(3,0)) e, TRY_CAST('1e-1' AS DECIMAL(38,0)) h, TRY_CAST('5e-1' AS HUGEINT) i, TRY_CAST('1E3' AS DECIMAL(38,0)) j, TRY_CAST('1__0' AS HUGEINT) k, TRY_CAST('1__0' AS BIGINT) l, TRY_CAST('1_0e1_0' AS HUGEINT) m, TRY_CAST('1_0.5_5' AS DECIMAL(38,0)) n	1869	394	2134	693	2755	525	71034	2817	True
+SELECT CAST('1e3' AS DECIMAL(38,0)) a, CAST('1_000' AS HUGEINT) b, CAST(' 7 ' AS HUGEINT) c, CAST('1.5' AS DECIMAL(38,0)) d	742	344	1025	469	873	400	3469	5174	True
+SELECT CAST('99999999999999999999999999999999999999' AS HUGEINT) AS a	548	203	680	423	647	387	73986	2400	True
+SELECT TRY_CAST("value" || 'e1' AS HUGEINT) AS a, TRY_CAST("value" || '.5' AS DECIMAL(38,0)) AS b FROM transfer ORDER BY block_number, log_index	3382	1230	5314	1738	4146	1273	73350	72418	True
+SELECT to_json(1.5::DOUBLE) a, to_json(0.1::DOUBLE) b, to_json(1e20::DOUBLE) c, to_json(1e-7::DOUBLE) d, to_json(2.0::DOUBLE) e, to_json(-0.0::DOUBLE) f, to_json(1e21::DOUBLE) g, to_json(1e-6::DOUBLE) h, to_json(123456789012345678901234.0::DOUBLE) i, to_json('nan'::DOUBLE) j, to_json('-inf'::DOUBLE) k, to_json(0.1::FLOAT) l, to_json(1/3) m	1313	539	1698	685	3020	1206	80021	70144	True
+SELECT to_json(1.50) a, to_json(100.00) b, to_json(-0.05) c, to_json(CAST(12345678901234567890.123 AS DECIMAL(38,3))) d, to_json(0.0) e, to_json(struct_pack(x := 1.5::DOUBLE, y := 2.25)) f, to_json([1.5::DOUBLE, NULL]) g, to_json(CAST(-12.340 AS DECIMAL(10,3))) h	1262	343	1831	559	2529	522	6465	71101	True
+SELECT to_json(list(s)) AS j FROM (SELECT struct_pack(k := log_index, r := CAST(value AS DOUBLE) / 1e18) AS s FROM transfer ORDER BY block_number, log_index) t	6296	1612	9616	2195	5963	1409	77615	66128	True
+SELECT printf('%.2f', 1.5) a, printf('%f', 2.25) b, printf('%5.1f', 1.25) c, printf('%g', 1.5) d, printf('%e', 1.5) e, format('{}', 1.5) f, format('{}', 100.00) g, format('{:.3f}', 2.5) h, format('{}', CAST(12345678901234567890.123 AS DECIMAL(38,3))) i	986	339	1261	491	1307	464	68181	1799	True
+SELECT printf('%,d', 1234567) a, printf('%,d', -1234) b, printf('%,d', 12) c, printf('%,5d|%-,8d|%,x', 1234, 1234, 255) d, printf('%,f', 1234.5::DOUBLE) e, printf('%,.0f', 999.5::DOUBLE) f, printf('%,.2f', 1234567.891) g, printf('%,X|%#,x|%,s', 4096, 4096, 'ab') h	923	329	1118	548	964	387	3642	70088	True
+SELECT printf('%,d', CAST(value AS HUGEINT)) a, hex(CAST(value AS HUGEINT)) b FROM transfer ORDER BY block_number, log_index	3685	1354	4942	1838	3985	1246	75015	74242	True
+SELECT hex(CAST(255 AS HUGEINT)) a, hex(CAST(-1 AS HUGEINT)) b, hex(CAST(0 AS HUGEINT)) c, hex(CAST(-256 AS HUGEINT)) d	587	465	1007	522	572	231	783	853	True
+SELECT if(1 < 2, 'a', 'b') a, if(NULL, 1, 2) b, if(false, 1, 2.5) c, 'abc' ^@ 'ab' d, 'abc' ^@ 'b' e, NULL ^@ 'a' f, 'ab' || 'c' ^@ 'abc' g	651	271	809	308	757	284	1202	1142	True
+SELECT if(log_index > 0, 'big', NULL) AS a, "from" ^@ '0xa' AS b FROM transfer ORDER BY block_number, log_index	2982	1218	3920	1757	3217	1073	68913	2217	True
+SELECT list_reverse_sort([3, NULL, 1, 2])[1] a, list_reverse_sort([3, NULL, 1, 2])[4] b, list_reverse_sort(['b', 'a', NULL])[2] c, list_reverse_sort(NULL) d	2335	413	2802	611	1253	258	1893	456	True
+SELECT split_part('a,b,c', ',', 0) a, split_part('a,b,c', ',', -1) b, split_part('a,b,c', ',', 5) c	1043	190	1479	341	762	212	1005	499	True
+SELECT split_part(s, ',', n) AS p FROM (VALUES ('a,b', 0), (NULL, 0), ('a,b', NULL), ('a,b', 2)) t(s, n)	1015	402	1259	702	684	415	914	570	True
+SELECT TIMESTAMP '2024-01-02 03:04' = TIMESTAMP '2024-01-02 03:04:00' AS a, CAST(TIMESTAMP '2024-01-02T03:04' AS VARCHAR) AS b	535	190	729	302	287	183	499	322	True
+SELECT count(*) AS n FROM transfer WHERE block_number < '150' AND '2' <= block_number	2690	1581	3281	1983	1852	1120	2428	1445	True
+SELECT count(*) AS n FROM (SELECT CAST(x AS BIGINT) AS u FROM range(5) t(x)) s WHERE u < '2.5'	863	2124	1215	2878	830	2316	1308	68401	True
+FROM transfer SELECT block_number WHERE log_index = 1	2365	1367	3131	1813	2128	1210	2765	67889	True
+FROM label	1374	602	1907	759	1438	540	68112	888	True
+SELECT block_number FROM transfer ORDER BY 1 LIMIT 1.5	2173	913	2667	1159	2503	988	68805	2299	True
+SELECT block_number FROM transfer ORDER BY 1 LIMIT 0.4	1391	230	1829	420	1328	136	1774	261	True
+SELECT list_sum([1, 2, 3]) AS a, list_sum([1.5, 2.25]) AS b, list_sum([1.5::DOUBLE, 2]) AS c, list_sum([]) AS d, list_sum(NULL) AS e, list_sum([NULL, 1]) AS f, list_sum([NULL::INT]) AS g	1405	444	1597	574	878	339	1161	508	True
+SELECT "from", list_sum(list(block_number)) AS s, list_sum(list(CAST(value AS HUGEINT))) AS v FROM transfer GROUP BY 1 ORDER BY 1	4859	1562	7833	2003	2932	979	65806	1606	True
+SELECT list_sum([1, 2]) * 2 AS a, list_sum([7, 2]) // 2 AS b	577	370	751	521	590	256	1308	451	True
+SELECT list_min([3, 1, NULL, 2]) AS a, list_max([3, 1, 2]) AS b, list_min([]) AS c, list_min(['b', 'a']) AS d, list_min(NULL) AS e	835	342	1058	463	720	231	1100	500	True
+SELECT "from", list_min(list(block_number)) AS lo, list_max(list(log_index)) AS hi FROM transfer GROUP BY 1 ORDER BY 1	3418	1339	4691	1824	3926	1206	73746	2478	True
+SELECT COUNT(DISTINCT block_number) AS n FROM transfer	2592	1232	3072	1385	2694	808	65905	1550	True
+SELECT (SELECT sum(v) FROM (SELECT unnest([1, 2, 3]) AS v)) AS a	786	782	915	1042	1345	738	8888	1422	True
+SELECT * EXCLUDE (b) FROM (SELECT 1 AS a, 2 AS b) t	234	274	395	527	324	219	491	308	True
+SELECT 'abc' LIKE 'a_c%' AS a	240	257	395	313	327	157	486	453	True
+SELECT s LIKE p ESCAPE '\' AS m FROM (VALUES ('a%', 'a\%'), ('ab', 'a\%')) t(s, p)	369	464	541	701	606	363	843	613	True
+SELECT sum(a) FILTER (WHERE k = 'x') AS x FROM (SELECT 1 AS a, 'x' AS k) t	469	487	606	788	652	321	966	631	True
+SELECT 'a' AS k, a AS v FROM (SELECT 1 AS a, 2 AS b) t UNION ALL SELECT 'b', b FROM (SELECT 1 AS a, 2 AS b) t ORDER BY 1	846	1137	999	1431	1348	1059	1744	2147	True
+SELECT CAST('2024-01-02 03:04:05' AS TIMESTAMP) AS a	213	253	365	504	393	147	668	478	True
+SELECT CAST('2024-01-02 03:04:05.123456789' AS TIMESTAMP) AS a, TRY_CAST('2024-01-02 03:04:05.1234567' AS TIMESTAMP) AS b, TRY_CAST('x' AS TIMESTAMP) AS c, '2024-01-02T03:04:05'::TIMESTAMP AS d, CAST('2024-01-02' AS DATETIME) AS e	453	295	597	408	608	350	883	477	True
+SELECT CAST(CAST('2024-01-02 03:04:05.5' AS TIMESTAMP) AS VARCHAR) AS a, date_trunc('hour', CAST('2024-01-02 03:04:05' AS TIMESTAMP)) AS b, CAST('2024-01-02 03:04:05' AS TIMESTAMP) + INTERVAL 1 DAY AS c, CAST('2024-01-02' AS TIMESTAMP) < TIMESTAMP '2024-01-03' AS d	701	302	858	418	781	301	983	590	True
+SELECT CAST(to_timestamp(block_timestamp) AS TIMESTAMP) AS t, CAST(CAST(to_timestamp(block_timestamp) AS VARCHAR) AS TIMESTAMP) AS u FROM transfer ORDER BY 1 LIMIT 2	3243	1600	3815	1815	2764	1251	49377	1582	True
+SELECT b."from", b.block_number, b.log_index, p.n, COUNT(*) OVER () AS total, COUNT(*) FILTER (WHERE b.log_index > 0) OVER () AS active FROM transfer b CROSS JOIN (SELECT f, n FROM (SELECT "from" AS f, count(*) AS n FROM transfer GROUP BY 1) g WHERE f = (SELECT min("from") FROM transfer)) p ORDER BY 2 DESC, 3, 1 LIMIT 25	6597	2900	10481	3481	7520	2584	61304	3867	True
