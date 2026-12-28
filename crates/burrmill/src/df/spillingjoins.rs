@@ -1,9 +1,8 @@
 //! `SpillingJoins`: under a budget that may spill, a hash join whose build side may not fit is a
-//! sort-merge join.
+//! grace hash join.
 //!
-//! DataFusion's hash join holds its whole build side in memory and cannot spill it; its sort-merge
-//! join reads two inputs sorted on the keys, which an external sort spills, and spills the one key
-//! group it buffers. TPC-H Q21 at SF10 builds two partitioned hash joins on `lineitem`'s 60 million
+//! DataFusion's hash join holds its whole build side in memory and cannot spill it.
+//! [`super::gracejoin`] partitions both inputs to disk and joins them a bucket at a time. TPC-H Q21 at SF10 builds two partitioned hash joins on `lineitem`'s 60 million
 //! rows, its `EXISTS` and its `NOT EXISTS`, and was refused at the 1,792 MB a 2 GiB budget's
 //! statements may hold, every byte of it in `HashJoinInput`, with a spill directory set or not
 //! (#383).
@@ -34,19 +33,20 @@
 //! A column compared with a literal for equality is taken to keep a tenth of the rows, and one
 //! compared for order, with a literal or with another column, a half; any other predicate keeps
 //! them all, so a guess can only come from those. Q21's `NOT EXISTS` builds on `lineitem` kept by
-//! one comparison of two of its columns, a half of 2.5 GB, still over the limit, and stays a
-//! sort-merge join.
+//! one comparison of two of its columns, a half of 2.5 GB, still over the limit, and stays a join
+//! that spills.
 //!
 //! TPC-H Q21's two joins are a `<>` against other rows of one key, which [`super::otherkeys`]
 //! joins to the key's smallest and largest value instead, where the files are in key order; the
-//! sort-merge join here is for every other build side, and for those that are not in order.
+//! grace hash join here is for every other build side, and for those that are not in order. It was
+//! a sort-merge join until #435, which sorted both sides whole.
 //!
-//! The rule is placed only for a budget with a spill directory; without one a sort-merge join could
+//! The rule is placed only for a budget with a spill directory; without one a join that spills could
 //! only refuse later, and plans stay as they were. It runs straight after the choice of build
-//! sides, so the sorts and repartitions the sort-merge join needs are placed by the passes after
-//! it. A null-aware anti join, `NOT IN` over a nullable column, stays a hash join, since the
-//! sort-merge join does not keep its semantics; so does one whose build side is the few rows a
-//! limit kept ([`super::sharing::few_rows`]).
+//! sides, so the repartitions the join needs are placed by the passes after it. A null-aware anti
+//! join, `NOT IN` over a nullable column, stays a hash join, since what a NULL on one side means
+//! for the other is lost between buckets; so does one whose build side is the few rows a limit kept
+//! ([`super::sharing::few_rows`]).
 
 use std::sync::Arc;
 
@@ -59,10 +59,10 @@ use datafusion_physical_expr::expressions::{BinaryExpr, Column, Literal};
 use datafusion_physical_plan::ExecutionPlan;
 use datafusion_physical_plan::aggregates::AggregateExec;
 use datafusion_physical_plan::filter::FilterExec;
-use datafusion_physical_plan::joins::{HashJoinExec, SortMergeJoinExec};
-use datafusion_physical_plan::projection::ProjectionExec;
+use datafusion_physical_plan::joins::{HashJoinExec, PartitionMode};
 use datafusion_session::PhysicalOptimizerRule;
 
+use super::gracejoin::GraceHashJoinExec;
 use super::sharing::few_rows;
 use super::smallinputs::measure;
 
@@ -146,39 +146,14 @@ impl PhysicalOptimizerRule for SpillingJoins {
             {
                 return Ok(Transformed::no(p));
             }
-            let smj: Arc<dyn ExecutionPlan> = Arc::new(SortMergeJoinExec::try_new(
-                Arc::clone(j.left()),
-                Arc::clone(j.right()),
-                j.on().to_vec(),
-                j.filter().cloned(),
-                *j.join_type(),
-                vec![Default::default(); j.on().len()],
-                j.null_equality(),
-            )?);
-            // Both answer the join's columns in the same order; the hash join's own projection,
-            // pushed into it, is put back above.
-            if smj.schema().fields() != j.join_schema().fields() {
-                return Ok(Transformed::no(p));
-            }
-            let out = match &j.projection {
-                None => smj,
-                Some(cols) => {
-                    let schema = smj.schema();
-                    let exprs: Vec<_> = cols
-                        .iter()
-                        .map(|&i| {
-                            let name = schema.field(i).name().clone();
-                            (
-                                Arc::new(Column::new(&name, i))
-                                    as Arc<dyn datafusion_physical_expr::PhysicalExpr>,
-                                name,
-                            )
-                        })
-                        .collect();
-                    Arc::new(ProjectionExec::try_new(exprs, smj)?)
-                }
-            };
-            Ok(Transformed::yes(out))
+            let join = j
+                .builder()
+                .with_partition_mode(PartitionMode::Partitioned)
+                .reset_state()
+                .build()?;
+            Ok(Transformed::yes(
+                Arc::new(GraceHashJoinExec::new(join, self.build_bytes)) as Arc<dyn ExecutionPlan>,
+            ))
         })
         .map(|t| t.data)
     }

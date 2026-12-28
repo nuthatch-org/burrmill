@@ -1,0 +1,1 @@
+- Under a budget with a spill directory, a hash join whose build side may not fit is now a grace hash join (`GraceHashJoinExec`), which partitions both sides to disk and joins one bucket at a time, instead of a sort-merge join that sorts both sides whole (#435)

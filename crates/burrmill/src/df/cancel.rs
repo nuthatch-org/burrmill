@@ -39,6 +39,7 @@ use datafusion_physical_plan::joins::{
 };
 use datafusion_physical_plan::metrics::{Count, MetricsSet};
 
+use super::gracejoin::GraceHashJoinExec;
 use super::opmetrics::{Meter, Probe};
 use datafusion_physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion_physical_plan::{DisplayAs, DisplayFormatType, ExecutionPlan, PlanProperties};
@@ -366,6 +367,10 @@ impl PhysicalOptimizerRule for Cancellable {
                         .with_filter(j.filter().map(|f| checked(f, &slot)))
                         .build()?,
                 );
+                (p, true)
+            } else if let Some(j) = p.downcast_ref::<GraceHashJoinExec>() {
+                let filter = j.filter().map(|f| checked(f, &slot));
+                let p: Arc<dyn ExecutionPlan> = Arc::new(j.with_filter(filter)?);
                 (p, true)
             } else if let Some(j) = p.downcast_ref::<HashJoinExec>() {
                 let p: Arc<dyn ExecutionPlan> = Arc::new(
