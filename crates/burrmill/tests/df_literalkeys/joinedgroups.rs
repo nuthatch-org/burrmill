@@ -215,7 +215,7 @@ fn semi_below_window(plan: &str) -> bool {
             .position(|l| l.contains(s))
             .unwrap_or_else(|| panic!("no {s}\n{plan}"))
     };
-    at("RightSemi") > at("BoundedWindowAggExec")
+    at("RightSemi") > at("WindowAggExec")
 }
 
 const TOP: &str = "SELECT p.pk, (SELECT list(t.v) FROM (SELECT c.v AS v FROM li c \

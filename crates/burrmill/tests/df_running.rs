@@ -212,3 +212,99 @@ fn a_running_window_under_a_union_plans_at_one_partition() {
         );
     }
 }
+
+/// Running `sum`, `avg` and `count` over RANGE and ROWS frames, with peers, NULLs and two
+/// partitions, as DuckDB 2.0.1 answers them. A RANGE frame gives every peer group the total
+/// through its last row; a ROWS frame counts rows.
+#[test]
+fn running_sums_counts_and_averages_follow_the_frame() {
+    use burrmill::df::encode::rows;
+    use serde_json::{Value, json};
+
+    let e = Engine::open_empty().unwrap();
+    let t = "(VALUES (1,1,10),(1,2,NULL),(1,2,5),(1,3,7),(1,3,NULL),(1,4,3),\
+             (2,1,NULL),(2,2,1),(2,2,2),(2,3,4)) AS t(p, k, v)";
+    let col = |expr: &str| -> Vec<Value> {
+        let sql = format!("SELECT {expr} AS x FROM {t} ORDER BY p, k, x NULLS LAST");
+        rows(&e.sql(&sql).unwrap_or_else(|err| panic!("{sql}: {err}"))[0].clone())
+            .unwrap()
+            .into_iter()
+            .map(|r| r["x"].clone())
+            .collect()
+    };
+    assert_eq!(
+        col("sum(v) OVER (PARTITION BY p ORDER BY k)"),
+        vec![
+            json!("10"),
+            json!("15"),
+            json!("15"),
+            json!("22"),
+            json!("22"),
+            json!("25"),
+            Value::Null,
+            json!("3"),
+            json!("3"),
+            json!("7")
+        ]
+    );
+    assert_eq!(
+        col("count(*) OVER (PARTITION BY p ORDER BY k)"),
+        vec![
+            json!(1),
+            json!(3),
+            json!(3),
+            json!(5),
+            json!(5),
+            json!(6),
+            json!(1),
+            json!(3),
+            json!(3),
+            json!(4)
+        ]
+    );
+    let avgs: Vec<Option<f64>> = col("avg(v) OVER (PARTITION BY p ORDER BY k)")
+        .into_iter()
+        .map(|v| v.as_f64())
+        .collect();
+    let want = [
+        Some(10.0),
+        Some(7.5),
+        Some(7.5),
+        Some(22.0 / 3.0),
+        Some(22.0 / 3.0),
+        Some(6.25),
+        None,
+        Some(1.5),
+        Some(1.5),
+        Some(7.0 / 3.0),
+    ];
+    for (got, want) in avgs.iter().zip(want) {
+        match (got, want) {
+            (None, None) => {}
+            (Some(g), Some(w)) => assert!((g - w).abs() <= 1e-12 * w.abs().max(1.0), "{g} != {w}"),
+            _ => panic!("{got:?} != {want:?}"),
+        }
+    }
+    // ROWS on distinct keys: one row per key, so the totals differ from RANGE only at a NULL.
+    let unique = "(VALUES (1,1,10),(1,2,NULL),(1,3,5),(1,4,7),(2,1,NULL),(2,2,4)) AS t(p, k, v)";
+    let got = rows(
+        &e.sql(&format!(
+            "SELECT sum(v) OVER (PARTITION BY p ORDER BY k ROWS UNBOUNDED PRECEDING) AS x \
+             FROM {unique} ORDER BY p, k"
+        ))
+        .unwrap()[0]
+            .clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        got,
+        vec![
+            json!({"x": "10"}),
+            json!({"x": "10"}),
+            json!({"x": "15"}),
+            json!({"x": "22"}),
+            json!({"x": null}),
+            json!({"x": "4"}),
+        ]
+    );
+}

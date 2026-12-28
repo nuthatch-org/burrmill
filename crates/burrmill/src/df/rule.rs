@@ -125,6 +125,9 @@ const SAFE_WINDOWS: &[&str] = &[
     "nth_value",
     "burrmill_running_max",
     "burrmill_running_min",
+    "burrmill_running_sum",
+    "burrmill_running_avg",
+    "burrmill_running_count",
 ];
 
 #[derive(Debug)]
@@ -713,8 +716,22 @@ impl CheckedArithmetic {
             let Expr::WindowFunction(wf) = unalias(e) else {
                 continue;
             };
-            let aggregate = matches!(wf.fun, WindowFunctionDefinition::AggregateUDF(_));
-            if aggregate && wf.params.args.iter().any(|x| expr_lossy(x, schema, &taint)) {
+            // The one-pass running aggregates keep the value as their first argument and, for a
+            // RANGE frame, are handed the ORDER BY keys after it; only the value is aggregated.
+            let running = matches!(
+                wf.fun.name(),
+                "burrmill_running_max"
+                    | "burrmill_running_min"
+                    | "burrmill_running_sum"
+                    | "burrmill_running_avg"
+                    | "burrmill_running_count"
+            );
+            let aggregate = matches!(wf.fun, WindowFunctionDefinition::AggregateUDF(_)) || running;
+            let args = match running {
+                true => &wf.params.args[..wf.params.args.len().min(1)],
+                false => &wf.params.args[..],
+            };
+            if aggregate && args.iter().any(|x| expr_lossy(x, schema, &taint)) {
                 return plan_err!(
                     "refusing plan: window function {} over a TRY_CAST value drops the rows that \
                      did not fit",
