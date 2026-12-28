@@ -628,3 +628,8 @@ required-features = ["datafusion"]
 name = "df_rowsubqueries"
 path = "tests/df_rowsubqueries.rs"
 required-features = ["datafusion"]
+
+[[test]]
+name = "df_shiftedkeys"
+path = "tests/df_shiftedkeys.rs"
+required-features = ["datafusion"]
