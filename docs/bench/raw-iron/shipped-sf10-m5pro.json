@@ -1,0 +1,385 @@
+{
+ "host": "macOS-26.5.1-arm64-arm-64bit",
+ "cpus": 18,
+ "runs": 10,
+ "load_before": [
+  2.744140625,
+  3.34521484375,
+  4.01416015625
+ ],
+ "binaries": {
+  "duckdb": {
+   "path": "dd/duckdb",
+   "bytes": 66039328,
+   "sha256": "509638bcbc80874928959b3e5841d2fc32f9cc0302eec5438b87fdeb3f82f7f3"
+  },
+  "base": {
+   "path": "burrmill-base",
+   "bytes": 74319328,
+   "sha256": "5c0ac447c431f681c15185f937f51db5d95c9618e921db7bdee808fd1b58b3fd"
+  },
+  "shipped": {
+   "path": "burrmill-shipped",
+   "bytes": 74735552,
+   "sha256": "f88cfaa96dbe8f2d837f2da8d22de0f6f211e9d81e470ce2224f12877f199ba6"
+  }
+ },
+ "data": {
+  "lineitem/lineitem.1.parquet": "4fb37aad2a775de82723415acab2a1debc88c8bba85d4886eb83cc1636ef2aed",
+  "lineitem/lineitem.10.parquet": "ae736a183ba67eca1cead112d92a214b48dbdd962cd99586ecdab2d1d77a9452",
+  "lineitem/lineitem.11.parquet": "a5e40b3a6912fe693bed74469d97ece8a8e61cebbb5c089854a29043dbcc871b",
+  "lineitem/lineitem.12.parquet": "def23378f31627dcdcc2f6807fa713debfb21c43cd91dda62b899a0e02362c0f",
+  "lineitem/lineitem.13.parquet": "0c40f3f222129c3e2d4de5add85421b4cf0f081a5afc44e35b57f0449f0eb2e0",
+  "lineitem/lineitem.14.parquet": "b0e16c2b501262269d27faa0321e673b2432748d236443c64038f65f9fc9f5a8",
+  "lineitem/lineitem.15.parquet": "5c7bf2b4254c429ca488f31df8279388b41b53870eca3a6737989a9bfb134122",
+  "lineitem/lineitem.16.parquet": "4ce80c3a879f28a44a2e8c035a89a1944d28efc8b7701dab56568b60991ebd7e",
+  "lineitem/lineitem.2.parquet": "ab43efcbed362f1789d4f2927987b4945285659e699a379528a4308c4b3227ae",
+  "lineitem/lineitem.3.parquet": "a1a4cf983f4b64dabe3f84a2eb71ec21e66aa5786aa4c3bc79b4b7fa188702ac",
+  "lineitem/lineitem.4.parquet": "a304cb1ed8301de47ef07d5925bd9335612a0a85b499538e17f2fb2474b5f7b2",
+  "lineitem/lineitem.5.parquet": "3830ab905b7d8463371eaf426fe5b8d48c70db07e150f97502cdb4bc7497d056",
+  "lineitem/lineitem.6.parquet": "5658c29ff1a0110e4fcfacb45bdbe126c3fb5a9d2de614c95ef65b100c842f21",
+  "lineitem/lineitem.7.parquet": "50697ac4f7742b081000e47372df1ea7b8872059956f17a45d6e336755ced139",
+  "lineitem/lineitem.8.parquet": "b50f31d704ce686eafef5504bc37bab14f16b68034b8a818d1e7ab68f474a473",
+  "lineitem/lineitem.9.parquet": "bd6d61292afb5ad5f2e4a337b3cc1302c80f0de893c67d56d99353f95f70c515"
+ },
+ "queries": {
+  "q1": "select l_returnflag, l_linestatus, sum(l_quantity), sum(l_extendedprice), sum(l_extendedprice * (1 - l_discount)), sum(l_extendedprice * (1 - l_discount) * (1 + l_tax)), avg(l_quantity), avg(l_extendedprice), avg(l_discount), count(*) from lineitem where l_shipdate <= date '1998-09-02' group by l_returnflag, l_linestatus order by l_returnflag, l_linestatus",
+  "q6": "select sum(l_extendedprice * l_discount) from lineitem where l_shipdate >= date '1994-01-01' and l_shipdate < date '1995-01-01' and l_discount between 0.05 and 0.07 and l_quantity < 24"
+ },
+ "rows": [
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "duckdb",
+   "median_ms": 259.7,
+   "min_ms": 257.8,
+   "max_ms": 267.0,
+   "peak_rss_mib": 684,
+   "samples_ms": [
+    258.65,
+    266.15,
+    258.54,
+    267.04,
+    259.32,
+    262.97,
+    260.04,
+    257.77,
+    264.96,
+    258.86
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "base",
+   "median_ms": 339.2,
+   "min_ms": 334.7,
+   "max_ms": 357.3,
+   "peak_rss_mib": 88,
+   "samples_ms": [
+    357.25,
+    337.55,
+    339.19,
+    334.68,
+    339.22,
+    339.25,
+    339.61,
+    339.2,
+    342.12,
+    336.15
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "shipped",
+   "median_ms": 313.3,
+   "min_ms": 311.1,
+   "max_ms": 1076.7,
+   "peak_rss_mib": 166,
+   "samples_ms": [
+    1076.65,
+    312.93,
+    313.19,
+    311.13,
+    312.03,
+    312.92,
+    313.32,
+    314.85,
+    315.63,
+    315.02
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "duckdb",
+   "median_ms": 249.7,
+   "min_ms": 247.2,
+   "max_ms": 257.2,
+   "peak_rss_mib": 683,
+   "samples_ms": [
+    257.18,
+    256.16,
+    247.16,
+    250.39,
+    247.89,
+    248.71,
+    249.99,
+    249.56,
+    249.8,
+    249.19
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "base",
+   "median_ms": 304.3,
+   "min_ms": 302.0,
+   "max_ms": 315.0,
+   "peak_rss_mib": 86,
+   "samples_ms": [
+    304.46,
+    310.74,
+    302.03,
+    302.95,
+    302.96,
+    304.16,
+    304.21,
+    305.04,
+    311.42,
+    315.03
+   ]
+  },
+  {
+   "query": "q1",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "shipped",
+   "median_ms": 273.9,
+   "min_ms": 269.3,
+   "max_ms": 282.2,
+   "peak_rss_mib": 175,
+   "samples_ms": [
+    275.55,
+    274.19,
+    273.57,
+    271.47,
+    269.32,
+    276.42,
+    272.58,
+    282.25,
+    273.01,
+    278.11
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "duckdb",
+   "median_ms": 116.1,
+   "min_ms": 114.9,
+   "max_ms": 117.8,
+   "peak_rss_mib": 176,
+   "samples_ms": [
+    114.94,
+    116.82,
+    116.13,
+    115.36,
+    116.13,
+    115.08,
+    115.58,
+    117.84,
+    116.89,
+    116.01
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "base",
+   "median_ms": 171.1,
+   "min_ms": 166.8,
+   "max_ms": 175.1,
+   "peak_rss_mib": 75,
+   "samples_ms": [
+    170.27,
+    175.1,
+    168.9,
+    171.72,
+    172.64,
+    167.01,
+    171.67,
+    166.82,
+    174.49,
+    170.48
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "cold",
+   "engine": "shipped",
+   "median_ms": 155.4,
+   "min_ms": 153.4,
+   "max_ms": 157.6,
+   "peak_rss_mib": 173,
+   "samples_ms": [
+    156.23,
+    155.11,
+    154.84,
+    155.1,
+    153.38,
+    157.6,
+    155.71,
+    155.1,
+    156.69,
+    157.23
+   ],
+   "max_resident_after_evict": 0.0
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "duckdb",
+   "median_ms": 107.2,
+   "min_ms": 105.7,
+   "max_ms": 108.4,
+   "peak_rss_mib": 161,
+   "samples_ms": [
+    107.61,
+    106.95,
+    105.75,
+    107.68,
+    107.1,
+    108.41,
+    106.03,
+    107.18,
+    107.27,
+    107.93
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "base",
+   "median_ms": 131.0,
+   "min_ms": 128.5,
+   "max_ms": 134.3,
+   "peak_rss_mib": 80,
+   "samples_ms": [
+    129.87,
+    130.24,
+    131.52,
+    129.68,
+    131.23,
+    130.81,
+    128.53,
+    132.4,
+    131.86,
+    134.26
+   ]
+  },
+  {
+   "query": "q6",
+   "threads": 8,
+   "cache": "warm",
+   "engine": "shipped",
+   "median_ms": 103.9,
+   "min_ms": 102.8,
+   "max_ms": 105.3,
+   "peak_rss_mib": 151,
+   "samples_ms": [
+    104.99,
+    104.62,
+    104.9,
+    102.97,
+    103.36,
+    102.77,
+    103.84,
+    104.04,
+    103.63,
+    105.27
+   ]
+  }
+ ],
+ "wrong": [],
+ "load_after": [
+  5.0341796875,
+  3.8505859375,
+  4.17333984375
+ ],
+ "duckdb_answers": {
+  "q1": [
+   [
+    "A",
+    "F",
+    "377518399",
+    "566065727797.25",
+    "537759104278.0656",
+    "559276670892.116819",
+    "25.500975103007097",
+    "38237.15100895854",
+    "0.0500065745402432",
+    "14804077"
+   ],
+   [
+    "N",
+    "F",
+    "9851614",
+    "14767438399.17",
+    "14028805792.2114",
+    "14590490998.366737",
+    "25.522448302840946",
+    "38257.81066008114",
+    "0.04997336773765667",
+    "385998"
+   ],
+   [
+    "N",
+    "O",
+    "743124873",
+    "1114302286901.88",
+    "1058580922144.9638",
+    "1100937000170.591854",
+    "25.498075870689316",
+    "38233.90292348181",
+    "0.05000081182113131",
+    "29144351"
+   ],
+   [
+    "R",
+    "F",
+    "3.7773283E+8",
+    "566431054976",
+    "538110922664.7677",
+    "559634780885.086257",
+    "25.50838478968014",
+    "38251.219273559764",
+    "0.04999679231408742",
+    "14808183"
+   ]
+  ],
+  "q6": [
+   [
+    "1230113636.0101"
+   ]
+  ]
+ },
+ "blood_outputs": {}
+}
