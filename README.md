@@ -1,5 +1,7 @@
 # Burrmill
 
+Built with [bloodrust](https://bloodrust.dev).
+
 **DuckDB's SQL dialect in pure Rust, with no C++ in the binary. Exact integer arithmetic that
 errors on overflow instead of wrapping. Deterministic answers with verifiable receipts that name
 every input file. The analytical engine inside [nuthatch](https://github.com/nuthatch-org/nuthatch)
