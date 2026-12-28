@@ -424,6 +424,7 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "sha2",
+ "simdutf8",
  "sqlparser",
  "tokio",
  "unicode-segmentation",

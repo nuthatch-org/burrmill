@@ -67,6 +67,8 @@ sqllogictest = ["datafusion"]
 burrmill-arith = { path = "../burrmill-arith", version = "0.1.0" }
 arrow.workspace = true
 parquet.workspace = true
+# Never named in code: turns on runtime SIMD detection for parquet's validation.
+simdutf8.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
