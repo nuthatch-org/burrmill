@@ -334,6 +334,11 @@ path = "tests/df_havinggroups.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "df_groupdim"
+path = "tests/df_groupdim.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_transitivekeys"
 path = "tests/df_transitivekeys.rs"
 required-features = ["datafusion"]

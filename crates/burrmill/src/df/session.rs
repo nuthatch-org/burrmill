@@ -833,6 +833,9 @@ impl MiniSession {
                         // build side, and before the next pass prunes the columns it reads.
                         Arc::new(super::havinggroups::HavingGroups)
                             as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>,
+                        // After `HavingGroups`, before dimensions are pushed into scans.
+                        Arc::new(super::groupdim::GroupDim)
+                            as Arc<dyn datafusion_optimizer::OptimizerRule + Send + Sync>,
                         // After the subqueries are joins and the filters are down, and before a
                         // pass that pushes projections and filters into the semi join it adds.
                         Arc::new(super::joinedgroups::JoinedGroups),

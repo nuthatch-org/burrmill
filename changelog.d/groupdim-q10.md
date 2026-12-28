@@ -1,0 +1,1 @@
+- A grouped aggregate over inner joins to dimension tables can aggregate the fact side by its join key first, then join dimensions and finish with sums of sums, keeping wide dimension strings out of the large partial aggregate (Q10) (#433).
