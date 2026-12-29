@@ -1,0 +1,1 @@
+- Under a memory budget, a projection cut into slices is charged for the bytes its values hold, not for the unused tail of each slice's string buffers: 48 MB of `repeat` output was refused by a 64 MiB budget (#682)

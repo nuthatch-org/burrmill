@@ -153,6 +153,14 @@ impl Limits {
         let Some(charge) = &self.charge else {
             return Ok(array);
         };
+        // A string-view builder's last block, up to 2 MiB, is mostly unused and charged by
+        // capacity, once for every slice of a projection. A shared buffer is left as it is.
+        let mut array = array;
+        if array.get_buffer_memory_size() >= CHARGE_FLOOR
+            && let Some(owned) = Arc::get_mut(&mut array)
+        {
+            owned.shrink_to_fit();
+        }
         let data = array.to_data();
         let (mut fresh, mut seen, mut biggest) = (0usize, Vec::new(), (0usize, std::ptr::null()));
         let mut built = Vec::new();

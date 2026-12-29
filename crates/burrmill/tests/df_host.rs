@@ -1611,6 +1611,25 @@ fn wide_cells_stay_inside_the_budget() {
     assert!(largest <= 32 << 20, "a batch of {largest} bytes");
 }
 
+/// A projection cut into slices holds each slice's buffers until the answer is read, so what a
+/// builder left unused in them must not be charged: 48 MB of cells fit 64 MiB.
+#[test]
+fn a_sliced_answer_is_charged_for_its_bytes_not_its_builders_blocks() {
+    for threads in [1, 8] {
+        let engine = Engine::open_empty_budgeted(Budget {
+            memory_bytes: 64 << 20,
+            threads,
+            spill: None,
+        })
+        .unwrap();
+        let answer = engine
+            .sql("SELECT repeat(CAST(range AS VARCHAR), 1500) FROM range(8193)")
+            .unwrap_or_else(|e| panic!("{threads} threads: {e}"));
+        let rows: usize = answer.iter().map(RecordBatch::num_rows).sum();
+        assert_eq!(rows, 8193);
+    }
+}
+
 /// Narrow values after wide ones, and wide after narrow, in one column: every row answers, in order.
 #[test]
 fn rows_that_widen_part_way_still_answer_in_order() {
