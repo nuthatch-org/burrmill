@@ -561,7 +561,8 @@ static PROOFS: LazyLock<Mutex<HashMap<CacheKey, Proof>>> =
 
 fn read_proof(path: &str, column: &str) -> Option<Proof> {
     let file = File::open(filesystem_path(path)).ok()?;
-    let builder = ParquetRecordBatchReaderBuilder::try_new(file).ok()?;
+    let footer = crate::footer::load(&file).ok()?;
+    let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(file, footer);
     if builder.metadata().file_metadata().num_rows() == 0 {
         return Some(Proof::Empty);
     }

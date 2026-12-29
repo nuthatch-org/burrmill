@@ -1,0 +1,1 @@
+- A Parquet file whose `ARROW:schema` metadata is incompatible with its native schema, such as one with renamed columns, now opens by the native schema instead of refusing; files with a compatible one are read as before (#754)

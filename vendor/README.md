@@ -48,6 +48,11 @@ only when `ParquetSource::with_column_decode_sample(n)` is set, `sample_decode_t
 timing the decoder and not the read of its bytes. The columns are in the metric names because
 `EXPLAIN ANALYZE` sums by name and drops labels. A DataFusion bump must carry this over or drop it.
 
+Also changed, for stale `ARROW:schema` metadata (#754; `src/opener/mod.rs`, `src/metadata.rs`): when
+arrow-rs rejects the embedded schema as incompatible with the native one, the file is read by its
+native schema alone. `crates/burrmill/src/footer.rs` does the same for burrmill's own reads. A
+DataFusion bump must carry this over or drop it.
+
 What `EXPLAIN ANALYZE` loses: per-file rows of the parquet metrics. Counters and timings are
 summed by name when it prints, so their totals are the same. The gauges are not:
 `predicate_cache_inner_records` and `predicate_cache_records` are set per file, so a shared one

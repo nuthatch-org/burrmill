@@ -555,6 +555,11 @@ path = "tests/df_parquet.rs"
 required-features = ["datafusion"]
 
 [[test]]
+name = "stale_arrow_schema"
+path = "tests/stale_arrow_schema.rs"
+required-features = ["datafusion"]
+
+[[test]]
 name = "df_strict"
 path = "tests/df_strict.rs"
 required-features = ["datafusion"]

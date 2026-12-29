@@ -952,8 +952,6 @@ impl PreparedParquetOpen {
             options = options.with_schema(Arc::clone(schema));
         }
         #[cfg(feature = "parquet_encryption")]
-        let mut options = options;
-        #[cfg(feature = "parquet_encryption")]
         if let Some(fd_val) = &self.file_decryption_properties {
             options = options.with_file_decryption_properties(Arc::clone(fd_val));
         }
@@ -963,9 +961,20 @@ impl PreparedParquetOpen {
         // the returned metadata may actually include page indexes as some
         // readers may return page indexes even when not requested -- for
         // example when they are cached)
-        let reader_metadata =
+        let mut reader_metadata =
             ArrowReaderMetadata::load_async(&mut self.async_file_reader, options.clone())
-                .await?;
+                .await;
+        if reader_metadata
+            .as_ref()
+            .is_err_and(crate::metadata::stale_arrow_schema)
+        {
+            // Kept in `options`, so every later rebuild of this file's metadata agrees.
+            options = options.with_skip_arrow_metadata(true);
+            reader_metadata =
+                ArrowReaderMetadata::load_async(&mut self.async_file_reader, options.clone())
+                    .await;
+        }
+        let reader_metadata = reader_metadata?;
         metadata_timer.stop();
         drop(metadata_timer);
 

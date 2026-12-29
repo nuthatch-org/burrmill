@@ -19,7 +19,6 @@ use datafusion_catalog::default_table_source::provider_as_source;
 use datafusion_catalog::view::ViewTable;
 use datafusion_catalog::{MemTable, TableProvider};
 use datafusion_expr::LogicalPlanBuilder;
-use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use serde_json::Value;
 
 use super::catalog::{Listed, NestTable, SegmentTable, view_schema};
@@ -445,9 +444,7 @@ fn footer_schemas(files: &[(PathBuf, u64)]) -> Result<Vec<SchemaRef>> {
         }
         let meta = std::fs::File::open(path)
             .map_err(|e| e.to_string())
-            .and_then(|f| {
-                ArrowReaderMetadata::load(&f, ArrowReaderOptions::new()).map_err(|e| e.to_string())
-            })
+            .and_then(|f| crate::footer::load(&f).map_err(|e| e.to_string()))
             .map_err(|e| {
                 crate::BurrmillError::Substrate(format!(
                     "segment {} will not bind: {e}",
