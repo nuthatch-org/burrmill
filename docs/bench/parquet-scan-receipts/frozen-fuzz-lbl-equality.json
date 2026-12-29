@@ -1,0 +1,48 @@
+{
+  "scan": "frozen-fuzz-lbl-equality",
+  "kind": "equality predicate",
+  "commit": "d236e5431382cf80c3218fcacd60ecbe7ae51b33",
+  "machine": {
+    "system": "Darwin",
+    "machine": "arm64"
+  },
+  "threads": 8,
+  "runs": 5,
+  "statement": "SELECT COUNT(*) AS n FROM lbl WHERE weight = 0",
+  "files": [
+    {
+      "path": "crates/burrmill/tests/frozen/fuzz/lbl-0000000000000000000000000000000000000000000000000000000000000001.parquet",
+      "bytes": 1103,
+      "sha256": "1f7ad87eb5e9f22ef8e3cdbd2644aaa3ece9409d5948411843276a9c439d623f"
+    }
+  ],
+  "burrmill": {
+    "binary": "/Users/pepe/.cache/bloodrust-worktree-target/cd8e2dabb946e1e4/release/burrmill",
+    "binary_bytes": 136780704,
+    "peak_rss_mib": 43,
+    "latency_ms": [
+      8.92804199999997,
+      8.63195800000005,
+      8.378250000000254,
+      8.662290999999822,
+      8.472166000000225
+    ],
+    "median_latency_ms": 8.63195800000005
+  },
+  "duckdb": {
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90",
+    "pinned": "v2.0.1",
+    "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+    "binary": "/tmp/duckdb-2.0.1/duckdb",
+    "binary_bytes": 66039328,
+    "peak_rss_mib": 30,
+    "latency_ms": [
+      22.533582999999968,
+      22.868083000000095,
+      22.877291999999994,
+      23.197749999999573,
+      22.969457999999943
+    ],
+    "median_latency_ms": 22.877291999999994
+  }
+}

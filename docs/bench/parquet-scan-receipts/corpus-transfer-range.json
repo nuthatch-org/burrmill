@@ -1,0 +1,58 @@
+{
+  "scan": "corpus-transfer-range",
+  "kind": "range predicate",
+  "commit": "d236e5431382cf80c3218fcacd60ecbe7ae51b33",
+  "machine": {
+    "system": "Darwin",
+    "machine": "arm64"
+  },
+  "threads": 8,
+  "runs": 5,
+  "statement": "SELECT COUNT(*) AS n FROM transfer WHERE block_number >= 100 AND block_number < 200",
+  "files": [
+    {
+      "path": "corpus/receipts/segments/transfer-0000000000000000000000000000000000000000000000000000000000000000.parquet",
+      "bytes": 5727,
+      "sha256": "6982157edc11dd38d891103381f6ee792fc0c8155b109b9ed8606b6d4f13dda0"
+    },
+    {
+      "path": "corpus/receipts/segments/transfer-0000000000000000000000000000000000000000000000000000000000000001.parquet",
+      "bytes": 5851,
+      "sha256": "e96a0a625ba9d5ff218dbb87f7ce9bcc039452b518f34c092f863abd995d4911"
+    },
+    {
+      "path": "corpus/receipts/segments/transfer-0000000000000000000000000000000000000000000000000000000000000002.parquet",
+      "bytes": 5861,
+      "sha256": "c5fc1a28700032e6a1ba4b183358dd52b4afd591584e2e2806a8a8ea29d10aee"
+    }
+  ],
+  "burrmill": {
+    "binary": "/Users/pepe/.cache/bloodrust-worktree-target/cd8e2dabb946e1e4/release/burrmill",
+    "binary_bytes": 136780704,
+    "peak_rss_mib": 43,
+    "latency_ms": [
+      9.633624999999979,
+      9.475459000000019,
+      9.374708000000009,
+      9.673708000000003,
+      9.924166999999983
+    ],
+    "median_latency_ms": 9.633624999999979
+  },
+  "duckdb": {
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90",
+    "pinned": "v2.0.1",
+    "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+    "binary": "/tmp/duckdb-2.0.1/duckdb",
+    "binary_bytes": 66039328,
+    "peak_rss_mib": 30,
+    "latency_ms": [
+      22.522708,
+      22.868082999999984,
+      22.66462500000005,
+      23.417124999999984,
+      22.96633299999995
+    ],
+    "median_latency_ms": 22.868082999999984
+  }
+}
