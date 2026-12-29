@@ -1,29 +1,47 @@
 # Burrmill
 
-**DuckDB's SQL dialect in pure Rust, with no C++ in the binary. Exact integer arithmetic that
-errors on overflow instead of wrapping. Deterministic answers with verifiable receipts that name
-every input file. The analytical engine inside [nuthatch](https://github.com/nuthatch-org/nuthatch)
-since 4.1.0, where DuckDB used to be, byte-identical to DuckDB on every authored view it replaced.
-It is slower than DuckDB today; see [docs/bench/tpch.md](docs/bench/tpch.md).**
+**SQL in DuckDB's dialect over Parquet, CSV and JSON files, on your machine or in a browser tab, in
+pure Rust with no C++ in the binary. Integer arithmetic that errors on overflow instead of
+wrapping, strict decimals on request, with `--deterministic` one
+answer whatever the thread count and file layout, receipts that name every input file, and a sandbox for SQL from strangers with a
+[written threat model](docs/sandbox.md). It is slower than DuckDB today; see
+[docs/bench/tpch.md](docs/bench/tpch.md).**
 
-Status, 2026-10-02: **the migration is done.** nuthatch 4.1.0 ships with Burrmill as its only engine,
-DuckDB is out of its tree and its lockfile, and all six production nests run on it. Gate 1 of
-[RFC-0044 Amendment 2](docs/rfc/RFC-0044-burrmill.md) was taken as passed on 2026-09-26: every
-authored view of a real production nest byte-identical, the memory
-gate as nuthatch would run it, the larger build footprint accepted as the price of taking DuckDB's
-C++ out of nuthatch. Phase 2, the engine trait, shadow mode and the cutover, ran in nuthatch from
-2026-09-26 to 2026-10-02; its tick lists are in
-[docs/research/replacing-duckdb/migration.md](docs/research/replacing-duckdb/migration.md). What a
-week of production then showed is under [where it loses](#what-it-does-not-do-and-where-it-loses).
-The measurements behind every number here are in [docs/progress-log.md](docs/progress-log.md),
-newest first, with transcripts under [docs/bench/](docs/bench/). nuthatch pins a revision of this
-repo in its `Cargo.toml`, so a change here reaches a nest only when that pin moves.
+It is a query engine you can use as the `burrmill` binary, a Rust library or a
+[browser page](https://burrmill-demo.vercel.app), and the one inside
+[nuthatch](https://github.com/nuthatch-org/nuthatch) since 4.1.0, where DuckDB used to be.
 
-Since then, to 2026-11-11: day pruning through a join's range condition (#68), exact `SUM` and `AVG`
-over `DOUBLE` (#77), the budgeted batch at 2,048 rows rather than 128 (#112), a bound on computed
-values (#122), the engine in a browser tab (#106), untrusted CSV ingest and the demo page (#128), and
-CI with a supply-chain check (#35, #206). RFC-0046, partial state over sealed history, is a design
-with nothing built. The progress log has each with its figures.
+## Against DuckDB and datafusion-cli
+
+Each cell links to its measurement in [docs/bench/](docs/bench/). The rows are particular
+statements and runs, dated there, not a survey of either tool. The demo serves the same table as
+`compare.html`.
+
+<!-- compare:begin -->
+| | Burrmill | DuckDB 2.0.1 | datafusion-cli 55.2.0 |
+|---|---|---|---|
+| **Where Burrmill differs** | | | |
+| `10000000000 * 10000000000` | [refuses](docs/bench/three-engines.md#integer-overflow-in-a-product) | [refuses](docs/bench/three-engines.md#integer-overflow-in-a-product) | [wraps to `7766279631452241920`](docs/bench/three-engines.md#integer-overflow-in-a-product) |
+| `SUM` past the largest `BIGINT` | [`9223372036854775808`](docs/bench/three-engines.md#integer-overflow-in-a-sum) | [`9223372036854775808`](docs/bench/three-engines.md#integer-overflow-in-a-sum) | [wraps to `-9223372036854775808`](docs/bench/three-engines.md#integer-overflow-in-a-sum) |
+| `DECIMAL` 1 / 3 | [`--strict` refuses](docs/bench/three-engines.md#decimal-division) | [`0.3333333333333333`](docs/bench/three-engines.md#decimal-division) | [`0.333333`](docs/bench/three-engines.md#decimal-division) |
+| Distinct answers from a `DOUBLE` sum in 30 runs, threads and file layout varied | [1](docs/bench/three-engines.md#one-answer-at-any-thread-count-and-layout) | [25](docs/bench/three-engines.md#one-answer-at-any-thread-count-and-layout) | [4](docs/bench/three-engines.md#one-answer-at-any-thread-count-and-layout) |
+| A receipt someone else can re-check | [`--receipt`, `verify`](docs/bench/three-engines.md#receipts) | [none in `--help`](docs/bench/three-engines.md#receipts) | [none in `--help`](docs/bench/three-engines.md#receipts) |
+| SQL that names a file it was not given | [refuses](docs/bench/three-engines.md#sql-that-names-a-file) | [reads it; refuses with `enable_external_access=false`](docs/bench/three-engines.md#sql-that-names-a-file) | [reads it](docs/bench/three-engines.md#sql-that-names-a-file) |
+| SQL that writes a file | [refuses](docs/bench/three-engines.md#sql-that-writes-a-file) | [writes it](docs/bench/three-engines.md#sql-that-writes-a-file) | [writes it](docs/bench/three-engines.md#sql-that-writes-a-file) |
+| Engine for a browser tab, `.wasm` gzipped | [6.9 MB](docs/bench/three-engines.md#size-in-a-browser-tab) | [8.1 MB (DuckDB-Wasm)](docs/bench/three-engines.md#size-in-a-browser-tab) | [none measured](docs/bench/three-engines.md#size-in-a-browser-tab) |
+| **Where Burrmill loses** | | | |
+| TPC-H SF10, 21 of 22 queries, 8 threads, total | [16.1 s](docs/bench/tpch.md#totals-394) | [5.7 s](docs/bench/tpch.md#totals-394) | [12.6 s](docs/bench/tpch.md#totals-394) |
+| TPC-H SF1, 22 queries, 8 threads, total | [2.4 s](docs/bench/tpch.md#totals-394) | [0.9 s](docs/bench/tpch.md#totals-394) | [1.7 s](docs/bench/tpch.md#totals-394) |
+| TPC-H SF10 Q21 | [refused at 2 GiB without a spill directory](docs/bench/tpch.md#sf10) | [744 ms, no budget set](docs/bench/tpch.md#sf10) | [2,060 ms, no budget set](docs/bench/tpch.md#sf10) |
+| `COUNT`, `SUM`, `MAX` over a 1 GB CSV, best of 3 | [1,206 ms](docs/bench/three-engines.md#reading-a-1-gb-csv) | [608 ms](docs/bench/three-engines.md#reading-a-1-gb-csv) | [462 ms](docs/bench/three-engines.md#reading-a-1-gb-csv) |
+| `CREATE TABLE` | [refuses](docs/bench/three-engines.md#creating-a-table) | [creates it](docs/bench/three-engines.md#creating-a-table) | [creates it](docs/bench/three-engines.md#creating-a-table) |
+| `HUGEINT` 2^127 - 1 | [refuses (38 digits)](docs/bench/three-engines.md#the-widest-hugeint) | [answers](docs/bench/three-engines.md#the-widest-hugeint) | [no `HUGEINT` type](docs/bench/three-engines.md#the-widest-hugeint) |
+| Binary, Linux x86_64 | [89.6 MB](docs/bench/release-size.md) | [74.3 MB](docs/bench/release-size.md) | [95.4 MB (2026-11-17, when Burrmill's was 80.8)](docs/bench/cli-size.md) |
+<!-- compare:end -->
+
+More losses, and the detail behind these, are under
+[where it loses](#what-it-does-not-do-and-where-it-loses). For work that needs none of the first
+group, DuckDB or datafusion-cli is the better tool.
 
 ## Try it
 
@@ -49,10 +67,6 @@ Drop a CSV, JSON or Parquet file and query it as table `t`. The file is read and
 typing a statement and pressing **Run here** sends nothing anywhere. Asking a model to write the SQL is
 optional, needs your own key or a local model, and sends only what [docs/browser.md](docs/browser.md)
 lists. The page is `demo/` in this repo.
-
-**Over chain data:** Burrmill is what answers `nuthatch sql`, so the
-[nuthatch quickstart](https://github.com/nuthatch-org/nuthatch#readme) is the way to run it over sealed
-segments. As a library it is `burrmill::Engine`.
 
 **Over Parquet, CSV and JSON files:** `burrmill` is worth
 having for three things datafusion-cli and DuckDB do not do: `--strict` decimals, `--deterministic`
@@ -114,6 +128,10 @@ Ctrl-C cancels the statement running and returns to the prompt; at the prompt it
 and Ctrl-D leaves. With stdin not a terminal, `burrmill data/ < script.sql` runs the script with no
 prompt, prints each answer, carries on past an error and exits 1 if there was one.
 
+**Over chain data:** Burrmill is what answers `nuthatch sql`, so the
+[nuthatch quickstart](https://github.com/nuthatch-org/nuthatch#readme) is the way to run it over sealed
+segments. As a library it is `burrmill::Engine`.
+
 **As a library:** the crates.io release is old (0.1.0), so depend on the release tag. In `Cargo.toml`:
 
 ```toml
@@ -148,6 +166,27 @@ says when a release also moves an answer in `corpus/receipts`. The minimum
 Rust is `rust-version` in `Cargo.toml`, 1.95 today; raising it is a minor bump too. The Parquet source
 is DataFusion's with one change, vendored as `burrmill-parquet-source` (`vendor/README.md`); nothing
 needs a `[patch]` to get it.
+
+## Status
+
+Status, 2026-10-02: **the migration is done.** nuthatch 4.1.0 ships with Burrmill as its only engine,
+DuckDB is out of its tree and its lockfile, and all six production nests run on it. Gate 1 of
+[RFC-0044 Amendment 2](docs/rfc/RFC-0044-burrmill.md) was taken as passed on 2026-09-26: every
+authored view of a real production nest byte-identical, the memory
+gate as nuthatch would run it, the larger build footprint accepted as the price of taking DuckDB's
+C++ out of nuthatch. Phase 2, the engine trait, shadow mode and the cutover, ran in nuthatch from
+2026-09-26 to 2026-10-02; its tick lists are in
+[docs/research/replacing-duckdb/migration.md](docs/research/replacing-duckdb/migration.md). What a
+week of production then showed is under [where it loses](#what-it-does-not-do-and-where-it-loses).
+The measurements behind every number here are in [docs/progress-log.md](docs/progress-log.md),
+newest first, with transcripts under [docs/bench/](docs/bench/). nuthatch pins a revision of this
+repo in its `Cargo.toml`, so a change here reaches a nest only when that pin moves.
+
+Since then, to 2026-11-11: day pruning through a join's range condition (#68), exact `SUM` and `AVG`
+over `DOUBLE` (#77), the budgeted batch at 2,048 rows rather than 128 (#112), a bound on computed
+values (#122), the engine in a browser tab (#106), untrusted CSV ingest and the demo page (#128), and
+CI with a supply-chain check (#35, #206). RFC-0046, partial state over sealed history, is a design
+with nothing built. The progress log has each with its figures.
 
 ## What it is
 
@@ -286,6 +325,12 @@ Said plainly, because a README that implies otherwise is the thing this project 
   3.27, clean test build 84 s against 77, incremental 1.8 s against 1.1. DuckDB is one C++ archive compiled once; DataFusion is
   dozens of crates whose generic operators are instantiated per type into every test binary. The
   footprint is accepted; the build time is [burrmill#7](https://github.com/nuthatch-org/burrmill/issues/7).
+- **Slower than DuckDB on every TPC-H query**, 1.74x (Q14) to 5.26x (Q17) at SF10 and 8 threads as
+  measured on 2026-11-25; per-query work since is recorded under the tables
+  ([docs/bench/tpch.md](docs/bench/tpch.md)).
+- **ClickBench.** On the full `hits.parquet` on 2026-12-21, at 2 GiB, Burrmill refused 8 of the 43
+  statements (six out of memory, two for `strlen`), and 23 of the 28 whose answers matched in order
+  took longer than in DuckDB 2.0.1, Q30 by 27.97x ([docs/bench/clickbench.md](docs/bench/clickbench.md)).
 - **Small queries.** An eight-row view runs eighteen DataFusion operators. `lodestar_disputes` is
   0.80x DuckDB 1.5.4 after the small-input rule, and the worst ratio on the nest.
 - **`HUGEINT` stops at 38 digits.** `DECIMAL(38,0)` reaches 10^38 - 1 where DuckDB's reaches
