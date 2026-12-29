@@ -952,8 +952,6 @@ impl PreparedParquetOpen {
             options = options.with_schema(Arc::clone(schema));
         }
         #[cfg(feature = "parquet_encryption")]
-        let mut options = options;
-        #[cfg(feature = "parquet_encryption")]
         if let Some(fd_val) = &self.file_decryption_properties {
             options = options.with_file_decryption_properties(Arc::clone(fd_val));
         }
@@ -963,9 +961,27 @@ impl PreparedParquetOpen {
         // the returned metadata may actually include page indexes as some
         // readers may return page indexes even when not requested -- for
         // example when they are cached)
-        let reader_metadata =
-            ArrowReaderMetadata::load_async(&mut self.async_file_reader, options.clone())
-                .await?;
+        let reader_metadata = match ArrowReaderMetadata::load_async(
+            &mut self.async_file_reader,
+            options.clone(),
+        )
+        .await
+        {
+            Ok(metadata) => metadata,
+            // A stale `ARROW:schema` that contradicts the Parquet schema. `options` keeps
+            // the flag, as later rebuilds of the metadata would read the hint again.
+            Err(first) => {
+                let native = options.clone().with_skip_arrow_metadata(true);
+                let metadata = ArrowReaderMetadata::load_async(
+                    &mut self.async_file_reader,
+                    native.clone(),
+                )
+                .await
+                .map_err(|_| first)?;
+                options = native;
+                metadata
+            }
+        };
         metadata_timer.stop();
         drop(metadata_timer);
 

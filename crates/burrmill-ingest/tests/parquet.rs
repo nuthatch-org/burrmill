@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use arrow::array::{
     ArrayRef, AsArray, BooleanArray, Date32Array, Decimal128Array, FixedSizeBinaryArray,
-    Float32Array, Float64Array, Int32Array, RecordBatch, StringArray, TimestampNanosecondArray,
-    UInt64Array,
+    Float32Array, Float64Array, Int32Array, Int64Array, RecordBatch, StringArray,
+    TimestampNanosecondArray, UInt64Array,
 };
-use arrow::datatypes::{DataType, Float32Type, Float64Type, TimeUnit};
+use arrow::datatypes::{DataType, Field, Float32Type, Float64Type, Schema, TimeUnit};
 use burrmill_ingest::{
     Budget, BudgetBreach, Format, FormatHint, InferredType, IngestError, ingest_bytes,
 };
-use parquet::arrow::ArrowWriter;
+use parquet::arrow::add_encoded_arrow_schema_to_metadata;
+use parquet::arrow::arrow_writer::{ArrowWriter, ArrowWriterOptions};
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
 
@@ -351,4 +352,24 @@ fn an_empty_parquet_file_is_a_table_of_no_rows() {
     );
     let table = ingest_bytes(&bytes, FormatHint::Parquet, &Budget::untrusted()).unwrap();
     assert_eq!(table.report().rows, 0);
+}
+
+#[test]
+fn a_stale_arrow_schema_is_left_unread() {
+    let column: ArrayRef = Arc::new(Int64Array::from(vec![1, 2, 3]));
+    let batch = RecordBatch::try_from_iter(vec![("new_name", column)]).unwrap();
+    let old = Schema::new(vec![Field::new("old_name", DataType::Int64, false)]);
+    let mut props = WriterProperties::default();
+    add_encoded_arrow_schema_to_metadata(&old, &mut props);
+    let options = ArrowWriterOptions::new()
+        .with_skip_arrow_metadata(true)
+        .with_properties(props);
+    let mut out = Vec::new();
+    let mut w = ArrowWriter::try_new_with_options(&mut out, batch.schema(), options).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+
+    let table = ingest_bytes(&out, FormatHint::Sniff, &Budget::untrusted()).unwrap();
+    assert_eq!(table.report().rows, 3);
+    assert_eq!(table.report().columns[0].name, "new_name");
 }

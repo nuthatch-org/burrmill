@@ -44,8 +44,8 @@ use parquet::DecodeResult;
 use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
 use parquet::arrow::{parquet_column, parquet_to_arrow_schema};
 use parquet::file::metadata::{
-    PageIndexPolicy, ParquetMetaData, ParquetMetaDataPushDecoder, ParquetMetaDataReader,
-    RowGroupMetaData, SortingColumn,
+    FileMetaData, PageIndexPolicy, ParquetMetaData, ParquetMetaDataPushDecoder,
+    ParquetMetaDataReader, RowGroupMetaData, SortingColumn,
 };
 use parquet::file::statistics::Statistics as ParquetStatistics;
 use parquet::schema::types::SchemaDescriptor;
@@ -56,6 +56,14 @@ use std::sync::Arc;
 /// merged result to be `Inexact` rather than `Absent`, as the estimate
 /// would be too unreliable otherwise.
 const PARTIAL_NDV_THRESHOLD: f64 = 0.75;
+
+/// The footer's Arrow schema, from the Parquet schema alone where the `ARROW:schema` hint
+/// contradicts it.
+fn arrow_schema(file: &FileMetaData) -> parquet::errors::Result<Schema> {
+    parquet_to_arrow_schema(file.schema_descr(), file.key_value_metadata()).or_else(
+        |first| parquet_to_arrow_schema(file.schema_descr(), None).map_err(|_| first),
+    )
+}
 
 /// Handles fetching Parquet file schema, metadata and statistics
 /// from object store.
@@ -371,10 +379,7 @@ impl<'a> DFParquetMetadata<'a> {
         let metadata = self.fetch_metadata().await?;
 
         let file_metadata = metadata.file_metadata();
-        let schema = parquet_to_arrow_schema(
-            file_metadata.schema_descr(),
-            file_metadata.key_value_metadata(),
-        )?;
+        let schema = arrow_schema(file_metadata)?;
         let schema = self
             .coerce_int96
             .as_ref()
@@ -464,10 +469,7 @@ impl<'a> DFParquetMetadata<'a> {
         statistics.num_rows = Precision::Exact(num_rows);
 
         let file_metadata = metadata.file_metadata();
-        let mut physical_file_schema = parquet_to_arrow_schema(
-            file_metadata.schema_descr(),
-            file_metadata.key_value_metadata(),
-        )?;
+        let mut physical_file_schema = arrow_schema(file_metadata)?;
 
         if let Some(merged) =
             apply_file_schema_type_coercions(logical_file_schema, &physical_file_schema)

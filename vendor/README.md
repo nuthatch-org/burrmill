@@ -56,6 +56,11 @@ shows only the last file's value, and `scan_efficiency_ratio` adds the partition
 The `filename` label now reads `(every file)`, and the baseline metrics' `end_time` is the
 partition's, not the last file's.
 
+Also changed, for a stale `ARROW:schema` (#754; `src/opener/mod.rs`, `src/metadata.rs`): a footer
+whose embedded Arrow schema contradicts its Parquet schema is read from the Parquet schema alone,
+for both the scan and the footer statistics, where upstream fails the open. A DataFusion bump must
+carry this over.
+
 ## parquet 59.3.3
 
 Apache Arrow's `parquet` 59.3.3 from crates.io, patched through `[patch.crates-io]` in the workspace

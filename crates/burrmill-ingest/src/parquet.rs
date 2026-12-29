@@ -12,7 +12,7 @@ use arrow::datatypes::{
 };
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use bytes::Bytes;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_reader::{ArrowReaderOptions, ParquetRecordBatchReaderBuilder};
 use parquet::basic::Compression;
 
 use crate::budget::{Budget, BudgetUse};
@@ -34,7 +34,14 @@ pub(crate) fn read(
 ) -> Result<(Vec<RecordBatch>, IngestReport)> {
     let bytes_read = raw.len() as u64;
     let file = Bytes::from(raw);
-    let builder = ParquetRecordBatchReaderBuilder::try_new(file.clone()).map_err(invalid)?;
+    // A stale `ARROW:schema` that contradicts the Parquet schema is left unread (#754).
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file.clone())
+        .or_else(|first| {
+            let native = ArrowReaderOptions::new().with_skip_arrow_metadata(true);
+            ParquetRecordBatchReaderBuilder::try_new_with_options(file.clone(), native)
+                .map_err(|_| first)
+        })
+        .map_err(invalid)?;
     let meta = builder.metadata().clone();
 
     let schema = Arc::clone(builder.schema());

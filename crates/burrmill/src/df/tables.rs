@@ -118,8 +118,8 @@ impl Engine {
     /// One Parquet file held in memory as `name`. Returns its row count.
     pub fn load_parquet(&mut self, name: &str, path: &Path) -> Result<u64> {
         let file = std::fs::File::open(path).map_err(io)?;
-        let reader = ParquetRecordBatchReaderBuilder::try_new(file)
-            .map_err(io)?
+        let meta = crate::footer::load(&file).map_err(io)?;
+        let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta)
             .build()
             .map_err(io)?;
         let schema = reader.schema();
