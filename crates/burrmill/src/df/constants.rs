@@ -113,7 +113,7 @@ fn between(e: &Expr, schema: &DFSchema) -> Result<Option<Expr>> {
 }
 
 /// An integer constant, as written or cast from one: `None` if `e` is not one, `Some(None)` NULL.
-fn constant(e: &Expr) -> Option<(Option<i128>, DataType)> {
+pub(super) fn constant(e: &Expr) -> Option<(Option<i128>, DataType)> {
     let (v, t) = match e {
         Expr::Literal(v, _) => (v.clone(), v.data_type()),
         Expr::Cast(c) => match c.expr.as_ref() {
