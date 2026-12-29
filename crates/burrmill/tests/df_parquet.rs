@@ -8,6 +8,9 @@ use arrow::array::{Int64Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, BurrmillError, Engine, QueryMetrics};
+use parquet::arrow::add_encoded_arrow_schema_to_metadata;
+use parquet::arrow::arrow_writer::{ArrowWriter, ArrowWriterOptions};
+use parquet::file::metadata::KeyValue;
 use parquet::file::properties::WriterProperties;
 
 fn schema() -> Arc<Schema> {
@@ -307,4 +310,119 @@ fn sql_still_cannot_read_a_file() {
     ] {
         assert!(e.sql(&sql).is_err(), "{sql}");
     }
+}
+
+/// `id` and `who` as `bytes` writes them, under the given `ARROW:schema` value.
+fn hinted(first: i64, rows: i64, hint: &str) -> Vec<u8> {
+    let batch = RecordBatch::try_new(
+        schema(),
+        vec![
+            Arc::new(Int64Array::from_iter_values(first..first + rows)),
+            Arc::new(StringArray::from_iter_values(
+                (first..first + rows).map(|n| format!("w{}", n % 7)),
+            )),
+        ],
+    )
+    .unwrap();
+    let props = WriterProperties::builder()
+        .set_key_value_metadata(Some(vec![KeyValue::new(
+            "ARROW:schema".to_string(),
+            hint.to_string(),
+        )]))
+        .build();
+    let options = ArrowWriterOptions::new()
+        .with_skip_arrow_metadata(true)
+        .with_properties(props);
+    let mut out = Vec::new();
+    let mut w = ArrowWriter::try_new_with_options(&mut out, schema(), options).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+    out
+}
+
+/// The `ARROW:schema` value a writer of `fields` would have left.
+fn hint_of(fields: Vec<Field>) -> String {
+    let mut props = WriterProperties::default();
+    add_encoded_arrow_schema_to_metadata(&Schema::new(fields), &mut props);
+    props.key_value_metadata().unwrap()[0]
+        .value
+        .clone()
+        .unwrap()
+}
+
+/// Schemas that contradict `schema()`, and one value that is no schema at all.
+fn stale_hints() -> Vec<String> {
+    let id = || Field::new("id", DataType::Int64, false);
+    let who = || Field::new("who", DataType::Utf8, false);
+    vec![
+        hint_of(vec![Field::new("old_id", DataType::Int64, false), who()]),
+        hint_of(vec![id()]),
+        hint_of(vec![id(), who(), Field::new("gone", DataType::Int64, true)]),
+        hint_of(vec![
+            id(),
+            Field::new("who", DataType::Struct(vec![id()].into()), false),
+        ]),
+        "not base64!".to_string(),
+    ]
+}
+
+#[test]
+fn a_stale_arrow_schema_gives_way_to_the_parquet_schema() {
+    for (n, hint) in stale_hints().iter().enumerate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("s.parquet");
+        std::fs::write(&p, hinted(0, 100, hint)).unwrap();
+        let e = Engine::builder()
+            .parquet(&p, "t")
+            .open()
+            .unwrap_or_else(|e| panic!("hint {n}: {e}"));
+        assert_eq!(count(&e, "SELECT count(*) FROM t"), 100, "hint {n}");
+        assert_eq!(count(&e, "SELECT max(id) FROM t"), 99, "hint {n}");
+        assert_eq!(
+            count(&e, "SELECT count(*) FROM t WHERE who = 'w3' AND id < 50"),
+            7,
+            "hint {n}"
+        );
+    }
+}
+
+/// The table's columns come from the first file, so a later stale one reaches only the scan.
+#[test]
+fn a_stale_arrow_schema_in_a_later_file_scans() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "a.parquet", 0, 100);
+    for (n, hint) in stale_hints().iter().enumerate() {
+        let name = format!("b{n}.parquet");
+        std::fs::write(
+            tmp.path().join(name),
+            hinted(100 * (n as i64 + 1), 100, hint),
+        )
+        .unwrap();
+    }
+    let e = Engine::builder().parquet(tmp.path(), "t").open().unwrap();
+    assert_eq!(count(&e, "SELECT count(*) FROM t"), 600);
+    assert_eq!(count(&e, "SELECT sum(id) FROM t"), 599 * 300);
+    assert_eq!(count(&e, "SELECT count(*) FROM t WHERE id >= 550"), 50);
+}
+
+/// A store reads its footers on a path of its own.
+#[test]
+fn a_stale_arrow_schema_in_a_store_opens_and_scans() {
+    let store = Arc::new(object_store::memory::InMemory::new());
+    let stale = stale_hints().swap_remove(0);
+    for (key, first) in [("lake/a.parquet", 0), ("lake/b.parquet", 100)] {
+        futures::executor::block_on(object_store::ObjectStoreExt::put(
+            store.as_ref(),
+            &object_store::path::Path::from(key),
+            hinted(first, 100, &stale).into(),
+        ))
+        .unwrap();
+    }
+    let e = futures::executor::block_on(
+        Engine::builder()
+            .parquet_store(store, "lake", "t")
+            .open_async(),
+    )
+    .unwrap();
+    assert_eq!(count(&e, "SELECT max(id) FROM t WHERE who = 'w3'"), 199);
 }

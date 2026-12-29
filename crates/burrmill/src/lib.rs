@@ -58,6 +58,7 @@
 pub mod df;
 pub mod error;
 pub mod exec;
+mod footer;
 pub mod gate;
 pub mod inspect;
 pub mod limits;

@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use arrow::datatypes::{DataType, Field, FieldRef};
 use datafusion_common::ScalarValue;
-use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 
 use super::catalog::{NestTable, footer_schema, view_schema};
 use crate::error::{BurrmillError, Result};
@@ -41,7 +40,7 @@ pub(super) fn local_table(path: &Path, name: &str) -> Result<NestTable> {
         })
         .collect();
     let f = std::fs::File::open(&files[0].0)?;
-    let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
+    let meta = crate::footer::load(&f)?;
     let schema = Arc::new(view_schema(meta.schema()));
     table(name, schema, files, &relative, false)
 }
@@ -66,7 +65,7 @@ pub(super) fn files_table(paths: &[PathBuf], name: &str) -> Result<NestTable> {
         })
         .collect();
     let f = std::fs::File::open(&files[0].0)?;
-    let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
+    let meta = crate::footer::load(&f)?;
     let schema = Arc::new(view_schema(meta.schema()));
     table(name, schema, files, &relative, false)
 }
