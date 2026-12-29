@@ -14,7 +14,10 @@
 //! the high-water mark is reset before each query (`/proc/self/clear_refs`), but what one engine's
 //! allocator kept would count against the other. `ANALYZE=1` prints Burrmill's `EXPLAIN ANALYZE`
 //! of each query after its runs, for the operators' memory and spill metrics; `ANALYZE=plan`, its
-//! `EXPLAIN`.
+//! `EXPLAIN`. With `DFCLI`, datafusion-cli's follows it.
+//!
+//! `DFCLI_SET=<key=value,...>` sets those options in datafusion-cli's session before it creates
+//! the tables, so it can be timed under Burrmill's settings (#384).
 //!
 //! `ANSWERS=<file>` checks Burrmill against frozen answers (`tpch/answers-sf1.jsonl`, from
 //! `freeze tpch`) instead of DuckDB's, so `ENGINE=burrmill` still checks them.
@@ -128,15 +131,17 @@ fn best<T>(runs: usize, mut f: impl FnMut() -> Result<T, String>) -> Result<(Dur
     Ok(best.expect("one run"))
 }
 
-/// Seconds datafusion-cli reports for each statement of `sql`, run once per line in one session.
-fn dfcli(
-    bin: &str,
-    dir: &Path,
-    threads: usize,
-    sql: &str,
-    runs: usize,
-) -> Result<Duration, String> {
+/// The statements that set up a datafusion-cli session: the thread count, `set` as `DFCLI_SET`
+/// gives it, and a table for each of [`TABLES`]. The settings come first, since a table takes
+/// some of them when it is created.
+fn dfcli_setup(dir: &Path, threads: usize, set: &str) -> Result<String, String> {
     let mut script = format!("SET datafusion.execution.target_partitions = {threads};\n");
+    for pair in set.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (key, value) = pair
+            .split_once('=')
+            .ok_or_else(|| format!("DFCLI_SET: {pair:?} is not key=value"))?;
+        script += &format!("SET {} = {};\n", key.trim(), value.trim());
+    }
     for t in TABLES {
         let loc = location(dir, t).map_err(|e| e.to_string())?;
         script += &format!(
@@ -144,30 +149,44 @@ fn dfcli(
             loc.display()
         );
     }
-    for _ in 0..runs.max(1) {
-        script += &format!("{};\n", sql.replace('\n', " "));
-    }
+    Ok(script)
+}
+
+/// What datafusion-cli prints for `script`, or the first line of its error.
+fn dfcli_run(bin: &str, script: &str, maxrows: &str) -> Result<String, String> {
     let f = std::env::temp_dir().join(format!("burrmill-tpch-{}.sql", std::process::id()));
     std::fs::write(&f, script).map_err(|e| e.to_string())?;
     let out = std::process::Command::new(bin)
-        .args(["--maxrows", "1", "-f"])
+        .args(["--maxrows", maxrows, "-f"])
         .arg(&f)
         .output()
         .map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&f);
-    let text = String::from_utf8_lossy(&out.stdout);
-    let secs: Vec<f64> = text
-        .lines()
-        .filter_map(|l| l.split("Elapsed ").nth(1))
-        .filter_map(|l| l.split_whitespace().next()?.parse().ok())
-        .collect();
-    if !out.status.success() || secs.len() < runs.max(1) {
+    if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err
             .lines()
             .next()
             .unwrap_or("datafusion-cli failed")
             .to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Seconds datafusion-cli reports for each statement of `sql`, run once per line in one session.
+fn dfcli(bin: &str, setup: &str, sql: &str, runs: usize) -> Result<Duration, String> {
+    let mut script = setup.to_string();
+    for _ in 0..runs.max(1) {
+        script += &format!("{};\n", sql.replace('\n', " "));
+    }
+    let text = dfcli_run(bin, &script, "1")?;
+    let secs: Vec<f64> = text
+        .lines()
+        .filter_map(|l| l.split("Elapsed ").nth(1))
+        .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+        .collect();
+    if secs.len() < runs.max(1) {
+        return Err("datafusion-cli failed".to_string());
     }
     let best = secs[secs.len() - runs.max(1)..]
         .iter()
@@ -182,6 +201,11 @@ pub fn run() -> anyhow::Result<()> {
     let runs = crate::env_usize("RUNS", 3);
     let budget = crate::env_usize("BUDGET", 2 << 30);
     let dfcli_bin = std::env::var("DFCLI").ok();
+    let dfcli_set = std::env::var("DFCLI_SET").unwrap_or_default();
+    let dfcli_setup = match &dfcli_bin {
+        Some(_) => Some(dfcli_setup(&dir, threads, &dfcli_set).map_err(anyhow::Error::msg)?),
+        None => None,
+    };
     let spill_env = std::env::var("SPILL").ok();
     let spill_off = spill_env.as_deref() == Some("off");
     // Held for the run: DataFusion writes under it, and dropping it removes the directory.
@@ -249,6 +273,9 @@ pub fn run() -> anyhow::Result<()> {
         None => duck.query_row("SELECT version()", [], |r| r.get::<_, String>(0))?,
     };
     println!("DuckDB: {duck_version}");
+    if dfcli_bin.is_some() && !dfcli_set.is_empty() {
+        println!("datafusion-cli also sets: {dfcli_set}");
+    }
 
     println!(
         "TPC-H over {} at {threads} threads, budget {} MiB{}, best of {runs}, engines: {engine_only}",
@@ -326,8 +353,16 @@ pub fn run() -> anyhow::Result<()> {
         }
         let df = dfcli_bin
             .as_deref()
-            .map(|bin| {
-                dfcli(bin, &dir, threads, &sql, runs).map_or_else(|e| format!("refused: {e}"), ms)
+            .zip(dfcli_setup.as_deref())
+            .map(|(bin, setup)| {
+                if analyze {
+                    let script = format!("{setup}{explain} {};\n", sql.replace('\n', " "));
+                    match dfcli_run(bin, &script, "inf") {
+                        Ok(plan) => eprintln!("Q{n} datafusion-cli {explain}\n{plan}"),
+                        Err(e) => eprintln!("Q{n} datafusion-cli {explain} refused: {e}"),
+                    }
+                }
+                dfcli(bin, setup, &sql, runs).map_or_else(|e| format!("refused: {e}"), ms)
             })
             .unwrap_or_else(|| "-".into());
         match got {
@@ -395,4 +430,33 @@ pub fn run() -> anyhow::Result<()> {
         .expect("drop engine");
     anyhow::ensure!(differ == 0, "{differ} answers differ from DuckDB's");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dfcli_settings_come_before_the_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        for t in TABLES {
+            std::fs::create_dir(dir.path().join(t)).unwrap();
+        }
+        let set = " datafusion.execution.collect_statistics=false, a.b = 1,";
+        let script = dfcli_setup(dir.path(), 8, set).unwrap();
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(
+            &lines[..3],
+            &[
+                "SET datafusion.execution.target_partitions = 8;",
+                "SET datafusion.execution.collect_statistics = false;",
+                "SET a.b = 1;",
+            ]
+        );
+        assert_eq!(lines.len(), 3 + TABLES.len());
+        assert!(lines[3].starts_with("CREATE EXTERNAL TABLE customer "));
+
+        let err = dfcli_setup(dir.path(), 8, "nonsense").unwrap_err();
+        assert!(err.contains("key=value"), "{err}");
+    }
 }
