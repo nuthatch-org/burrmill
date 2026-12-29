@@ -808,6 +808,7 @@ impl MiniSession {
                     ))) as Arc<dyn AnalyzerRule + Send + Sync>,
                     Arc::new(super::bound::BoundValues(Arc::clone(&limits))),
                 ])
+                .map(super::gate::analyzer)
                 .map(|r| {
                     Arc::new(super::cancel::Stoppable(r)) as Arc<dyn AnalyzerRule + Send + Sync>
                 })

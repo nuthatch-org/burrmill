@@ -77,7 +77,7 @@ fn settled(e: &Expr, schema: &DFSchema) -> Result<Option<Expr>> {
 }
 
 /// A shape `between` or `moved` may rewrite: a BETWEEN, or a comparison with arithmetic on a side.
-fn could_move(e: &Expr) -> bool {
+pub(super) fn could_move(e: &Expr) -> bool {
     match e {
         Expr::Between(_) => true,
         Expr::BinaryExpr(BinaryExpr { left, op, right }) => {
