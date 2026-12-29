@@ -1,0 +1,1 @@
+- `burrmill-bench parquet-scan` times a full scan, a projected scan, a range on the leading sort column and a scattered predicate against DuckDB on one generated Parquet file, and refuses unless the answers agree and the reader pruned what that shape requires (#746)

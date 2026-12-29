@@ -2,3 +2,12 @@
 # wasm32 sets the same flag in its own config.
 [target.wasm32-unknown-unknown]
 rustflags = ["--cfg", "getrandom_backend=\"wasm_js\""]
+
+[build]
+target-dir = "/Users/pepe/.cache/bloodrust-worktree-target/e86080709f85a256"
+
+# Fast edit loop for this worktree. Not committed: bloodrust writes the same profile.
+[profile.release-dev]
+inherits = "release"
+incremental = true
+lto = false
