@@ -1,0 +1,1 @@
+- Arithmetic, `coalesce`, `CASE`, `greatest`, a comparison or a `UNION` beside a decimal holds an integer `SUM` past BIGINT, where each had failed as too large for a 20- or 21-digit decimal. A recursive query seeded with a `SUM` no longer panics. As in DuckDB, `DATE + sum(x)` and `make_date(.., sum(x))` are now refused (#421).
