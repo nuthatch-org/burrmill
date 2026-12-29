@@ -1,0 +1,48 @@
+{
+  "scan": "frozen-dialect-label-count",
+  "kind": "full scan",
+  "commit": "d236e5431382cf80c3218fcacd60ecbe7ae51b33",
+  "machine": {
+    "system": "Darwin",
+    "machine": "arm64"
+  },
+  "threads": 8,
+  "runs": 5,
+  "statement": "SELECT COUNT(*) AS n FROM label",
+  "files": [
+    {
+      "path": "crates/burrmill/tests/frozen/dialect/segments/label-0000000000000000000000000000000000000000000000000000000000000002.parquet",
+      "bytes": 722,
+      "sha256": "ca12d824cc2e741eb49713f8998ef5455543c5daa512b5d27bb4900e6d7bdaa5"
+    }
+  ],
+  "burrmill": {
+    "binary": "/Users/pepe/.cache/bloodrust-worktree-target/cd8e2dabb946e1e4/release/burrmill",
+    "binary_bytes": 136780704,
+    "peak_rss_mib": 39,
+    "latency_ms": [
+      8.475999999999928,
+      7.9184999999999395,
+      8.161334000000187,
+      7.762665999999863,
+      8.112290999999994
+    ],
+    "median_latency_ms": 8.112290999999994
+  },
+  "duckdb": {
+    "version": "v2.0.1 (Cyanoptera) 8d78114e90",
+    "pinned": "v2.0.1",
+    "archive_sha256": "b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca",
+    "binary": "/tmp/duckdb-2.0.1/duckdb",
+    "binary_bytes": 66039328,
+    "peak_rss_mib": 29,
+    "latency_ms": [
+      22.07454199999992,
+      22.04841600000007,
+      22.278250000000057,
+      22.012249999999955,
+      22.02354200000012
+    ],
+    "median_latency_ms": 22.04841600000007
+  }
+}
