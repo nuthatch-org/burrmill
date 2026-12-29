@@ -943,3 +943,152 @@ fn a_server_without_content_length_is_refused_naming_the_url() {
         "{err}"
     );
 }
+
+/// Past `--memory`: a sort of every row under 16 MiB, on two threads.
+const BIG_SORT: &str = "SELECT id, k FROM big ORDER BY k DESC, id";
+const SMALL: [&str; 4] = ["--memory", "16777216", "--threads", "2"];
+
+fn big() -> (tempfile::TempDir, String) {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("big.parquet");
+    write(&p, 0, 600_000);
+    let p = p.to_str().unwrap().to_string();
+    (t, p)
+}
+
+/// The names under `dir`: empty once an engine that spilled there has gone.
+fn left(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect()
+}
+
+#[test]
+fn nothing_spills_unless_asked_and_a_spilled_answer_leaves_no_files() {
+    let (t, p) = big();
+    let spill = t.path().join("spill");
+    let s = spill.to_str().unwrap();
+
+    let refused = [&["q", BIG_SORT, &p][..], &SMALL].concat();
+    let (code, out, err) = burrmill(&refused);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains("Out of Memory Error"), "{err}");
+    assert!(err.contains("hint: --spill DIR"), "{err}");
+
+    let (code, in_memory, err) = burrmill(&["q", BIG_SORT, &p, "--threads", "2"]);
+    assert_eq!(code, 0, "{err}");
+    let spilling = [&refused[..], &["--spill", s]].concat();
+    let (code, out, err) = burrmill(&spilling);
+    assert_eq!(code, 0, "{err}");
+    assert!(out == in_memory, "the spilled answer differs");
+    assert!(left(&spill).is_empty(), "{:?}", left(&spill));
+
+    let analyze = format!("EXPLAIN ANALYZE {BIG_SORT}");
+    let args = [&["q", &analyze, &p, "--spill", s][..], &SMALL].concat();
+    let (code, plan, err) = burrmill(&args);
+    assert_eq!(code, 0, "{err}");
+    let spilled = plan.split("spill_count=").skip(1);
+    assert!(spilled.into_iter().any(|x| !x.starts_with('0')), "{plan}");
+
+    // A receipt made while spilling verifies the same way, and is refused without it.
+    let receipt = t.path().join("r.json");
+    let r = receipt.to_str().unwrap();
+    let (code, _, err) = burrmill(&[&spilling[..], &["--receipt", r]].concat());
+    assert_eq!(code, 0, "{err}");
+    let verify = [&["verify", r, &p][..], &SMALL].concat();
+    let (code, _, err) = burrmill(&verify);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("hint: --spill DIR"), "{err}");
+    let (code, _, err) = burrmill(&[&verify[..], &["--spill", s]].concat());
+    assert_eq!(code, 0, "{err}");
+    assert!(left(&spill).is_empty(), "{:?}", left(&spill));
+}
+
+#[test]
+fn the_spill_cap_refuses_and_leaves_no_files() {
+    let (t, p) = big();
+    let spill = t.path().join("spill");
+    let s = spill.to_str().unwrap();
+    let args = [
+        &["q", BIG_SORT, &p, "--spill", s, "--spill-cap", "100000"][..],
+        &SMALL,
+    ]
+    .concat();
+    let (code, out, err) = burrmill(&args);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains("max_temp_directory_size"), "{err}");
+    assert!(err.contains("--spill-cap allows"), "{err}");
+    assert!(left(&spill).is_empty(), "{:?}", left(&spill));
+
+    let (code, _, err) = burrmill(&["q", "SELECT 1", &p, "--spill-cap", "100000"]);
+    assert_eq!(code, 2, "{err}");
+    let (code, _, err) = burrmill(&[&p, "--spill-cap", "100000"]);
+    assert_eq!(code, 2, "{err}");
+}
+
+#[test]
+fn the_shell_spills_when_asked() {
+    let (t, p) = big();
+    let spill = t.path().join("spill");
+    let script = format!(".mode csv\n{BIG_SORT};\n");
+    let shell = [&[p.as_str()][..], &SMALL].concat();
+    let (code, _, err) = burrmill_in(&shell, &script);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("hint: --spill DIR"), "{err}");
+    let args = [&shell[..], &["--spill", spill.to_str().unwrap()]].concat();
+    let (code, out, err) = burrmill_in(&args, &script);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.lines().count(), 600_001);
+    assert!(left(&spill).is_empty(), "{:?}", left(&spill));
+}
+
+/// The signal's default would kill the process with the files still on disk.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_a_spilling_q_removes_its_files() {
+    let (t, p) = big();
+    let spill = t.path().join("spill");
+    let small = t.path().join("small.parquet");
+    write(&small, 0, 2_000);
+    // Over a billion rows to sort: it is still spilling when the signal lands.
+    let sql = "SELECT a.id * b.id AS x FROM big a, small b ORDER BY x";
+    let mut child = Command::new(env!("CARGO_BIN_EXE_burrmill"))
+        .args(["q", sql, &p, small.to_str().unwrap()])
+        .args(SMALL)
+        .args([
+            "--spill",
+            spill.to_str().unwrap(),
+            "--spill-cap",
+            "1000000000",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let holds_a_file = || {
+        std::fs::read_dir(&spill).is_ok_and(|d| {
+            d.flatten()
+                .any(|e| std::fs::read_dir(e.path()).is_ok_and(|mut f| f.next().is_some()))
+        })
+    };
+    let began = std::time::Instant::now();
+    while !holds_a_file() {
+        assert!(began.elapsed().as_secs() < 60, "nothing spilled");
+        assert!(child.try_wait().unwrap().is_none(), "ended before spilling");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let pid = child.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let o = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("cancel"), "{err}");
+    assert!(left(&spill).is_empty(), "{:?}", left(&spill));
+}

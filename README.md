@@ -104,6 +104,15 @@ its column's type does not read, or JSON that does not parse is refused at its r
 by its bytes, as it does a Parquet file. Directories are still read for Parquet only. The browser tab's reader refuses a Parquet file with a
 list or map column; `burrmill` over a Parquet file reads such columns.
 
+**Larger than memory:** a statement past `--memory` is refused unless `--spill DIR` names a
+directory, made if absent, that operators able to spill may write to, up to `--spill-cap` bytes
+(32 GiB unless set); `q`, `verify` and the shell take both. The files are removed as each statement
+ends, and Ctrl-C on a spilling `q` or `verify` cancels it so that they are; a process killed
+outright (SIGTERM, SIGKILL) leaves its `datafusion-*` directory under DIR. Spilling also changes
+some plans: a join that may not fit becomes a sort-merge join. **Known wrong answer:** such a join
+with a further condition across the two sides (`ON a.k = b.k AND a.s < b.s`) can return too many
+rows, with no error; leave `--spill` off for those until it is fixed.
+
 **As a shell:** `burrmill` with no command, or `burrmill data/ events.ndjson`, opens a prompt over
 the tables those paths name, with history (`~/.burrmill_history`, or `$BURRMILL_HISTORY`). A
 statement runs once a line ends it with `;`, so it may span lines. `.tables` and `.schema [TABLE]`

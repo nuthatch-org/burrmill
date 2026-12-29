@@ -5,8 +5,10 @@
 //! ```text
 //! burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
 //!                [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
-//! burrmill verify RECEIPT [NAME=]PATH... [--threads N] [--memory BYTES]
+//!                [--spill DIR [--spill-cap BYTES]]
+//! burrmill verify RECEIPT [NAME=]PATH... [--threads N] [--memory BYTES] [--spill DIR [--spill-cap BYTES]]
 //! burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--threads N] [--memory BYTES]
+//!                [--spill DIR [--spill-cap BYTES]]
 //! ```
 //!
 //! With no command, `burrmill` is a shell over the tables the paths name (`shell.rs`).
@@ -16,10 +18,16 @@
 //! subdirectories are all `key=value` is itself one table. A file ending `.csv` is read as CSV, and
 //! one ending `.json`, `.ndjson` or `.jsonl` as JSON, by `burrmill-ingest` (#389); any other file as
 //! Parquet. `NAME=PATH` names one table outright.
+//!
+//! A statement past `--memory` is refused unless `--spill DIR` names somewhere operators that can
+//! spill may write, up to `--spill-cap` bytes. The files go in a `datafusion-*` directory under
+//! DIR that is removed with the engine; DIR itself is kept.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use arrow::record_batch::RecordBatch;
 use burrmill::{Budget, Engine, EngineBuilder, Receipt};
@@ -30,15 +38,22 @@ mod shell;
 const USAGE: &str = "usage:
   burrmill q SQL [NAME=]PATH... [--strict] [--deterministic] [--receipt FILE]
                  [--header | --no-header] [--format csv|json|parquet|arrow] [--out FILE] [--threads N] [--memory BYTES]
+                 [--spill DIR [--spill-cap BYTES]]
   burrmill verify RECEIPT [NAME=]PATH... [--header | --no-header] [--threads N] [--memory BYTES]
+                 [--spill DIR [--spill-cap BYTES]]
   burrmill [[NAME=]PATH...] [--strict] [--deterministic] [--header | --no-header]
-                 [--threads N] [--memory BYTES]
+                 [--threads N] [--memory BYTES] [--spill DIR [--spill-cap BYTES]]
                  a shell over the tables; .help in it lists its commands
 
 A PATH is a Parquet file or directory, a nest, or a .csv, .json, .ndjson or .jsonl file, or the
 https:// URL of one .parquet file, read by byte ranges (the server must answer Range with 206).
 CSV and JSON are read into memory, out of --memory. A CSV's header is found from the file;
---header and --no-header say it has one or has none.";
+--header and --no-header say it has one or has none.
+A statement needing more than --memory is refused, unless --spill names a directory (made if
+absent) that operators able to spill may write to, up to --spill-cap bytes (32 GiB unless set).";
+
+/// The most `--spill` may hold on disk when `--spill-cap` does not say.
+const SPILL_CAP: u64 = 32 << 30;
 
 #[derive(Debug, Default)]
 struct Args {
@@ -52,6 +67,9 @@ struct Args {
     out: Option<PathBuf>,
     threads: Option<usize>,
     memory: Option<usize>,
+    /// `--spill`: where operators that can spill may write. Unset, nothing spills.
+    spill: Option<PathBuf>,
+    spill_cap: Option<u64>,
     /// `--header` or `--no-header`: whether a CSV's first row is its header; unset to decide.
     header: Option<bool>,
 }
@@ -95,6 +113,14 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--memory" => {
                 a.memory = Some(value(&mut it, x)?.parse().map_err(|_| "--memory BYTES")?)
             }
+            "--spill" => a.spill = Some(value(&mut it, x)?.into()),
+            "--spill-cap" => {
+                a.spill_cap = Some(
+                    value(&mut it, x)?
+                        .parse()
+                        .map_err(|_| "--spill-cap BYTES")?,
+                )
+            }
             "-h" | "--help" => return Err(String::new()),
             f if f.starts_with("--") => return Err(format!("no option {f}")),
             _ => rest.push(x.clone()),
@@ -110,9 +136,17 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     if a.paths.is_empty() {
         return Err("name the files to read".into());
     }
+    check_spill(&a)?;
     // A receipt is made only of a deterministic answer.
     a.deterministic |= a.receipt.is_some() || a.command == "verify";
     Ok(a)
+}
+
+fn check_spill(a: &Args) -> Result<(), String> {
+    if a.spill_cap.is_some() && a.spill.is_none() {
+        return Err("--spill-cap needs --spill DIR".into());
+    }
+    Ok(())
 }
 
 /// The tables `paths` name, each added to `b`.
@@ -307,7 +341,10 @@ fn budget(a: &Args) -> Budget {
     Budget {
         memory_bytes: a.memory.unwrap_or(4 << 30),
         threads: a.threads.unwrap_or(cores.min(8)),
-        spill: None,
+        spill: a
+            .spill
+            .clone()
+            .map(|d| (d, a.spill_cap.unwrap_or(SPILL_CAP))),
     }
 }
 
@@ -331,13 +368,28 @@ fn engine(a: &Args) -> Result<Engine, String> {
 
 /// An engine error, with what to do instead when the refusal is one the user can act on.
 fn explain(e: impl std::fmt::Display) -> String {
-    let m = e.to_string();
+    let m = spill_hint(e.to_string());
     if m.contains("exact arithmetic overflow, refused") {
         format!(
             "{m}\n  hint: the result does not fit its type and Burrmill will not wrap it. Cast an \
              operand to a wider type (CAST(x AS HUGEINT) or DECIMAL(38,0)), or filter out the rows \
              that are out of range; TRY_CAST gives NULL instead of an error."
         )
+    } else {
+        m
+    }
+}
+
+/// A refusal for want of memory or disk, with the flag that would raise the bound. The first two
+/// phrases are only said by an engine with nowhere to spill, the third only by one that has.
+fn spill_hint(m: String) -> String {
+    if m.contains("a spill directory would let") || m.contains("DiskManager is disabled") {
+        format!(
+            "{m}\n  hint: --spill DIR lets operators that can spill write to DIR, up to --spill-cap \
+             bytes"
+        )
+    } else if m.contains("max_temp_directory_size") {
+        format!("{m}\n  hint: the statement needed more disk than --spill-cap allows; raise it")
     } else {
         m
     }
@@ -407,8 +459,32 @@ fn write(
     Ok(())
 }
 
+/// Ctrl-C while `q` or `verify` may hold spill files cancels the statement, so the engine is
+/// dropped and removes them; the signal's default would leave them on disk. With no statement
+/// running, or pressed again, it exits at once.
+fn cancel_on_ctrlc(e: &Engine) -> Arc<AtomicBool> {
+    let running = Arc::new(AtomicBool::new(true));
+    let (token, seen) = (e.cancel_token(), running.clone());
+    if let Err(m) = ctrlc::set_handler(move || {
+        if seen.swap(false, Ordering::SeqCst) {
+            token.cancel();
+        } else {
+            std::process::exit(130);
+        }
+    }) {
+        eprintln!("burrmill: Ctrl-C will leave spill files behind: {m}");
+    }
+    running
+}
+
 fn run(a: &Args) -> Result<(), String> {
     let e = engine(a)?;
+    let running = a.spill.as_ref().map(|_| cancel_on_ctrlc(&e));
+    let done = || {
+        if let Some(r) = &running {
+            r.store(false, Ordering::SeqCst);
+        }
+    };
     if a.command == "verify" {
         let text = std::fs::read_to_string(&a.first).map_err(|x| format!("{}: {x}", a.first))?;
         let r = Receipt::parse(text.trim()).map_err(|x| x.to_string())?;
@@ -426,6 +502,9 @@ fn run(a: &Args) -> Result<(), String> {
         }
         None => e.sql(&a.first).map_err(explain)?,
     };
+    // The answer is whole in memory: the spill directory goes before a write that may be slow.
+    done();
+    drop(e);
     match &a.out {
         Some(path) => {
             let f = std::fs::File::create(path).map_err(|x| format!("{}: {x}", path.display()))?;
@@ -452,7 +531,8 @@ fn command(argv: &[String]) -> Option<&str> {
     let mut it = argv.iter();
     while let Some(x) = it.next() {
         match x.as_str() {
-            "--receipt" | "--out" | "-o" | "--format" | "--threads" | "--memory" => {
+            "--receipt" | "--out" | "-o" | "--format" | "--threads" | "--memory" | "--spill"
+            | "--spill-cap" => {
                 it.next();
             }
             f if f.starts_with('-') => {}
@@ -484,10 +564,19 @@ fn parse_shell(argv: &[String]) -> Result<Args, String> {
             "--memory" => {
                 a.memory = Some(value(&mut it, x)?.parse().map_err(|_| "--memory BYTES")?)
             }
+            "--spill" => a.spill = Some(value(&mut it, x)?.into()),
+            "--spill-cap" => {
+                a.spill_cap = Some(
+                    value(&mut it, x)?
+                        .parse()
+                        .map_err(|_| "--spill-cap BYTES")?,
+                )
+            }
             f if f.starts_with('-') => return Err(format!("no option {f} without a command")),
             _ => a.paths.push(x.clone()),
         }
     }
+    check_spill(&a)?;
     Ok(a)
 }
 

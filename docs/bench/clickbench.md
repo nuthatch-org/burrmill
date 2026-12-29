@@ -10,6 +10,7 @@ Refusals come first, followed by differences, then ordered matches from
 largest to smallest Burrmill/DuckDB time ratio. A dash means no answer.
 For the memory failures, Burrmill reported that spilling was disabled.
 The 1792 MB figure is the budget in its error message.
+The CLI has since gained `--spill`; [the six memory refusals](#the-six-memory-refusals-with---spill) all answer with it.
 
 | Query | Burrmill ms | DuckDB ms | B/D | Answer |
 |---|---:|---:|---:|---|
@@ -56,6 +57,35 @@ The 1792 MB figure is the budget in its error message.
 | Q2 | 67.37 | 132.00 | 0.51× | match |
 | Q1 | 50.30 | 104.13 | 0.48× | match |
 | Q8 | 96.45 | 204.85 | 0.47× | match |
+
+## The six memory refusals with `--spill`
+
+Measured on 2026-12-24 with `burrmill q --spill DIR --threads 8 --memory 2147483648` (a build
+of the commit that added the flag) against DuckDB 2.0.1 at `threads=8`, `memory_limit='2GiB'` and
+a `temp_directory` on the same disk, over the same hits.parquet and SQL as above. All six
+answered, none of 66 Burrmill runs failed (timed, warm-up, `EXPLAIN ANALYZE` and an earlier
+round), and each left the spill directory empty. Burrmill still takes longer on all six.
+
+Times are seconds over five warm runs, the engines alternating run by run, after one warm-up.
+The same host was loaded (one-minute load 24 to 38), and single runs swung up to 5x, so read
+the minimum as the least disturbed run and small ratios as unreliable.
+
+| Query | Burrmill min / median / max | DuckDB min / median / max | B/D of minima | Burrmill spilled GiB | Peak on disk GiB, Burrmill / DuckDB | Answer |
+|---|---:|---:|---:|---:|---:|---|
+| Q33 | 13.0 / 25.4 / 69.5 | 3.6 / 6.0 / 19.8 | 3.60× | 7.13 | 7.09 / 3.11 | valid, ties differ |
+| Q19 | 9.9 / 13.6 / 22.7 | 5.2 / 7.6 / 20.0 | 1.90× | 2.60 | 2.58 / 3.26 | match |
+| Q17 | 3.8 / 4.2 / 5.1 | 2.0 / 2.6 / 3.0 | 1.86× | 1.33 | 1.32 / 0.60 | match |
+| Q34 | 6.7 / 7.6 / 39.4 | 4.2 / 5.0 / 20.9 | 1.61× | 3.83 | 3.81 / 3.66 | match |
+| Q18 | 2.8 / 3.1 / 5.3 | 1.8 / 2.5 / 3.4 | 1.54× | 0.85 | 1.26 / 0.57 | valid, any ten groups |
+| Q35 | 8.1 / 15.6 / 35.5 | 6.7 / 11.5 / 16.2 | 1.21× | 3.80 | 3.82 / 3.83 | match |
+
+Spilled GiB is the sum of `spilled_bytes` in one `EXPLAIN ANALYZE` of the query. Peak on disk is
+the largest size the temporary directory reached, sampled every 100 ms; DuckDB's total bytes
+written were not measured. Each Burrmill row, in every run, was checked to be a group of DuckDB's
+full result with the same aggregates, ten distinct rows per run. Q33 has many groups with the
+same count and Q18 no `ORDER BY`, so their rows differ between runs and engines; Q33's counts
+matched DuckDB's in order. The other 37 queries were not run with `--spill`, which can change
+plans.
 
 ## Answer checks
 
