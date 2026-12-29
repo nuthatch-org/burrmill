@@ -801,7 +801,7 @@ impl MiniSession {
                     // After the rules that read a grouping set's keys as columns.
                     Arc::new(super::nullsub::NullableGroupingSets::default()),
                     // After coercion, so the constant is the cast's type; before the optimizer.
-                    Arc::new(super::trycast::OpaqueTryCasts::default()),
+                    Arc::new(super::trycast::OpaqueCasts::default()),
                     // Last of the rewrites, so the orders it completes are the plan's own.
                     Arc::new(super::deterministic::Deterministic(Arc::clone(
                         &deterministic,

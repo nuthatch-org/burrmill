@@ -36,6 +36,7 @@ const SAFE_SCALARS: &[&str] = &[
     "round",
     "coalesce",
     "maybe_null",
+    "burrmill_kept_cast",
     "burrmill_single",
     "nullif",
     "nvl",
