@@ -134,7 +134,7 @@ pub(super) fn small_statement(plan: &LogicalPlan, below: u64) -> bool {
 
 pub(super) fn table_bytes(t: &Arc<dyn TableProvider>) -> Option<u64> {
     if let Some(s) = t.downcast_ref::<SegmentTable>() {
-        return Some(s.located().1.map(|f| f.object_meta.size).sum());
+        return Some(s.located().1.files.iter().map(|f| f.object_meta.size).sum());
     }
     let m = t.downcast_ref::<MemTable>()?;
     let mut bytes = 0u64;

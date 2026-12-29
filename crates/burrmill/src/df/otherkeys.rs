@@ -183,7 +183,7 @@ fn ordered_on_key(right: &LogicalPlan, on: &[(Expr, Expr)]) -> bool {
                 let Some(table) = t.downcast_ref::<super::catalog::SegmentTable>() else {
                     return false;
                 };
-                return super::runninggroups::all_sorted(table.located().1, &key.name);
+                return super::runninggroups::all_sorted(table.located().1.files.iter(), &key.name);
             }
             _ => return false,
         }

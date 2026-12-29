@@ -22,7 +22,7 @@ use datafusion_expr::LogicalPlanBuilder;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
 use serde_json::Value;
 
-use super::catalog::{Listed, NestTable, SegmentTable, view_schema};
+use super::catalog::{Listed, NestTable, SegmentTable, Stamp, view_schema};
 use super::{Engine, df_err, plan_query};
 use crate::error::Result;
 use crate::limits::Limits;
@@ -385,10 +385,10 @@ fn json_batch(rows: &[Value], typed: bool) -> Result<(SchemaRef, RecordBatch)> {
 
 /// Footer schemas of local segment files, shared by every engine in the process. A host rebuilds
 /// its session whenever the sealed watermark moves, and a catalogue read binds every table, so a
-/// per-engine cache re-read every footer of a wide nest per request (nuthatch#2669). Segments never
-/// change once sealed, so an entry never goes stale.
+/// per-engine cache re-read every footer of a wide nest per request (nuthatch#2669). An entry
+/// answers only for the stamp it was read at.
 struct Footers {
-    by_file: HashMap<(PathBuf, u64), SchemaRef>,
+    by_file: HashMap<(PathBuf, u64), (Option<Stamp>, SchemaRef)>,
     schemas: HashSet<SchemaRef>,
 }
 
@@ -431,14 +431,25 @@ fn distinct(schemas: impl Iterator<Item = SchemaRef>) -> Vec<SchemaRef> {
 
 /// The distinct schemas of `files`, reading only footers no engine in this process has read.
 fn footer_schemas(files: &[(PathBuf, u64)]) -> Result<Vec<SchemaRef>> {
+    let stamps: Vec<_> = files
+        .iter()
+        .map(|(p, _)| super::catalog::stamp_of(p))
+        .collect();
     let known: Vec<Option<SchemaRef>> = {
         let f = footers();
-        files.iter().map(|k| f.by_file.get(k).cloned()).collect()
+        files
+            .iter()
+            .zip(&stamps)
+            .map(|(k, now)| {
+                let (was, schema) = f.by_file.get(k)?;
+                (was == now).then(|| Arc::clone(schema))
+            })
+            .collect()
     };
     let mut read = Vec::new();
     let mut each = Vec::with_capacity(files.len());
     let mut parents = HashMap::new();
-    for ((path, len), known) in files.iter().zip(known) {
+    for (((path, len), known), stamp) in files.iter().zip(known).zip(stamps) {
         if let Some(s) = known {
             each.push(s);
             continue;
@@ -457,12 +468,12 @@ fn footer_schemas(files: &[(PathBuf, u64)]) -> Result<Vec<SchemaRef>> {
         FOOTER_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // A metered statement then costs this segment without its footer.
         if let Ok(loc) = super::catalog::local_location(path, &mut parents)
-            && let Some(stamp) = super::catalog::stamp_of(path)
+            && let Some(stamp) = stamp
         {
             super::catalog::note_summary(loc.as_ref(), stamp, meta.metadata(), &[]);
         }
         let s = intern(view_schema(meta.schema()));
-        read.push(((path.clone(), *len), Arc::clone(&s)));
+        read.push(((path.clone(), *len), (stamp, Arc::clone(&s))));
         each.push(s);
     }
     if !read.is_empty() {
@@ -502,7 +513,9 @@ fn listed(files: Vec<(PathBuf, u64)>) -> Result<Arc<Listed>> {
         .flatten()
         .filter_map(Weak::upgrade)
         .collect();
-    if let Some(l) = live.into_iter().find(|l| same(l)) {
+    // No stat here: a scan stats its files, so a list is reused however they were replaced.
+    let stale = |l: &Listed| l.stale.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(l) = live.into_iter().find(|l| same(l) && !stale(l)) {
         return Ok(l);
     }
     // Every footer, as DuckDB's `read_parquet` binds them all, so a file that is not Parquet

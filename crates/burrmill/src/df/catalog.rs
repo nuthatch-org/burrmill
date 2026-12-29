@@ -2,7 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use arrow::datatypes::{DataType, Field, FieldRef, Schema, SchemaRef};
 use async_trait::async_trait;
@@ -290,12 +291,17 @@ impl ParquetFileReaderFactory for Unmetered {
         _metrics: &ExecutionPlanMetricsSet,
     ) -> DFResult<Box<dyn AsyncFileReader + Send>> {
         let unread = ExecutionPlanMetricsSet::new();
+        let held = file.extension::<OnDisk>().map(|d| Held {
+            path: d.0.clone(),
+            modified: file.object_meta.last_modified,
+        });
         let inner = self
             .inner
             .create_reader(partition_index, file, metadata_size_hint, &unread)?;
         Ok(Box::new(Counted {
             inner,
             bytes: self.bytes.clone(),
+            held,
         }))
     }
 }
@@ -400,7 +406,7 @@ fn leaves_of(
         .collect()
 }
 
-/// A file's length and modification time, which a file rewritten at the same path would not share.
+/// [`crate::segment::file_stamp`], as a listing carries it.
 pub(super) type Stamp = (u64, chrono::DateTime<chrono::Utc>);
 
 #[derive(Default)]
@@ -428,10 +434,9 @@ static SUMMARIES: std::sync::LazyLock<Mutex<Summaries>> =
 pub(super) static SELECTION_FOOTER_READS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-/// The length and modification time of the local file at `path`.
+/// The length and change time of the local file at `path`.
 pub(super) fn stamp_of(path: &Path) -> Option<Stamp> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.len(), m.modified().ok()?.into()))
+    crate::segment::file_stamp(path).map(|(len, time)| (len, time.into()))
 }
 
 /// What one kept statistic costs beyond its own bytes.
@@ -819,6 +824,32 @@ pub(super) async fn selected_bytes(scans: Vec<Selection>) -> DFResult<u64> {
 struct Counted {
     inner: Box<dyn AsyncFileReader + Send>,
     bytes: Count,
+    held: Option<Held>,
+}
+
+/// Where a listed file is on this machine.
+#[derive(Debug)]
+struct OnDisk(PathBuf);
+
+/// The file a reader's footer and pruning were decided from. Each read opens the path afresh, so
+/// one put there mid-statement would be read by the old footer's offsets.
+#[derive(Clone)]
+struct Held {
+    path: PathBuf,
+    modified: chrono::DateTime<chrono::Utc>,
+}
+
+impl Held {
+    /// Run after a read: an unchanged stamp then means the read saw the file it expected.
+    fn check(&self) -> parquet::errors::Result<()> {
+        match stamp_of(&self.path) {
+            Some((_, now)) if now == self.modified => Ok(()),
+            _ => Err(parquet::errors::ParquetError::General(format!(
+                "{} changed while the statement was reading it; run the statement again",
+                self.path.display()
+            ))),
+        }
+    }
 }
 
 impl AsyncFileReader for Counted {
@@ -827,7 +858,13 @@ impl AsyncFileReader for Counted {
         range: std::ops::Range<u64>,
     ) -> futures::future::BoxFuture<'_, parquet::errors::Result<bytes::Bytes>> {
         self.bytes.add((range.end - range.start) as usize);
-        self.inner.get_bytes(range)
+        let held = self.held.clone();
+        let read = self.inner.get_bytes(range);
+        Box::pin(async move {
+            let read = read.await;
+            held.map_or(Ok(()), |h| h.check())?;
+            read
+        })
     }
 
     fn get_byte_ranges(
@@ -836,7 +873,13 @@ impl AsyncFileReader for Counted {
     ) -> futures::future::BoxFuture<'_, parquet::errors::Result<Vec<bytes::Bytes>>> {
         self.bytes
             .add(ranges.iter().map(|r| (r.end - r.start) as usize).sum());
-        self.inner.get_byte_ranges(ranges)
+        let held = self.held.clone();
+        let read = self.inner.get_byte_ranges(ranges);
+        Box::pin(async move {
+            let read = read.await;
+            held.map_or(Ok(()), |h| h.check())?;
+            read
+        })
     }
 
     fn get_metadata<'a>(
@@ -846,6 +889,7 @@ impl AsyncFileReader for Counted {
         'a,
         parquet::errors::Result<Arc<parquet::file::metadata::ParquetMetaData>>,
     > {
+        // Not checked: a footer is read whole from one file, and the reads it directs are.
         self.inner.get_metadata(options)
     }
 }
@@ -856,7 +900,17 @@ pub(super) struct Listed {
     pub(super) files: Vec<(PathBuf, u64)>,
     /// Each distinct footer schema in the order the files first carry it, where a host bound them.
     pub(super) schemas: Vec<SchemaRef>,
-    located: Vec<PartitionedFile>,
+    located: RwLock<Arc<Located>>,
+    /// A replaced file changed columns, so these `schemas` must not be bound again.
+    pub(super) stale: AtomicBool,
+}
+
+/// The files as last seen: a replaced one gets a new listing, so nothing kept from the old stays.
+#[derive(Debug, Clone)]
+pub(super) struct Located {
+    pub(super) files: Vec<PartitionedFile>,
+    /// Each file's stamp when last seen; none for a file in a store, or gone when bound.
+    stamps: Vec<Option<Stamp>>,
 }
 
 impl Listed {
@@ -868,6 +922,7 @@ impl Listed {
         // A table's segments share one or two directories; canonicalising each file walked every
         // component of its path per request (nuthatch#2669).
         let mut parents: HashMap<PathBuf, PathBuf> = HashMap::new();
+        let mut stamps = Vec::with_capacity(files.len());
         let located = files
             .iter()
             .map(|(p, size)| {
@@ -877,20 +932,91 @@ impl Listed {
                     local_location(p, &mut parents)?
                 };
                 let mut file = PartitionedFile::new(loc.to_string(), *size);
-                // With its modification time, a file rewritten at the same path and length is not
-                // taken for the one whose footer or sizes were kept. A list reused for the same files
-                // (#153) keeps its stamps; sealed segments are not rewritten in place.
-                if let Some((_, modified)) = (!keyed).then(|| stamp_of(p)).flatten() {
+                let stamp = (!keyed).then(|| stamp_of(p)).flatten();
+                // With its change time, a file replaced at the same path and length is not taken
+                // for the one whose footer or sizes were kept.
+                if let Some((_, modified)) = stamp {
                     file.object_meta.last_modified = modified;
+                    file = file.with_extension(OnDisk(p.clone()));
                 }
+                stamps.push(stamp);
                 Ok(file)
             })
             .collect::<crate::Result<Vec<_>>>()?;
         Ok(Self {
             files,
             schemas,
-            located,
+            located: RwLock::new(Arc::new(Located {
+                files: located,
+                stamps,
+            })),
+            stale: AtomicBool::new(false),
         })
+    }
+
+    pub(super) fn located(&self) -> Arc<Located> {
+        Arc::clone(&self.located.read().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// The files as they stand, statting each one. A replaced file must keep the columns the
+    /// table was bound to: a scan would read one it lacks as NULL. A file since removed is left
+    /// for its scan to refuse.
+    fn current(&self, bound: &SchemaRef) -> DFResult<Arc<Located>> {
+        let seen = self.located();
+        let changed: Vec<(usize, Stamp)> = self
+            .files
+            .iter()
+            .zip(&seen.stamps)
+            .enumerate()
+            .filter_map(|(i, ((p, _), was))| {
+                let was = (*was)?;
+                stamp_of(p).filter(|now| *now != was).map(|now| (i, now))
+            })
+            .collect();
+        if changed.is_empty() {
+            return Ok(seen);
+        }
+        let mut next = Located::clone(&seen);
+        for (i, stamp) in changed {
+            let path = &self.files[i].0;
+            let refuse = |why: String| {
+                datafusion_common::DataFusionError::Execution(format!(
+                    "{} was replaced and {why}; define the table again",
+                    path.display()
+                ))
+            };
+            let meta = std::fs::File::open(path)
+                .map_err(|e| e.to_string())
+                .and_then(|f| {
+                    ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())
+                        .map_err(|e| e.to_string())
+                })
+                .map_err(|e| refuse(format!("will not read: {e}")))?;
+            let found = view_schema(meta.schema());
+            let same = |s: &SchemaRef| {
+                s.fields().len() == found.fields().len()
+                    && s.fields()
+                        .iter()
+                        .zip(found.fields())
+                        .all(|(a, b)| a.name() == b.name() && a.data_type() == b.data_type())
+            };
+            let known = if self.schemas.is_empty() {
+                same(bound)
+            } else {
+                self.schemas.iter().any(same)
+            };
+            if !known {
+                self.stale.store(true, Ordering::Relaxed);
+                return Err(refuse("its columns differ".to_string()));
+            }
+            let file = &mut next.files[i];
+            file.object_meta.size = stamp.0;
+            file.object_meta.last_modified = stamp.1;
+            next.stamps[i] = Some(stamp);
+        }
+        let next = Arc::new(next);
+        *self.located.write().unwrap_or_else(|p| p.into_inner()) = Arc::clone(&next);
+        Ok(next)
     }
 }
 
@@ -903,8 +1029,14 @@ pub struct SegmentTable {
     groups: usize,
     url: ObjectStoreUrl,
     lowercase: HashSet<String>,
-    /// What the footers say of the whole table, read on the first scan. The segments of a listing
-    /// are sealed and never rewritten, so it stays right for as long as the listing does.
+    seen: Mutex<Arc<Seen>>,
+}
+
+/// What has been read of one listing's footers; a new listing starts again.
+#[derive(Debug)]
+struct Seen {
+    located: Arc<Located>,
+    /// What the footers say of the whole table, read on the first scan.
     statistics: std::sync::OnceLock<datafusion_common::Statistics>,
     /// The bytes a value of each column of the file schema holds, as the footers have them; zero
     /// where they say nothing. Set with `statistics`.
@@ -914,11 +1046,24 @@ pub struct SegmentTable {
     distinct: std::sync::Mutex<HashMap<String, Option<usize>>>,
 }
 
+impl Seen {
+    fn new(located: Arc<Located>) -> Arc<Self> {
+        Arc::new(Self {
+            located,
+            statistics: std::sync::OnceLock::new(),
+            widths: std::sync::OnceLock::new(),
+            distinct: std::sync::Mutex::new(HashMap::new()),
+        })
+    }
+}
+
 impl SegmentTable {
     pub fn new(table: &NestTable, groups: usize) -> crate::Result<Self> {
         let mut listed = Listed::new(table.files.clone(), Vec::new(), table.keyed)?;
         if !table.partitions.is_empty() {
-            for (file, values) in listed.located.iter_mut().zip(&table.partition_values) {
+            let located = listed.located.get_mut().unwrap_or_else(|p| p.into_inner());
+            let files = &mut Arc::make_mut(located).files;
+            for (file, values) in files.iter_mut().zip(&table.partition_values) {
                 file.partition_values = values.clone();
             }
         }
@@ -926,8 +1071,18 @@ impl SegmentTable {
     }
 
     /// The store the table reads and each file's place in it, as its scans list them.
-    pub(super) fn located(&self) -> (&ObjectStoreUrl, impl Iterator<Item = &PartitionedFile>) {
-        (&self.url, self.listed.located.iter())
+    pub(super) fn located(&self) -> (&ObjectStoreUrl, Arc<Located>) {
+        (&self.url, self.listed.located())
+    }
+
+    /// What is kept of the files as they stand now.
+    fn seen(&self) -> DFResult<Arc<Seen>> {
+        let located = self.listed.current(&self.file_schema)?;
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        if !Arc::ptr_eq(&seen.located, &located) {
+            *seen = Seen::new(located);
+        }
+        Ok(Arc::clone(&seen))
     }
 
     /// `table` over `listed`, which was built from its files.
@@ -936,6 +1091,7 @@ impl SegmentTable {
         listed: Arc<Listed>,
         groups: usize,
     ) -> crate::Result<Self> {
+        let seen = Mutex::new(Seen::new(listed.located()));
         Ok(Self {
             schema: table.table_schema(),
             file_schema: table.schema.clone(),
@@ -949,9 +1105,7 @@ impl SegmentTable {
                 ObjectStoreUrl::local_filesystem()
             },
             lowercase: table.lowercase.iter().cloned().collect(),
-            statistics: std::sync::OnceLock::new(),
-            widths: std::sync::OnceLock::new(),
-            distinct: std::sync::Mutex::new(HashMap::new()),
+            seen,
         })
     }
 
@@ -961,6 +1115,7 @@ impl SegmentTable {
     /// says so, and the plan stays as it was without statistics.
     async fn footer_statistics(
         &self,
+        seen: &Seen,
         store: &Arc<dyn object_store::ObjectStore>,
         footers: &Arc<FileMetadataCache>,
     ) -> Option<datafusion_common::Statistics> {
@@ -969,10 +1124,10 @@ impl SegmentTable {
         use datafusion_datasource_parquet::metadata::DFParquetMetadata;
         use futures::StreamExt;
 
-        if let Some(known) = self.statistics.get() {
+        if let Some(known) = seen.statistics.get() {
             return Some(known.clone());
         }
-        let files = &self.listed.located;
+        let files = &seen.located.files;
         if files.is_empty() {
             return None;
         }
@@ -1043,8 +1198,8 @@ impl SegmentTable {
                 .map(|_| ColumnStatistics::new_unknown()),
         );
         // Before the statistics, which tell the next scan that both are here.
-        let _ = self.widths.set(widths);
-        let _ = self.statistics.set(stats.clone());
+        let _ = seen.widths.set(widths);
+        let _ = seen.statistics.set(stats.clone());
         Some(stats)
     }
 
@@ -1054,6 +1209,7 @@ impl SegmentTable {
     /// column's distinct values, and exact for a column of few values such as `p_type`.
     async fn with_distinct(
         &self,
+        seen: &Seen,
         stats: &mut datafusion_common::Statistics,
         filters: &[Expr],
         store: &Arc<dyn object_store::ObjectStore>,
@@ -1074,7 +1230,7 @@ impl SegmentTable {
             let Ok(i) = self.file_schema.index_of(&name) else {
                 continue;
             };
-            let cached = self
+            let cached = seen
                 .distinct
                 .lock()
                 .ok()
@@ -1084,7 +1240,7 @@ impl SegmentTable {
                 None => {
                     let mut best: Option<usize> = None;
                     let mut all = true;
-                    for file in self.listed.located.iter().take(DICTIONARY_FILES) {
+                    for file in seen.located.files.iter().take(DICTIONARY_FILES) {
                         let meta = DFParquetMetadata::new(store.as_ref(), &file.object_meta)
                             .with_file_metadata_cache(Some(Arc::clone(footers)))
                             .with_page_index_policy(Some(
@@ -1116,7 +1272,7 @@ impl SegmentTable {
                         }
                     }
                     let found = if all { best } else { None };
-                    if let Ok(mut m) = self.distinct.lock() {
+                    if let Ok(mut m) = seen.distinct.lock() {
                         m.insert(name.clone(), found);
                     }
                     found
@@ -1237,9 +1393,11 @@ impl TableProvider for SegmentTable {
         // A footer cache is read only through this factory; a limit on the cache manager alone
         // leaves every statement reading every footer again (burrmill#98).
         let footers = footers_for(&url, state.runtime_env());
-        let mut stats = self.footer_statistics(&store, &footers).await;
+        let seen = self.seen()?;
+        let mut stats = self.footer_statistics(&seen, &store, &footers).await;
         if let Some(stats) = stats.as_mut() {
-            self.with_distinct(stats, filters, &store, &footers).await;
+            self.with_distinct(&seen, stats, filters, &store, &footers)
+                .await;
         }
         let table_schema = datafusion_datasource::TableSchema::builder(self.file_schema.clone())
             .with_table_partition_cols(self.partitions.clone())
@@ -1271,7 +1429,7 @@ impl TableProvider for SegmentTable {
             source = source.with_predicate(state.create_physical_expr(pred, &df_schema)?);
         }
 
-        let files = &self.listed.located;
+        let files = &seen.located.files;
         let n = self
             .groups
             .min(state.config().target_partitions().max(1))
@@ -1287,7 +1445,7 @@ impl TableProvider for SegmentTable {
             .with_limit(limit)
             .with_batch_size(Some(super::batchrows::scan_rows(
                 &self.file_schema,
-                self.widths.get().map_or(&[], Vec::as_slice),
+                seen.widths.get().map_or(&[], Vec::as_slice),
                 projection,
                 state.runtime_env().memory_pool.memory_limit(),
                 state.config().target_partitions(),

@@ -58,22 +58,16 @@ fn engines_share_the_footers_of_local_segments() {
     assert_eq!(count(&first), r#"{"n":360}"#);
     assert_eq!(first.footer_cache_bytes(), held);
 
-    // The engine after a seal. The segments are no longer Parquet, so a footer it read again
-    // would refuse the statement: a count needs nothing of a segment but its footer.
-    let sealed: Vec<Vec<u8>> = files
-        .iter()
-        .map(|(p, _)| std::fs::read(p).unwrap())
-        .collect();
-    for (p, len) in &files {
-        std::fs::write(p, vec![0u8; *len as usize]).unwrap();
-    }
+    // The engine after a seal. The segments are out of reach, so a footer it read again would
+    // refuse the statement: a count needs nothing of a segment but its footer. The directory
+    // moves, not the files, whose stamps must stand.
+    let away = dir.path().with_extension("away");
+    std::fs::rename(dir.path(), &away).unwrap();
     let second = engine(256 << 20, &files);
     assert_eq!(second.footer_cache_bytes(), held);
     assert_eq!(count(&second), r#"{"n":360}"#);
     assert_eq!(second.footer_cache_bytes(), held);
-    for ((p, _), bytes) in files.iter().zip(sealed) {
-        std::fs::write(p, bytes).unwrap();
-    }
+    std::fs::rename(&away, dir.path()).unwrap();
 
     // A table that gained a segment reads that one footer and keeps the rest.
     files.push(segment(dir.path(), 120, 5));
