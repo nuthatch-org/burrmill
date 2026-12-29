@@ -12,8 +12,11 @@ use arrow::datatypes::{
 };
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use bytes::Bytes;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_reader::{
+    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
+};
 use parquet::basic::Compression;
+use parquet::errors::ParquetError;
 
 use crate::budget::{Budget, BudgetUse};
 use crate::error::{IngestError, Result};
@@ -34,7 +37,18 @@ pub(crate) fn read(
 ) -> Result<(Vec<RecordBatch>, IngestReport)> {
     let bytes_read = raw.len() as u64;
     let file = Bytes::from(raw);
-    let builder = ParquetRecordBatchReaderBuilder::try_new(file.clone()).map_err(invalid)?;
+    let footer = match ArrowReaderMetadata::load(&file, ArrowReaderOptions::new()) {
+        // A stale `ARROW:schema`: the native schema alone, as the engine reads it (#754).
+        Err(ParquetError::ArrowError(m)) if m.starts_with("incompatible arrow schema") => {
+            ArrowReaderMetadata::load(
+                &file,
+                ArrowReaderOptions::new().with_skip_arrow_metadata(true),
+            )
+        }
+        footer => footer,
+    }
+    .map_err(invalid)?;
+    let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(file.clone(), footer);
     let meta = builder.metadata().clone();
 
     let schema = Arc::clone(builder.schema());

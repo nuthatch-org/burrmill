@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
+use parquet::arrow::arrow_reader::ArrowReaderMetadata;
 use rayon::prelude::*;
 
 use crate::error::{BurrmillError, Result};
@@ -196,7 +196,7 @@ impl SealedSegments {
             .map(|path| -> Result<Vec<Morsel>> {
                 let arc: std::sync::Arc<Path> = std::sync::Arc::from(path.as_path());
                 let file = std::fs::File::open(path)?;
-                let meta = ArrowReaderMetadata::load(&file, ArrowReaderOptions::new())?;
+                let meta = crate::footer::load(&file)?;
                 let md = meta.metadata().clone();
                 let mut out = Vec::new();
                 for row_group in 0..md.num_row_groups() {

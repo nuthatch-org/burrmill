@@ -26,7 +26,7 @@ use datafusion_physical_plan::ExecutionPlan;
 use datafusion_physical_plan::metrics::{
     Count, ExecutionPlanMetricsSet, MetricBuilder, MetricValue,
 };
-use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
+use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::arrow::async_reader::AsyncFileReader;
 
 pub(super) fn view_schema(schema: &Schema) -> Schema {
@@ -115,7 +115,7 @@ pub fn discover_tables(segments: &Path) -> crate::Result<Vec<NestTable>> {
     for (name, mut files) in by_table {
         files.sort_by(|a, b| a.0.cmp(&b.0));
         let f = std::fs::File::open(&files[0].0)?;
-        let meta = ArrowReaderMetadata::load(&f, ArrowReaderOptions::new())?;
+        let meta = crate::footer::load(&f)?;
         let schema = Arc::new(view_schema(meta.schema()));
         tables.push(NestTable {
             name,
@@ -547,7 +547,7 @@ pub(super) fn keep_summaries(paths: &[PathBuf], columns: &[&str]) -> usize {
     for p in paths {
         let meta = std::fs::File::open(p)
             .ok()
-            .and_then(|f| ArrowReaderMetadata::load(&f, ArrowReaderOptions::new()).ok());
+            .and_then(|f| crate::footer::load(&f).ok());
         if let (Some(meta), Ok(loc), Some(stamp)) =
             (meta, local_location(p, &mut parents), stamp_of(p))
         {
@@ -1370,7 +1370,7 @@ pub async fn footer_schema(
             .map_err(sub)?;
     let opts = ArrowReaderOptions::new();
     let footer = reader.get_metadata(Some(&opts)).await?;
-    let meta = ArrowReaderMetadata::try_new(footer, opts)?;
+    let meta = crate::footer::of(footer)?;
     Ok(Arc::new(view_schema(meta.schema())))
 }
 

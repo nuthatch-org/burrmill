@@ -43,8 +43,9 @@ use object_store::{ObjectMeta, ObjectStore};
 use parquet::DecodeResult;
 use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
 use parquet::arrow::{parquet_column, parquet_to_arrow_schema};
+use parquet::errors::ParquetError;
 use parquet::file::metadata::{
-    PageIndexPolicy, ParquetMetaData, ParquetMetaDataPushDecoder, ParquetMetaDataReader,
+    FileMetaData, PageIndexPolicy, ParquetMetaData, ParquetMetaDataPushDecoder, ParquetMetaDataReader,
     RowGroupMetaData, SortingColumn,
 };
 use parquet::file::statistics::Statistics as ParquetStatistics;
@@ -371,10 +372,7 @@ impl<'a> DFParquetMetadata<'a> {
         let metadata = self.fetch_metadata().await?;
 
         let file_metadata = metadata.file_metadata();
-        let schema = parquet_to_arrow_schema(
-            file_metadata.schema_descr(),
-            file_metadata.key_value_metadata(),
-        )?;
+        let schema = file_arrow_schema(file_metadata)?;
         let schema = self
             .coerce_int96
             .as_ref()
@@ -464,10 +462,7 @@ impl<'a> DFParquetMetadata<'a> {
         statistics.num_rows = Precision::Exact(num_rows);
 
         let file_metadata = metadata.file_metadata();
-        let mut physical_file_schema = parquet_to_arrow_schema(
-            file_metadata.schema_descr(),
-            file_metadata.key_value_metadata(),
-        )?;
+        let mut physical_file_schema = file_arrow_schema(file_metadata)?;
 
         if let Some(merged) =
             apply_file_schema_type_coercions(logical_file_schema, &physical_file_schema)
@@ -920,6 +915,21 @@ fn has_any_exact_match(
     let eq_mask = eq(&scalar_array, &array).ok()?;
     let combined_mask = and(&eq_mask, exactness).ok()?;
     Some(combined_mask.has_true())
+}
+
+/// Whether the file's `ARROW:schema` disagrees with its native schema, and nothing else.
+pub(crate) fn stale_arrow_schema(e: &ParquetError) -> bool {
+    matches!(e, ParquetError::ArrowError(m) if m.starts_with("incompatible arrow schema"))
+}
+
+/// The Arrow schema of a file, from its native schema alone where `ARROW:schema` is stale.
+fn file_arrow_schema(file: &FileMetaData) -> parquet::errors::Result<Schema> {
+    match parquet_to_arrow_schema(file.schema_descr(), file.key_value_metadata()) {
+        Err(e) if stale_arrow_schema(&e) => {
+            parquet_to_arrow_schema(file.schema_descr(), None).map_err(|_| e)
+        }
+        schema => schema,
+    }
 }
 
 /// Wrapper to implement [`FileMetadata`] for [`ParquetMetaData`].

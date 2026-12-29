@@ -7,12 +7,14 @@ use arrow::array::{
     Float32Array, Float64Array, Int32Array, RecordBatch, StringArray, TimestampNanosecondArray,
     UInt64Array,
 };
-use arrow::datatypes::{DataType, Float32Type, Float64Type, TimeUnit};
+use arrow::datatypes::{DataType, Field, Float32Type, Float64Type, Schema, TimeUnit};
 use burrmill_ingest::{
     Budget, BudgetBreach, Format, FormatHint, InferredType, IngestError, ingest_bytes,
 };
-use parquet::arrow::ArrowWriter;
+use parquet::arrow::arrow_writer::ArrowWriterOptions;
+use parquet::arrow::{ARROW_SCHEMA_META_KEY, ArrowWriter, encode_arrow_schema};
 use parquet::basic::Compression;
+use parquet::file::metadata::KeyValue;
 use parquet::file::properties::WriterProperties;
 
 fn write(columns: Vec<(&str, ArrayRef)>, compression: Compression) -> Vec<u8> {
@@ -351,4 +353,28 @@ fn an_empty_parquet_file_is_a_table_of_no_rows() {
     );
     let table = ingest_bytes(&bytes, FormatHint::Parquet, &Budget::untrusted()).unwrap();
     assert_eq!(table.report().rows, 0);
+}
+
+#[test]
+fn a_stale_arrow_schema_is_read_by_its_native_schema() {
+    let batch =
+        RecordBatch::try_from_iter([("n", Arc::new(Int32Array::from(vec![7])) as ArrayRef)])
+            .unwrap();
+    let renamed = Schema::new(vec![Field::new("old_name", DataType::Int32, true)]);
+    let props = WriterProperties::builder()
+        .set_key_value_metadata(Some(vec![KeyValue::new(
+            ARROW_SCHEMA_META_KEY.to_string(),
+            encode_arrow_schema(&renamed),
+        )]))
+        .build();
+    let options = ArrowWriterOptions::new()
+        .with_properties(props)
+        .with_skip_arrow_metadata(true);
+    let mut out = Vec::new();
+    let mut w = ArrowWriter::try_new_with_options(&mut out, batch.schema(), options).unwrap();
+    w.write(&batch).unwrap();
+    w.close().unwrap();
+
+    let table = ingest_bytes(&out, FormatHint::Sniff, &Budget::untrusted()).unwrap();
+    assert_eq!(table.report().columns[0].name, "n");
 }
