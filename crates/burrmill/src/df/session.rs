@@ -757,6 +757,8 @@ impl MiniSession {
                     Arc::new(FoldSubstitution(fold)),
                     Arc::new(super::constants::MoveConstants),
                     Arc::new(CheckedArithmetic::default()),
+                    // Before the window rewrites, which read a partition as written.
+                    Arc::new(super::correlate::WindowsByCorrelation),
                     Arc::new(super::topn::TopPerGroup),
                     Arc::new(super::extreme::PartitionExtreme),
                     // Before the split, which then sees a distinct count over bytes like any other.
