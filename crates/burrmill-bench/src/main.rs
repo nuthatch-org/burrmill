@@ -38,6 +38,7 @@ mod json_ingest;
 mod nuthatch;
 mod oracles;
 mod reach_parity;
+mod parquet_scan;
 mod scan_parity;
 mod serve;
 mod shapes;
@@ -210,6 +211,7 @@ async fn run() -> anyhow::Result<()> {
         Some("freeze") => freeze::run(std::env::args().nth(2).as_deref()),
         Some("fuzz") => fuzz::run(),
         Some("tpch") => tpch::run(),
+        Some("parquet-scan") => parquet_scan::run(),
         Some("csv-ingest") => csv_ingest::run(),
         Some("nuthatch") => nuthatch::run(),
         Some("nuthatch-child") => nuthatch::child(&std::env::args().skip(2).collect::<Vec<_>>()),

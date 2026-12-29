@@ -419,11 +419,19 @@ fn ensure_fixture(dir: &Path) -> anyhow::Result<bool> {
 // ---- the page cache ----
 
 /// Asks the kernel to drop `path`'s clean pages; no root needed, and it is a request.
+/// macOS has no `posix_fadvise`, so a cold run there is whatever the cache already holds.
 fn evict(path: &Path) {
-    use std::os::fd::AsRawFd;
-    if let Ok(f) = std::fs::File::open(path) {
-        // SAFETY: a valid descriptor and plain integers.
-        unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        if let Ok(f) = std::fs::File::open(path) {
+            // SAFETY: a valid descriptor and plain integers.
+            unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
     }
 }
 
@@ -452,7 +460,7 @@ fn resident_percent(path: &Path) -> Option<f64> {
         if m == libc::MAP_FAILED {
             return None;
         }
-        let rc = libc::mincore(m, len, vec.as_mut_ptr());
+        let rc = libc::mincore(m, len, vec.as_mut_ptr().cast());
         libc::munmap(m, len);
         if rc != 0 {
             return None;
