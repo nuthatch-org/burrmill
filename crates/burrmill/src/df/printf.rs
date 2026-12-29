@@ -144,7 +144,7 @@ fn value(a: &ArrayRef, i: usize) -> DFResult<V> {
         S::UInt64(Some(v)) => V::Int(v.into()),
         S::Decimal128(Some(v), _, 0) => V::Int(v),
         // DuckDB formats a scaled DECIMAL as the DOUBLE it casts to.
-        S::Decimal128(Some(v), p, s) => V::Float(super::doubles::decimal_to_double(v, p, s)),
+        S::Decimal128(Some(v), _, s) => V::Float(super::doubles::decimal_to_double(v, s)),
         S::Float32(Some(v)) => V::Float(v.into()),
         S::Float64(Some(v)) => V::Float(v),
         S::Utf8(Some(s)) | S::LargeUtf8(Some(s)) | S::Utf8View(Some(s)) => V::Str(s),

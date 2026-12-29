@@ -3089,6 +3089,7 @@ test/sql/function/generic/case_varchar.test	8
 test/sql/function/generic/case_varchar.test	22
 test/sql/function/generic/constant_argument_errors.test	8
 test/sql/function/generic/constant_argument_errors.test	13
+test/sql/function/generic/constant_argument_errors.test	24
 test/sql/function/generic/constant_argument_errors.test	31
 test/sql/function/generic/constant_argument_errors.test	36
 test/sql/function/generic/constant_argument_errors.test	42
@@ -3363,6 +3364,7 @@ test/sql/function/list/aggregates/minmax_nested.test	18
 test/sql/function/list/aggregates/minmax_nested.test	24
 test/sql/function/list/aggregates/minmax_nested.test	27
 test/sql/function/list/aggregates/minmax_nested.test	33
+test/sql/function/list/aggregates/minmax_nested.test	36
 test/sql/function/list/aggregates/minmax_nested.test	42
 test/sql/function/list/aggregates/minmax_nested.test	45
 test/sql/function/list/aggregates/minmax_nested.test	51
@@ -3378,13 +3380,21 @@ test/sql/function/list/aggregates/minmax_nested.test	90
 test/sql/function/list/aggregates/minmax_nested.test	96
 test/sql/function/list/aggregates/minmax_nested.test	99
 test/sql/function/list/aggregates/minmax_nested.test	105
+test/sql/function/list/aggregates/minmax_nested.test	108
 test/sql/function/list/aggregates/minmax_nested.test	114
+test/sql/function/list/aggregates/minmax_nested.test	117
 test/sql/function/list/aggregates/minmax_nested.test	123
+test/sql/function/list/aggregates/minmax_nested.test	126
 test/sql/function/list/aggregates/minmax_nested.test	132
+test/sql/function/list/aggregates/minmax_nested.test	135
 test/sql/function/list/aggregates/minmax_nested.test	141
+test/sql/function/list/aggregates/minmax_nested.test	144
 test/sql/function/list/aggregates/minmax_nested.test	150
+test/sql/function/list/aggregates/minmax_nested.test	153
 test/sql/function/list/aggregates/minmax_nested.test	159
+test/sql/function/list/aggregates/minmax_nested.test	162
 test/sql/function/list/aggregates/minmax_nested.test	167
+test/sql/function/list/aggregates/minmax_nested.test	170
 test/sql/function/list/aggregates/minmax_nested.test	176
 test/sql/function/list/aggregates/minmax_nested.test	179
 test/sql/function/list/aggregates/mode.test	6
@@ -3534,6 +3544,7 @@ test/sql/function/list/generate_series_timestamp.test	41
 test/sql/function/list/generate_series_timestamp.test	47
 test/sql/function/list/generate_series_timestamp.test	52
 test/sql/function/list/generate_series_timestamp.test	57
+test/sql/function/list/generate_series_timestamp.test	63
 test/sql/function/list/generate_series_timestamp.test	68
 test/sql/function/list/generate_series_timestamp.test	72
 test/sql/function/list/generate_series_timestamp.test	76
@@ -4034,6 +4045,7 @@ test/sql/function/numeric/test_round.test	77
 test/sql/function/numeric/test_round.test	83
 test/sql/function/numeric/test_round_double_exact_midpoint.test	26
 test/sql/function/numeric/test_round_double_exact_midpoint.test	32
+test/sql/function/numeric/test_round_double_exact_midpoint.test	38
 test/sql/function/numeric/test_round_double_exact_midpoint.test	44
 test/sql/function/numeric/test_round_double_exact_midpoint.test	50
 test/sql/function/numeric/test_round_integers.test	5
@@ -9284,6 +9296,7 @@ test/sql/subquery/any_all/test_correlated_tuple_in.test	11
 test/sql/subquery/any_all/test_correlated_tuple_in.test	14
 test/sql/subquery/any_all/test_correlated_tuple_in.test	17
 test/sql/subquery/any_all/test_correlated_tuple_in.test	24
+test/sql/subquery/any_all/test_correlated_tuple_in.test	33
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	36
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	62
 test/sql/subquery/any_all/test_multi_column_mark_join_nulls.test	68
@@ -11966,6 +11979,8 @@ test/sql/types/nested/nested_nested_types.test	10
 test/sql/types/nested/struct/struct_aggregates.test	5
 test/sql/types/nested/struct/struct_aggregates.test	11
 test/sql/types/nested/struct/struct_aggregates.test	22
+test/sql/types/nested/struct/struct_aggregates.test	34
+test/sql/types/nested/struct/struct_aggregates.test	43
 test/sql/types/nested/struct/struct_aggregates_types.test	10
 test/sql/types/nested/struct/struct_dict.test	5
 test/sql/types/nested/struct/struct_dict.test	10

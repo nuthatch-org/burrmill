@@ -1,0 +1,4 @@
+- A DECIMAL cast to DOUBLE now gives the nearest double, as DuckDB 2.0.1 does: `0.049999999999999996::DOUBLE` was `0.05`, and so `0.1` as a `DECIMAL(3,1)` (#420)
+- `COALESCE`, `ifnull` and `nvl` raise a division by zero from an argument they must reach, such as one after only NULL constants; `range` and `generate_series` refuse a step whose parts differ in sign; and `unnest` inside a lambda is refused (#420)
+- `min` and `max` of structs, and of lists that hold them, put a NULL field after every value, as DuckDB does (#420)
+- DuckDB's sqllogictest suite: `test/sql/function` goes from 2413 pass, 7 wrong, 276 error to 2425 pass, 2 wrong, 266 error, and the whole suite from 13213 pass, 74 wrong, 2641 error to 13228 pass, 67 wrong, 2630 error (#420)
