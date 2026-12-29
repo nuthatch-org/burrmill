@@ -1,0 +1,1 @@
+- Add a pinned DuckDB scan benchmark with exact duplicate-preserving parity checks and interleaved warm measurements.

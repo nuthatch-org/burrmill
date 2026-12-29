@@ -152,6 +152,9 @@ async fn run() -> anyhow::Result<()> {
         Some("dialect-parity") => dialect_parity::run(),
         Some("dialect-latency") => dialect_parity::latency(),
         Some("reach-parity") => reach_parity::run(),
+        Some("scan-pushdown") => std::thread::spawn(scan_parity::benchmark)
+            .join()
+            .expect("benchmark thread"),
         Some("scan-parity") => scan_parity::run(
             &std::env::args()
                 .nth(2)
