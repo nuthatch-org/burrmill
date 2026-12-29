@@ -1,0 +1,123 @@
+
+== heap, tpch: 22 queries, 185252665140 bytes in 41528430 blocks
+-- by bytes
+ 1 18.43%     34134386776 bytes (580368 blocks) parquet::arrow::record_reader::GenericRecordReader<V,CV>::read_one_batch (arrow/record_reader/mod.rs:297:20)
+        queries by bytes H9 11%, H21 8%, H5 7%, H1 7%, H3 7%, H20 6%
+        called from 100%: parquet::arrow::record_reader::GenericRecordReader<V,CV>::read_records <- parquet::arrow::array_reader::read_records <- <parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader<T> as parquet::arrow::array_reader::ArrayReader>::read_records
+ 2 13.42%     24863643044 bytes (339542 blocks) parquet::file::serialized_reader::decode_page (src/file/serialized_reader.rs:447:36)
+        queries by bytes H9 9%, H8 9%, H17 8%, H7 7%, H21 6%, H5 6%
+        called from 87%: <parquet::file::serialized_reader::SerializedPageReader<R> as parquet::column::page::PageReader>::get_next_page <- parquet::column::reader::GenericColumnReader<R,D,V>::read_new_page <- parquet::column::reader::GenericColumnReader<R,D,V>::has_next
+        called from 10%: <parquet::file::serialized_reader::SerializedPageReader<R> as parquet::column::page::PageReader>::get_next_page <- parquet::column::reader::GenericColumnReader<R,D,V>::read_dictionary_page <- parquet::column::reader::GenericColumnReader<R,D,V>::skip_records
+ 3 12.69%     23500796248 bytes (184758 blocks) arrow_array::array::primitive_array::PrimitiveArray<T>::unary (src/array/primitive_array.rs:920:37)
+        queries by bytes H1 16%, H9 13%, H6 12%, H10 8%, H15 8%, H3 8%
+        called from 100%: parquet::arrow::array_reader::primitive_array::coerce_i64 <- parquet::arrow::array_reader::primitive_array::coerce_array <- <parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader<T> as parquet::arrow::array_reader::ArrayReader>::consume_batch
+        called from 0%: arrow_cast::cast::decimal::apply_decimal_cast <- arrow_cast::cast::decimal::convert_to_bigger_or_equal_scale_decimal <- arrow_cast::cast::decimal::cast_decimal_to_decimal_same_type
+ 4  8.56%     15851088184 bytes (47418 blocks) parquet::encodings::decoding::DictDecoder<T>::set_dict (src/encodings/decoding.rs:374:25)
+        queries by bytes H9 10%, H8 10%, H17 9%, H7 7%, H5 7%, H21 6%
+        called from 85%: <parquet::column::reader::decoder::ColumnValueDecoderImpl<T> as parquet::column::reader::decoder::ColumnValueDecoder>::set_dict <- parquet::column::reader::GenericColumnReader<R,D,V>::read_new_page <- parquet::column::reader::GenericColumnReader<R,D,V>::has_next
+        called from 15%: <parquet::column::reader::decoder::ColumnValueDecoderImpl<T> as parquet::column::reader::decoder::ColumnValueDecoder>::set_dict <- parquet::column::reader::GenericColumnReader<R,D,V>::read_dictionary_page <- parquet::column::reader::GenericColumnReader<R,D,V>::skip_records
+ 5  5.51%     10207597486 bytes (37872 blocks) object_store::local::read_range (object_store-0.13.2/src/local.rs:983:19)
+ 6  4.46%      8268421408 bytes (585302 blocks) arrow_select::take::take_native (arrow-select-59.3.3/src/take.rs:457:14)
+ 7  4.41%      8164540416 bytes (100467 blocks) arrow_select::coalesce::primitive::InProgressPrimitiveArray<T>::ensure_capacity (src/coalesce/primitive.rs:60:26)
+ 8  4.26%      7883417804 bytes (62825 blocks) arrow_array::builder::primitive_builder::PrimitiveBuilder<T>::with_capacity (src/builder/primitive_builder.rs:153:29)
+-- by blocks
+ 1 22.13%         9191742 blocks (428947960 bytes) burrmill::df::duckfns::duck_substr (src/df/duckfns.rs:1916:38)
+        queries by bytes H22 100%
+        called from 100%: <burrmill::df::duckfns::Substr as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 2  7.38%         3063914 blocks (24511312 bytes) burrmill::df::duckfns::duck_substr (src/df/duckfns.rs:1950:37)
+        queries by bytes H22 100%
+        called from 100%: <burrmill::df::duckfns::Substr as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 3  2.30%          954795 blocks (106937040 bytes) <arrow_array::array::primitive_array::PrimitiveArray<T> as arrow_array::array::Array>::slice (src/array/primitive_array.rs:1227:9)
+        queries by bytes H21 26%, H3 21%, H9 12%, H7 11%, H10 6%, H18 4%
+        called from 72%: <alloc::sync::Arc<dyn arrow_array::array::Array> as arrow_array::array::Array>::slice <- arrow_array::record_batch::RecordBatch::slice::{{closure}} <- core::iter::adapters::map::map_fold::{{closure}}
+        called from 16%: <parquet::arrow::array_reader::cached_array_reader::CachedArrayReader as parquet::arrow::array_reader::ArrayReader>::consume_batch <- <parquet::arrow::array_reader::struct_array::StructArrayReader as parquet::arrow::array_reader::ArrayReader>::consume_batch::{{closure}} <- core::iter::adapters::map::map_try_fold::{{closure}}
+ 4  2.09%          869525 blocks (51843990 bytes) parquet::parquet_thrift::read_thrift_vec (parquet-59.3.3/src/parquet_thrift.rs:749:19)
+        queries by bytes H17 11%, H8 7%, H5 6%, H7 6%, H10 6%, H3 6%
+        called from 92%: <parquet::file::page_index::index_reader::ThriftColumnIndex as parquet::parquet_thrift::ReadThrift<R>>::read_thrift <- parquet::file::page_index::index_reader::decode_column_index <- parquet::file::metadata::parser::inner::parse_single_column_index
+        called from 6%: parquet::file::page_index::offset_index::OffsetIndexMetaData::try_from_fast <- parquet::file::page_index::index_reader::decode_offset_index <- parquet::file::metadata::parser::inner::parse_single_offset_index
+ 5  2.05%          851317 blocks (20431608 bytes) arrow_array::array::primitive_array::<impl core::convert::From<arrow_array::array::primitive_array::PrimitiveArray<T>> for arrow_data::data::ArrayData>::from (src/array/primitive_array.rs:1202:22)
+ 6  1.41%          585412 blocks (32783072 bytes) <parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader<T> as parquet::arrow::array_reader::ArrayReader>::consume_batch (arrow/array_reader/primitive_array.rs:172:14)
+ 7  1.41%          585302 blocks (8268421408 bytes) arrow_select::take::take_native (arrow-select-59.3.3/src/take.rs:457:14)
+ 8  1.40%          580368 blocks (34134386776 bytes) parquet::arrow::record_reader::GenericRecordReader<V,CV>::read_one_batch (arrow/record_reader/mod.rs:297:20)
+
+== heap, clickbench: 42 queries, 72415071637 bytes in 9971652 blocks
+-- by bytes
+ 1 15.87%     11495882285 bytes (21284 blocks) parquet::file::serialized_reader::decode_page (src/file/serialized_reader.rs:447:36)
+        queries by bytes C24 26%, C23 16%, C22 8%, C35 7%, C34 7%, C28 7%
+        called from 82%: <parquet::file::serialized_reader::SerializedPageReader<R> as parquet::column::page::PageReader>::get_next_page <- parquet::column::reader::GenericColumnReader<R,D,V>::read_new_page <- parquet::column::reader::GenericColumnReader<R,D,V>::has_next
+        called from 17%: <parquet::file::serialized_reader::SerializedPageReader<R> as parquet::column::page::PageReader>::get_next_page <- parquet::column::reader::GenericColumnReader<R,D,V>::read_new_page <- parquet::column::reader::GenericColumnReader<R,D,V>::skip_records
+ 2 11.78%      8527740416 bytes (127602 blocks) arrow_array::array::primitive_array::PrimitiveArray<T>::try_unary (src/array/primitive_array.rs:995:26)
+        queries by bytes C30 84%, C33 3%, C10 3%, C3 3%, C7 3%, C4 2%
+        called from 92%: arrow_cast::cast::try_numeric_cast <- arrow_cast::cast::cast_numeric_arrays <- arrow_cast::cast::cast_with_options
+        called from 8%: arrow_cast::cast::cast_integer_to_decimal <- arrow_cast::cast::cast_to_decimal <- arrow_cast::cast::cast_with_options
+ 3  8.09%      5855317670 bytes (32958 blocks) arrow_array::builder::generic_bytes_builder::GenericByteBuilder<T>::with_capacity (src/builder/generic_bytes_builder.rs:53:28)
+        queries by bytes C28 21%, C35 17%, C34 17%, C14 7%, C15 5%, C13 5%
+        called from 42%: arrow_cast::cast::cast_view_to_byte <- arrow_cast::cast::cast_with_options <- arrow_cast::cast::cast
+        called from 36%: arrow_array::builder::generic_bytes_dictionary_builder::GenericByteDictionaryBuilder<K,T>::with_capacity <- parquet::arrow::buffer::dictionary_buffer::pack_values_impl <- parquet::arrow::buffer::dictionary_buffer::pack_values
+ 4  4.75%      3441426696 bytes (8129 blocks) object_store::local::read_range (object_store-0.13.2/src/local.rs:983:19)
+        queries by bytes C24 31%, C23 17%, C22 8%, C28 6%, C35 6%, C21 6%
+        called from 100%: <object_store::local::LocalFileSystem as object_store::ObjectStore>::get_ranges::{{closure}}::{{closure}}::{{closure}} <- core::iter::adapters::map::map_try_fold::{{closure}} <- <alloc::vec::into_iter::IntoIter<T,A> as core::iter::traits::iterator::Iterator>::try_fold
+ 5  4.47%      3236929318 bytes (147674 blocks) arrow_array::array::primitive_array::PrimitiveArray<T>::from_value (src/array/primitive_array.rs:827:31)
+ 6  4.02%      2912661904 bytes (63579 blocks) arrow_array::builder::generic_bytes_view_builder::GenericByteViewBuilder<T>::with_capacity (src/builder/generic_bytes_view_builder.rs:103:27)
+ 7  3.91%      2831286272 bytes (62971 blocks) parquet::arrow::record_reader::GenericRecordReader<V,CV>::read_one_batch (arrow/record_reader/mod.rs:297:20)
+ 8  3.64%      2635202560 bytes (20105 blocks) <parquet::arrow::buffer::view_buffer::ViewBuffer as parquet::arrow::record_reader::buffer::ValuesBuffer>::reserve_exact (arrow/buffer/view_buffer.rs:80:20)
+-- by blocks
+ 1 14.77%         1472689 blocks (26079823 bytes) <datafusion_common::table_reference::TableReference as core::fmt::Display>::fmt (datafusion-common-55.3.0/src/table_reference.rs:0:0)
+        queries by bytes C24 4%, C30 2%, C40 2%, C31 2%, C32 2%, C19 2%
+        called from 100%: <core::fmt::rt::Argument>::fmt <- core::fmt::write <- <&mut alloc::string::String as core::fmt::Write::write_fmt::SpecWriteFmt>::spec_write_fmt
+        called from 0%: <T as alloc::string::SpecToString>::spec_to_string <- <T as alloc::string::ToString>::to_string <- datafusion_sql::relation::<impl datafusion_sql::planner::SqlToRel<S>>::create_default_relation
+ 2  5.39%          537902 blocks (10871231 bytes) <datafusion_common::column::Column as core::fmt::Display>::fmt (datafusion-common-55.3.0/src/column.rs:375:9)
+        queries by bytes C30 6%, C24 4%, C36 2%, C40 2%, C31 2%, C10 2%
+        called from 100%: <core::fmt::rt::Argument>::fmt <- core::fmt::write <- <core::fmt::Formatter>::write_fmt
+ 3  2.20%          219744 blocks (6040512 bytes) <parquet::data_type::ByteArray as core::convert::From<&[u8]>>::from (parquet-59.3.3/src/data_type.rs:279:11)
+        queries by bytes C28 3%, C37 3%, C38 3%, C22 3%, C8 3%, C5 3%
+        called from 100%: core::ops::function::FnOnce::call_once <- core::option::Option<T>::map <- parquet::file::metadata::thrift::convert_stats
+ 4  1.87%          186260 blocks (2512307 bytes) <arrow_schema::field::Field as core::clone::Clone>::clone (arrow-schema-59.3.3/src/field.rs:50:5)
+        queries by bytes C30 67%, C24 5%, C7 3%, C27 2%, C26 2%, C25 1%
+        called from 67%: <datafusion_physical_expr::expressions::column::Column as datafusion_physical_expr_common::physical_expr::PhysicalExpr>::return_field <- <datafusion_physical_expr::scalar_function::ScalarFunctionExpr as datafusion_physical_expr_common::physical_expr::PhysicalExpr>::evaluate::{{closure}} <- core::iter::adapters::map::map_try_fold::{{closure}}
+        called from 10%: datafusion_pruning::pruning_predicate::RequiredColumns::schema::{{closure}} <- core::iter::adapters::map::map_fold::{{closure}} <- <core::slice::iter::Iter<T> as core::iter::traits::iterator::Iterator>::fold
+ 5  1.84%          183753 blocks (12210880 bytes) datafusion_physical_expr_common::utils::evaluate_expressions_to_arrays_with_metrics (datafusion-physical-expr-common-55.3.0/src/utils.rs:425:10)
+ 6  1.52%          151175 blocks (16931600 bytes) <arrow_array::array::primitive_array::PrimitiveArray<T> as arrow_array::array::Array>::slice (src/array/primitive_array.rs:1227:9)
+ 7  1.48%          147674 blocks (3236929318 bytes) arrow_array::array::primitive_array::PrimitiveArray<T>::from_value (src/array/primitive_array.rs:827:31)
+ 8  1.48%          147674 blocks (8269744 bytes) arrow_array::array::primitive_array::PrimitiveArray<T>::from_value (src/array/primitive_array.rs:828:27)
+
+== heap, both: 64 queries, 257667736777 bytes in 51500082 blocks
+-- by bytes
+ 1 14.35%     36965673048 bytes (643339 blocks) parquet::arrow::record_reader::GenericRecordReader<V,CV>::read_one_batch (arrow/record_reader/mod.rs:297:20)
+        queries by bytes H9 10%, H21 7%, H5 7%, H1 6%, H3 6%, H20 5%
+        called from 100%: parquet::arrow::record_reader::GenericRecordReader<V,CV>::read_records <- parquet::arrow::array_reader::read_records <- <parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader<T> as parquet::arrow::array_reader::ArrayReader>::read_records
+ 2 14.11%     36359525329 bytes (360826 blocks) parquet::file::serialized_reader::decode_page (src/file/serialized_reader.rs:447:36)
+        queries by bytes C24 8%, H9 6%, H8 6%, H17 5%, C23 5%, H7 5%
+        called from 85%: <parquet::file::serialized_reader::SerializedPageReader<R> as parquet::column::page::PageReader>::get_next_page <- parquet::column::reader::GenericColumnReader<R,D,V>::read_new_page <- parquet::column::reader::GenericColumnReader<R,D,V>::has_next
+        called from 7%: <parquet::file::serialized_reader::SerializedPageReader<R> as parquet::column::page::PageReader>::get_next_page <- parquet::column::reader::GenericColumnReader<R,D,V>::read_new_page <- parquet::column::reader::GenericColumnReader<R,D,V>::skip_records
+ 3  9.27%     23877312910 bytes (210620 blocks) arrow_array::array::primitive_array::PrimitiveArray<T>::unary (src/array/primitive_array.rs:920:37)
+        queries by bytes H1 16%, H9 13%, H6 12%, H10 8%, H15 8%, H3 8%
+        called from 98%: parquet::arrow::array_reader::primitive_array::coerce_i64 <- parquet::arrow::array_reader::primitive_array::coerce_array <- <parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader<T> as parquet::arrow::array_reader::ArrayReader>::consume_batch
+        called from 2%: parquet::arrow::array_reader::primitive_array::coerce_i32 <- parquet::arrow::array_reader::primitive_array::coerce_array <- <parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader<T> as parquet::arrow::array_reader::ArrayReader>::consume_batch
+ 4  6.18%     15935337784 bytes (54300 blocks) parquet::encodings::decoding::DictDecoder<T>::set_dict (src/encodings/decoding.rs:374:25)
+        queries by bytes H9 10%, H8 10%, H17 9%, H7 7%, H5 7%, H21 6%
+        called from 85%: <parquet::column::reader::decoder::ColumnValueDecoderImpl<T> as parquet::column::reader::decoder::ColumnValueDecoder>::set_dict <- parquet::column::reader::GenericColumnReader<R,D,V>::read_new_page <- parquet::column::reader::GenericColumnReader<R,D,V>::has_next
+        called from 15%: <parquet::column::reader::decoder::ColumnValueDecoderImpl<T> as parquet::column::reader::decoder::ColumnValueDecoder>::set_dict <- parquet::column::reader::GenericColumnReader<R,D,V>::read_dictionary_page <- parquet::column::reader::GenericColumnReader<R,D,V>::skip_records
+ 5  5.30%     13649024182 bytes (46001 blocks) object_store::local::read_range (object_store-0.13.2/src/local.rs:983:19)
+ 6  3.52%      9065020580 bytes (613804 blocks) arrow_select::take::take_native (arrow-select-59.3.3/src/take.rs:457:14)
+ 7  3.52%      9062563840 bytes (117378 blocks) arrow_select::coalesce::primitive::InProgressPrimitiveArray<T>::ensure_capacity (src/coalesce/primitive.rs:60:26)
+ 8  3.35%      8637068672 bytes (129586 blocks) arrow_array::array::primitive_array::PrimitiveArray<T>::try_unary (src/array/primitive_array.rs:995:26)
+-- by blocks
+ 1 17.85%         9191742 blocks (428947960 bytes) burrmill::df::duckfns::duck_substr (src/df/duckfns.rs:1916:38)
+        queries by bytes H22 100%
+        called from 100%: <burrmill::df::duckfns::Substr as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 2  5.95%         3063914 blocks (24511312 bytes) burrmill::df::duckfns::duck_substr (src/df/duckfns.rs:1950:37)
+        queries by bytes H22 100%
+        called from 100%: <burrmill::df::duckfns::Substr as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 3  2.89%         1489222 blocks (26346604 bytes) <datafusion_common::table_reference::TableReference as core::fmt::Display>::fmt (datafusion-common-55.3.0/src/table_reference.rs:0:0)
+        queries by bytes C24 3%, C30 2%, C40 2%, C31 2%, C32 2%, C19 2%
+        called from 100%: <core::fmt::rt::Argument>::fmt <- core::fmt::write <- <&mut alloc::string::String as core::fmt::Write::write_fmt::SpecWriteFmt>::spec_write_fmt
+        called from 0%: <T as alloc::string::SpecToString>::spec_to_string <- <T as alloc::string::ToString>::to_string <- datafusion_sql::relation::<impl datafusion_sql::planner::SqlToRel<S>>::create_default_relation
+ 4  2.15%         1105970 blocks (123868640 bytes) <arrow_array::array::primitive_array::PrimitiveArray<T> as arrow_array::array::Array>::slice (src/array/primitive_array.rs:1227:9)
+        queries by bytes H21 22%, H3 18%, H9 11%, H7 10%, C33 5%, H10 5%
+        called from 75%: <alloc::sync::Arc<dyn arrow_array::array::Array> as arrow_array::array::Array>::slice <- arrow_array::record_batch::RecordBatch::slice::{{closure}} <- core::iter::adapters::map::map_fold::{{closure}}
+        called from 14%: <parquet::arrow::array_reader::cached_array_reader::CachedArrayReader as parquet::arrow::array_reader::ArrayReader>::consume_batch <- <parquet::arrow::array_reader::struct_array::StructArrayReader as parquet::arrow::array_reader::ArrayReader>::consume_batch::{{closure}} <- core::iter::adapters::map::map_try_fold::{{closure}}
+ 5  1.92%          988956 blocks (23734944 bytes) arrow_array::array::primitive_array::<impl core::convert::From<arrow_array::array::primitive_array::PrimitiveArray<T>> for arrow_data::data::ArrayData>::from (src/array/primitive_array.rs:1202:22)
+ 6  1.69%          869717 blocks (52830966 bytes) parquet::parquet_thrift::read_thrift_vec (parquet-59.3.3/src/parquet_thrift.rs:749:19)
+ 7  1.27%          652706 blocks (36551536 bytes) <parquet::arrow::array_reader::primitive_array::PrimitiveArrayReader<T> as parquet::arrow::array_reader::ArrayReader>::consume_batch (arrow/array_reader/primitive_array.rs:172:14)
+ 8  1.25%          643339 blocks (36965673048 bytes) parquet::arrow::record_reader::GenericRecordReader<V,CV>::read_one_batch (arrow/record_reader/mod.rs:297:20)

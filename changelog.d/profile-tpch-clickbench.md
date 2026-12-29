@@ -1,0 +1,1 @@
+- A measured CPU and heap profile of the CLI on TPC-H SF10 and ClickBench, with the scripts to repeat it, is in `docs/bench/profile-2026-12-23.md` (#665).

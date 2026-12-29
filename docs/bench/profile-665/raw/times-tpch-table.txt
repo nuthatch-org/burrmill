@@ -1,0 +1,2 @@
+tpch       time   22 queries, failed []: wall 11.8 s, user 55.7 s, sys 12.8 s, load 5.8-6.8
+tpch       duckdb 22 queries, failed []: wall 8.2 s, user 44.8 s, sys 10.7 s, load 6.8-6.9

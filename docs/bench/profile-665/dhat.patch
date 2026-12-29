@@ -1,0 +1,29 @@
+Heap-profiling build of the CLI for docs/bench/profile-665. Apply, build, reverse; never commit.
+
+--- a/crates/burrmill-cli/Cargo.toml
++++ b/crates/burrmill-cli/Cargo.toml
+@@ -15,6 +15,7 @@
+
+ [dependencies]
+ burrmill = { path = "../burrmill", features = ["datafusion"] }
++dhat = "=0.3.3"
+ arrow = { workspace = true, features = ["csv", "json", "ipc"] }
+ parquet.workspace = true
+ rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
+--- a/crates/burrmill-cli/src/main.rs
++++ b/crates/burrmill-cli/src/main.rs
+@@ -534,7 +534,14 @@
+     }
+ }
+
++#[global_allocator]
++static ALLOC: dhat::Alloc = dhat::Alloc;
++
+ fn main() -> ExitCode {
++    let _profiler = dhat::Profiler::builder()
++        .file_name(std::env::var("DHAT_OUT").unwrap_or_else(|_| "dhat-heap.json".into()))
++        .trim_backtraces(Some(48))
++        .build();
+     let argv: Vec<String> = std::env::args().skip(1).collect();
+     if argv.iter().any(|x| x == "--version" || x == "-V") {
+         println!("{}", burrmill::engine_version());

@@ -1,0 +1,84 @@
+
+== heap, tpch: 0 queries, 0 bytes in 0 blocks
+-- by bytes
+-- by blocks
+
+== heap, clickbench: 1 queries, 70167398 bytes in 478382 blocks
+-- by bytes
+ 1 17.12%        12014350 bytes (117 blocks) arrow_array::builder::generic_bytes_builder::GenericByteBuilder<T>::with_capacity (src/builder/generic_bytes_builder.rs:53:28)
+        queries by bytes C29 100%
+        called from 71%: arrow_cast::cast::cast_view_to_byte <- arrow_cast::cast::cast_with_options <- arrow_cast::cast::cast
+        called from 29%: arrow_array::builder::generic_bytes_builder::GenericByteBuilder<T>::new <- <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args
+ 2 11.81%         8283637 bytes (96947 blocks) <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args (src/df/duckfns.rs:1398:27)
+        queries by bytes C29 100%
+        called from 100%: datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args
+ 3  7.15%         5017936 bytes (21 blocks) datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesState::update_batch (src/min_max/min_max_bytes.rs:448:29)
+        queries by bytes C29 100%
+        called from 99%: <datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesAccumulator as datafusion_expr_common::groups_accumulator::GroupsAccumulator>::update_batch <- burrmill::df::fusedpartial::FusedStream::add <- burrmill::df::fusedpartial::FusedStream::consume
+        called from 1%: <datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesAccumulator as datafusion_expr_common::groups_accumulator::GroupsAccumulator>::update_batch <- <datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesAccumulator as datafusion_expr_common::groups_accumulator::GroupsAccumulator>::merge_batch <- datafusion_physical_plan::aggregates::aggregate_hash_table::common::HashAggregateAccumulator::merge_batch
+ 4  6.38%         4478160 bytes (150 blocks) arrow_array::builder::generic_bytes_view_builder::GenericByteViewBuilder<T>::with_capacity (src/builder/generic_bytes_view_builder.rs:103:27)
+        queries by bytes C29 100%
+        called from 71%: arrow_cast::cast::dictionary::view_from_dict_values <- arrow_cast::cast::dictionary::dictionary_cast <- arrow_cast::cast::cast_with_options
+        called from 14%: arrow_array::builder::generic_bytes_view_builder::GenericByteViewBuilder<T>::new <- parquet::arrow::arrow_reader::statistics::max_statistics <- parquet::arrow::arrow_reader::statistics::StatisticsConverter::row_group_maxes
+ 5  5.93%         4160000 bytes (13 blocks) regex_automata::nfa::thompson::map::Utf8BoundedMap::clear (nfa/thompson/map.rs:130:24)
+ 6  4.70%         3300096 bytes (27 blocks) arrow_array::array::byte_array::GenericByteArray<T>::new_repeated (src/array/byte_array.rs:203:28)
+ 7  4.56%         3200416 bytes (100013 blocks) regex_automata::util::captures::Captures::all (src/util/captures.rs:217:50)
+ 8  4.08%         2860160 bytes (89380 blocks) <regex_automata::util::captures::Captures as core::clone::Clone>::clone (src/util/captures.rs:172:5)
+-- by blocks
+ 1 20.91%          100013 blocks (3200416 bytes) regex_automata::util::captures::Captures::all (src/util/captures.rs:217:50)
+        queries by bytes C29 100%
+        called from 100%: regex_automata::meta::regex::Regex::create_captures <- regex_automata::meta::regex::Regex::captures_iter <- regex::regex::string::Regex::captures_iter
+        called from 0%: <regex_automata::meta::strategy::Core as regex_automata::meta::strategy::Strategy>::create_cache <- <alloc::boxed::Box<F,A> as core::ops::function::Fn<Args>>::call <- regex_automata::util::pool::inner::Pool<T,F>::get_slow
+ 2 20.27%           96947 blocks (8283637 bytes) <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args (src/df/duckfns.rs:1398:27)
+        queries by bytes C29 100%
+        called from 100%: datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args
+ 3 18.68%           89380 blocks (1245522 bytes) burrmill::df::duckfns::rewrite (src/df/duckfns.rs:1310:21)
+        queries by bytes C29 100%
+        called from 100%: <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 4 18.68%           89380 blocks (2860160 bytes) <regex_automata::util::captures::Captures as core::clone::Clone>::clone (src/util/captures.rs:172:5)
+        queries by bytes C29 100%
+        called from 100%: <regex_automata::meta::regex::CapturesMatches as core::iter::traits::iterator::Iterator>::next <- <regex::regex::string::CaptureMatches as core::iter::traits::iterator::Iterator>::next <- <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 5  7.22%           34544 blocks (614000 bytes) <datafusion_common::table_reference::TableReference as core::fmt::Display>::fmt (datafusion-common-55.3.0/src/table_reference.rs:0:0)
+ 6  2.61%           12492 blocks (254890 bytes) <datafusion_common::column::Column as core::fmt::Display>::fmt (datafusion-common-55.3.0/src/column.rs:375:9)
+ 7  0.58%            2761 blocks (557392 bytes) datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesState::set_value (src/min_max/min_max_bytes.rs:412:37)
+ 8  0.46%            2196 blocks (24934 bytes) arrow_schema::field::Field::new (arrow-schema-59.3.3/src/field.rs:195:24)
+
+== heap, both: 1 queries, 70167398 bytes in 478382 blocks
+-- by bytes
+ 1 17.12%        12014350 bytes (117 blocks) arrow_array::builder::generic_bytes_builder::GenericByteBuilder<T>::with_capacity (src/builder/generic_bytes_builder.rs:53:28)
+        queries by bytes C29 100%
+        called from 71%: arrow_cast::cast::cast_view_to_byte <- arrow_cast::cast::cast_with_options <- arrow_cast::cast::cast
+        called from 29%: arrow_array::builder::generic_bytes_builder::GenericByteBuilder<T>::new <- <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args
+ 2 11.81%         8283637 bytes (96947 blocks) <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args (src/df/duckfns.rs:1398:27)
+        queries by bytes C29 100%
+        called from 100%: datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args
+ 3  7.15%         5017936 bytes (21 blocks) datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesState::update_batch (src/min_max/min_max_bytes.rs:448:29)
+        queries by bytes C29 100%
+        called from 99%: <datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesAccumulator as datafusion_expr_common::groups_accumulator::GroupsAccumulator>::update_batch <- burrmill::df::fusedpartial::FusedStream::add <- burrmill::df::fusedpartial::FusedStream::consume
+        called from 1%: <datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesAccumulator as datafusion_expr_common::groups_accumulator::GroupsAccumulator>::update_batch <- <datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesAccumulator as datafusion_expr_common::groups_accumulator::GroupsAccumulator>::merge_batch <- datafusion_physical_plan::aggregates::aggregate_hash_table::common::HashAggregateAccumulator::merge_batch
+ 4  6.38%         4478160 bytes (150 blocks) arrow_array::builder::generic_bytes_view_builder::GenericByteViewBuilder<T>::with_capacity (src/builder/generic_bytes_view_builder.rs:103:27)
+        queries by bytes C29 100%
+        called from 71%: arrow_cast::cast::dictionary::view_from_dict_values <- arrow_cast::cast::dictionary::dictionary_cast <- arrow_cast::cast::cast_with_options
+        called from 14%: arrow_array::builder::generic_bytes_view_builder::GenericByteViewBuilder<T>::new <- parquet::arrow::arrow_reader::statistics::max_statistics <- parquet::arrow::arrow_reader::statistics::StatisticsConverter::row_group_maxes
+ 5  5.93%         4160000 bytes (13 blocks) regex_automata::nfa::thompson::map::Utf8BoundedMap::clear (nfa/thompson/map.rs:130:24)
+ 6  4.70%         3300096 bytes (27 blocks) arrow_array::array::byte_array::GenericByteArray<T>::new_repeated (src/array/byte_array.rs:203:28)
+ 7  4.56%         3200416 bytes (100013 blocks) regex_automata::util::captures::Captures::all (src/util/captures.rs:217:50)
+ 8  4.08%         2860160 bytes (89380 blocks) <regex_automata::util::captures::Captures as core::clone::Clone>::clone (src/util/captures.rs:172:5)
+-- by blocks
+ 1 20.91%          100013 blocks (3200416 bytes) regex_automata::util::captures::Captures::all (src/util/captures.rs:217:50)
+        queries by bytes C29 100%
+        called from 100%: regex_automata::meta::regex::Regex::create_captures <- regex_automata::meta::regex::Regex::captures_iter <- regex::regex::string::Regex::captures_iter
+        called from 0%: <regex_automata::meta::strategy::Core as regex_automata::meta::strategy::Strategy>::create_cache <- <alloc::boxed::Box<F,A> as core::ops::function::Fn<Args>>::call <- regex_automata::util::pool::inner::Pool<T,F>::get_slow
+ 2 20.27%           96947 blocks (8283637 bytes) <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args (src/df/duckfns.rs:1398:27)
+        queries by bytes C29 100%
+        called from 100%: datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args
+ 3 18.68%           89380 blocks (1245522 bytes) burrmill::df::duckfns::rewrite (src/df/duckfns.rs:1310:21)
+        queries by bytes C29 100%
+        called from 100%: <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args <- datafusion_expr::udf::ScalarUDF::invoke_with_args <- <burrmill::df::bound::Bounded as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 4 18.68%           89380 blocks (2860160 bytes) <regex_automata::util::captures::Captures as core::clone::Clone>::clone (src/util/captures.rs:172:5)
+        queries by bytes C29 100%
+        called from 100%: <regex_automata::meta::regex::CapturesMatches as core::iter::traits::iterator::Iterator>::next <- <regex::regex::string::CaptureMatches as core::iter::traits::iterator::Iterator>::next <- <burrmill::df::duckfns::RegexpReplace as datafusion_expr::udf::ScalarUDFImpl>::invoke_with_args
+ 5  7.22%           34544 blocks (614000 bytes) <datafusion_common::table_reference::TableReference as core::fmt::Display>::fmt (datafusion-common-55.3.0/src/table_reference.rs:0:0)
+ 6  2.61%           12492 blocks (254890 bytes) <datafusion_common::column::Column as core::fmt::Display>::fmt (datafusion-common-55.3.0/src/column.rs:375:9)
+ 7  0.58%            2761 blocks (557392 bytes) datafusion_functions_aggregate::min_max::min_max_bytes::MinMaxBytesState::set_value (src/min_max/min_max_bytes.rs:412:37)
+ 8  0.46%            2196 blocks (24934 bytes) arrow_schema::field::Field::new (arrow-schema-59.3.3/src/field.rs:195:24)
