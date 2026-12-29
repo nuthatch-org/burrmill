@@ -1,5 +1,5 @@
-//! DuckDB as a CLI process rather than the bundled library, for `tpch` and `csv-ingest` when
-//! `DUCKDB=<path to the duckdb CLI>` is set (#414): the bundled crate is pinned to the 1.5 line,
+//! DuckDB as a CLI process rather than the bundled library, for `tpch`, `csv-ingest`, `nuthatch`,
+//! `df-fold`, `engine-views` and `engine-sql` when `DUCKDB=<path to the duckdb CLI>` is set (#414): the bundled crate is pinned to the 1.5 line,
 //! and the comparison has to be against the current release. Answers come back through a Parquet
 //! file the CLI writes, read with this workspace's Arrow and encoded as Burrmill's rows are; times
 //! are what the CLI's `.timer` reports for each statement, as datafusion-cli's are.
@@ -85,7 +85,7 @@ pub(crate) fn best(
     let mut script = format!("{setup}\n.mode trash\n.timer on\n");
     for _ in 0..runs.max(1) {
         for s in statements {
-            script += &format!("{};\n", s.replace('\n', " "));
+            script += &format!("{};\n", one_line(s));
         }
     }
     let (out, rss) = session(bin, &script)?;
@@ -105,7 +105,7 @@ pub(crate) fn best(
 /// the order DuckDB gave them. DuckDB writes a `HUGEINT` to Parquet as a `DOUBLE`, so each such
 /// column is cast first to `DECIMAL(38,0)`, which is what Burrmill's `HUGEINT` is.
 pub(crate) fn rows(bin: &str, setup: &str, sql: &str) -> Result<Vec<String>, String> {
-    let sql = sql.replace('\n', " ");
+    let sql = one_line(sql);
     let (described, _) = session(
         bin,
         &format!("{setup}\n.mode list\n.separator \"\\t\"\n.headers off\nDESCRIBE ({sql});\n"),
@@ -153,20 +153,85 @@ fn read_rows(file: &Path) -> anyhow::Result<Vec<String>> {
 /// One fresh CLI process running `setup` and then `sql` once with its rows discarded: the wall time
 /// from spawn to exit, process start and the statement's own time together (a cold start).
 pub(crate) fn wall(bin: &str, setup: &str, sql: &str) -> Result<Duration, String> {
-    let script = format!("{setup}\n.mode trash\n{};\n", sql.replace('\n', " "));
+    let script = format!("{setup}\n.mode trash\n{};\n", one_line(sql));
     session_timed(bin, &script).map(|(_, _, wall)| wall)
 }
 
 /// One fresh CLI process running `sql` twice with its rows discarded, and the seconds `.timer`
 /// gave the second: the statement alone, with the process and what it reads already warm.
 pub(crate) fn second_run(bin: &str, setup: &str, sql: &str) -> Result<Duration, String> {
-    let sql = sql.replace('\n', " ");
+    let sql = one_line(sql);
     let script = format!("{setup}\n.mode trash\n{sql};\n.timer on\n{sql};\n");
     let (out, _) = session(bin, &script)?;
     match timings(&out).as_slice() {
         [t] => Ok(Duration::from_secs_f64(*t)),
         other => Err(format!("{} timings, expected 1", other.len())),
     }
+}
+
+/// The median of `runs` timed runs of `sql` after one untimed run, in one session, rows discarded,
+/// and the session's peak RSS in MiB.
+pub(crate) fn median(
+    bin: &str,
+    setup: &str,
+    sql: &str,
+    runs: usize,
+) -> Result<(Duration, u64), String> {
+    let sql = one_line(sql);
+    let runs = runs.max(1);
+    let mut script = format!("{setup}\n.mode trash\n{sql};\n.timer on\n");
+    for _ in 0..runs {
+        script += &format!("{sql};\n");
+    }
+    let (out, rss) = session(bin, &script)?;
+    let mut secs = timings(&out);
+    if secs.len() != runs {
+        return Err(format!("{} timings, expected {runs}", secs.len()));
+    }
+    secs.sort_by(f64::total_cmp);
+    Ok((Duration::from_secs_f64(secs[runs / 2]), rss))
+}
+
+/// Runs `script`, discarding its output: does DuckDB accept it?
+pub(crate) fn exec(bin: &str, script: &str) -> Result<(), String> {
+    session(bin, script).map(|_| ())
+}
+
+/// `sql` on one line, which is what the CLI times. Comments are dropped, since a `--` comment would
+/// swallow the rest of the line once the newlines are gone; quoted text is kept as written, except
+/// that a newline inside it becomes a space.
+pub(crate) fn one_line(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    let mut quote = None;
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '-') if chars.peek() == Some(&'-') => {
+                while chars.next_if(|&c| c != '\n').is_some() {}
+            }
+            (None, '/') if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut last = ' ';
+                for c in chars.by_ref() {
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+                out.push(' ');
+            }
+            _ => {
+                match quote {
+                    None if c == '\'' || c == '"' => quote = Some(c),
+                    Some(q) if c == q => quote = None,
+                    _ => {}
+                }
+                out.push(if c == '\n' { ' ' } else { c });
+            }
+        }
+    }
+    // The caller ends the statement itself, or puts it in parentheses.
+    out.trim().trim_end_matches(';').trim_end().to_string()
 }
 
 /// The release this harness compares against, and nothing else.
@@ -180,4 +245,29 @@ pub(crate) fn pinned_version(bin: &str) -> anyhow::Result<String> {
         "refusing {bin}: it reports {line:?}, and this benchmark runs only DuckDB {PINNED}"
     );
     Ok(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_line_drops_comments_and_keeps_quoted_text() {
+        assert_eq!(
+            one_line(
+                "SELECT 1, -- one\n  '--not /* a */ comment' /* two\nlines */ FROM \"a--b\"\n"
+            ),
+            "SELECT 1,    '--not /* a */ comment'   FROM \"a--b\""
+        );
+        assert_eq!(one_line("SELECT 'it''s' -- x"), "SELECT 'it''s'");
+        assert_eq!(one_line("SELECT 4-2, 4/2"), "SELECT 4-2, 4/2");
+        assert_eq!(one_line("SELECT ';'; -- after"), "SELECT ';'");
+    }
+
+    #[test]
+    fn timings_are_read_in_order() {
+        let out =
+            "Run Time (s): real 0.012 user 0.01 sys 0.0\nRun Time (s): real 1.500 user 1 sys 0\n";
+        assert_eq!(timings(out), [0.012, 1.5]);
+    }
 }

@@ -439,6 +439,10 @@ async fn df_fold() -> anyhow::Result<()> {
     let mut all = Vec::new();
     let mut rows = 0usize;
     let mut digest = None;
+    let duck_cli = std::env::var("DUCKDB").ok().filter(|_| mode == "duck");
+    if let Some(bin) = duck_cli {
+        return df_fold_cli(&bin, &dir, &sql, repeats);
+    }
     if mode == "duck" {
         // The incumbent, embedded as nuthatch embeds it, same thread budget, batches consumed and
         // dropped as they arrive: the like-for-like of `STREAM=1`.
@@ -540,6 +544,50 @@ async fn df_fold() -> anyhow::Result<()> {
         all[all.len() / 2],
         rss_mb(),
         digest.map_or("-".into(), |d: u64| format!("{d:016x}"))
+    );
+    Ok(())
+}
+
+/// `df-fold`'s `MODE=duck` with `DUCKDB=<cli>`: the pinned release folds in its own process, rows
+/// discarded as they arrive, and the RSS is that process's, from `wait4`. Compare it with
+/// `examples/hosted_fold`, a process that is just as much Burrmill alone.
+fn df_fold_cli(bin: &str, dir: &str, sql: &str, repeats: usize) -> anyhow::Result<()> {
+    let version = duckcli::pinned_version(bin)?;
+    let setup = format!(
+        "SET threads TO {};\nCREATE VIEW t AS SELECT * FROM read_parquet('{dir}/*.parquet');",
+        burrmill::Limits::default().max_threads
+    );
+    let duck_sql = sql.replace("DECIMAL(38,0)", "HUGEINT");
+    // One fold a process unless `REPEATS` says, as for the other modes, so the peak is one fold's.
+    // Measured before anything else: a child inherits this process's peak as the floor of its own,
+    // so the parity run below must not come first.
+    let fold = duckcli::best(bin, &setup, &[duck_sql.as_str()], repeats);
+    let (best, rss) = fold.map_err(anyhow::Error::msg)?;
+    let rows = duckcli::rows(bin, &setup, &duck_sql).map_err(anyhow::Error::msg)?;
+    let parity = if env_flag("PARITY") {
+        // The engine owns a runtime, and this function is already inside one.
+        let ours = std::thread::scope(|s| {
+            s.spawn(|| -> anyhow::Result<_> {
+                let engine = burrmill::Engine::open_segments(Path::new(dir))?;
+                fuzz::burrmill_rows(&engine, sql).map_err(anyhow::Error::msg)
+            })
+            .join()
+            .expect("df-fold thread")
+        })?;
+        anyhow::ensure!(
+            ours == rows,
+            "PARITY FAILED: {} rows from DuckDB, {} from Burrmill",
+            rows.len(),
+            ours.len()
+        );
+        "same"
+    } else {
+        "-"
+    };
+    println!(
+        "DFFOLD\tmode=duck\tversion={version}\tgroups={}\tbest_ms={}\tpeak_rss_mb={rss}\tparity={parity}",
+        rows.len(),
+        best.as_millis()
     );
     Ok(())
 }

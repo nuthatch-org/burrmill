@@ -206,9 +206,11 @@ directories as columns, pruned by statistics and partition values as segments ar
 2.0.1, the current release, on the same machine and at the same thread counts as before
 ([docs/bench/tpch.md](docs/bench/tpch.md), [docs/bench/csv-ingest.md](docs/bench/csv-ingest.md)):
 at 8 threads Burrmill takes 1.74x (Q14) to 5.26x (Q17) DuckDB 2.0.1's time on TPC-H at SF10, and
-2.0x to 2.5x on the CSV. The nest figures below are against DuckDB 1.5.4, the version nuthatch
-carried, and are not re-measured: nuthatch no longer has DuckDB, and the nest harnesses run the
-bench's bundled 1.5.4. Sirius is DuckDB 2.0.1's extension that runs supported queries on NVIDIA
+2.0x to 2.5x on the CSV. The memory gate and the binary sizes below were re-measured against 2.0.1
+on 2026-12-24. The nest and production figures, and the build times, are against DuckDB 1.5.4, the
+version nuthatch carried, and are not re-measured: the production ones went through nuthatch's
+`/sql`, which no longer has DuckDB, and the nests the in-process ones ran over were not at hand
+(`engine-views` and `engine-sql` now take `DUCKDB=<cli>` for when they are). Sirius is DuckDB 2.0.1's extension that runs supported queries on NVIDIA
 GPUs, on Linux with CUDA 12.8 or newer only. Burrmill's comparison is CPU against CPU, on hardware
 a laptop has, and no Sirius numbers were measured: this machine's GPU, an RTX 2000 Ada laptop
 part, has a driver for CUDA 12.4.
@@ -270,9 +272,13 @@ The confidence comes from running both engines on the same statements, not from 
   `reach-parity` 38/46 identical and 8 stricter, `rewrite-parity <nest> <views-dir>` for a rewritten
   view against its original.
 - **The memory gate**: `examples/hosted_fold`, the fold in a binary shaped like nuthatch after the
-  swap, **241 to 245 MB peak RSS at 989,690 groups** against the 256 MB gate, DuckDB 1.5.4 at 572
-  to 598 MB on the same fold (`docs/bench/memory-gate-thinkpad-2026-09-25.txt`). The bench binary reads 20 MB
-  higher because it links DuckDB and the umbrella crate as oracles, and their code pages count.
+  swap, **253 to 269 MB peak RSS at 989,690 groups** on 2026-12-24, DuckDB 2.0.1's CLI at 581 to
+  1,027 MB on the same fold over ten runs, eight of them near 800 MB or more
+  (`docs/bench/memory-gate-duckdb-2.0.1-2026-12-24.txt`). **The 256 MB gate is not met on that
+  run**: four of five folds were over it, where on 2026-09-25 they read 241 to 245
+  (`docs/bench/memory-gate-thinkpad-2026-09-25.txt`); the cause has not been looked for. The bench
+  binary reads higher than the example because it links DuckDB and the umbrella crate as oracles,
+  and their code pages count.
 - **The generated fold corpus** (`burrmill-bench gen`, `tests/generated_folds.rs`) and the `.slt`
   files, which run against Burrmill in `cargo test` and against DuckDB with `burrmill-bench slt`.
 
@@ -281,9 +287,11 @@ The confidence comes from running both engines on the same statements, not from 
 Said plainly, because a README that implies otherwise is the thing this project is against.
 
 - **The binary is bigger and the build is not faster.** On a nuthatch-shaped consumer, same machine,
-  32 jobs (`docs/research/replacing-duckdb/probes/footprint6/results/burrmill.txt`): querying test
-  binary 495 MB against DuckDB 1.5.4's 162, release binary 112 MB against 41, `target/` 4.76 GB against
-  3.27, clean test build 84 s against 77, incremental 1.8 s against 1.1. DuckDB is one C++ archive compiled once; DataFusion is
+  measured 2026-12-24 (`docs/research/replacing-duckdb/probes/footprint6/results/`): querying test
+  binary 564 MB against DuckDB 2.0.1's 252, release binary 130 MB against 54, `target/` 4.73 GB
+  against 4.69. Build times were not comparable on that run (a loaded machine); the last comparable
+  ones, against DuckDB 1.5.4 at 32 jobs in September, were a clean test build of 84 s against 77 and
+  an incremental one of 1.8 s against 1.1. DuckDB is one C++ archive compiled once; DataFusion is
   dozens of crates whose generic operators are instantiated per type into every test binary. The
   footprint is accepted; the build time is [burrmill#7](https://github.com/nuthatch-org/burrmill/issues/7).
 - **Small queries.** An eight-row view runs eighteen DataFusion operators. `lodestar_disputes` is

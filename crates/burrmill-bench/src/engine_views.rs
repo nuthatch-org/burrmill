@@ -1,5 +1,6 @@
 //! `engine-views <nest>` (gate 1): every authored view of a real nest through `burrmill::Engine`
-//! against DuckDB set up as nuthatch sets it up, and the nest's pinned checks.
+//! against DuckDB set up as nuthatch sets it up, and the nest's pinned checks. `DUCKDB=<path to the
+//! duckdb CLI>` runs DuckDB as that CLI, for this and `engine-sql` (#414).
 //!
 //! DuckDB's base layer is nuthatch's: `read_parquet([...], union_by_name=true)` per table, `_dec`
 //! as `TRY_CAST(... AS DECIMAL(38,0))` and `_overflow` beside it, then the views in file order.
@@ -14,10 +15,16 @@ use crate::df_views::{load_nest, Nest};
 
 pub(crate) fn duck(nest: &Nest) -> anyhow::Result<duckdb::Connection> {
     let conn = duckdb::Connection::open_in_memory()?;
-    conn.execute_batch(&format!(
-        "SET threads TO {};",
+    conn.execute_batch(&base_layer(nest))?;
+    Ok(conn)
+}
+
+/// The statements [`duck`] runs, for the bundled library or a CLI's script.
+fn base_layer(nest: &Nest) -> String {
+    let mut sql = format!(
+        "SET threads TO {};\n",
         burrmill::Limits::default().max_threads
-    ))?;
+    );
     for t in &nest.tables {
         let derived: String = t
             .wide
@@ -43,15 +50,11 @@ pub(crate) fn duck(nest: &Nest) -> anyhow::Result<duckdb::Connection> {
                     format!("\"{}\" {ty}", f.name())
                 })
                 .collect();
-            conn.execute_batch(&format!(
-                "CREATE TABLE \"{}__raw\" ({});",
-                t.name,
-                cols.join(", ")
-            ))?;
-            conn.execute_batch(&format!(
-                "CREATE VIEW \"{}\" AS SELECT *{derived} FROM \"{}__raw\";",
+            sql += &format!("CREATE TABLE \"{}__raw\" ({});\n", t.name, cols.join(", "));
+            sql += &format!(
+                "CREATE VIEW \"{}\" AS SELECT *{derived} FROM \"{}__raw\";\n",
                 t.name, t.name
-            ))?;
+            );
         } else {
             let list = t
                 .files
@@ -59,13 +62,90 @@ pub(crate) fn duck(nest: &Nest) -> anyhow::Result<duckdb::Connection> {
                 .map(|(p, _)| format!("'{}'", p.display()))
                 .collect::<Vec<_>>()
                 .join(",");
-            conn.execute_batch(&format!(
-                "CREATE VIEW \"{}\" AS SELECT *{derived} FROM read_parquet([{list}], union_by_name=true);",
+            sql += &format!(
+                "CREATE VIEW \"{}\" AS SELECT *{derived} FROM read_parquet([{list}], union_by_name=true);\n",
                 t.name
-            ))?;
+            );
         }
     }
-    Ok(conn)
+    sql
+}
+
+/// DuckDB for `engine-views` and `engine-sql`: the bundled library, or with `DUCKDB=<cli>` the
+/// pinned release as a process, which starts again from `setup` for every question.
+enum Duck {
+    Bundled(duckdb::Connection),
+    Cli { bin: String, setup: String },
+}
+
+impl Duck {
+    fn open(nest: &Nest) -> anyhow::Result<Duck> {
+        Ok(match std::env::var("DUCKDB") {
+            Ok(bin) => {
+                println!("DuckDB: CLI {}", crate::duckcli::pinned_version(&bin)?);
+                let setup = base_layer(nest);
+                crate::duckcli::exec(&bin, &setup).map_err(anyhow::Error::msg)?;
+                Duck::Cli { bin, setup }
+            }
+            Err(_) => {
+                let conn = duck(nest)?;
+                println!(
+                    "DuckDB: bundled library {}",
+                    conn.query_row("SELECT version()", [], |r| r.get::<_, String>(0))?
+                );
+                Duck::Bundled(conn)
+            }
+        })
+    }
+
+    /// Runs one authored view's statements; a CLI keeps them for later only if they ran.
+    fn add_view(&mut self, text: &str) -> Result<(), String> {
+        match self {
+            Duck::Bundled(conn) => conn.execute_batch(text).map_err(|e| e.to_string()),
+            Duck::Cli { bin, setup } => {
+                let with = format!("{setup}{text}\n;\n");
+                crate::duckcli::exec(bin, &with)?;
+                *setup = with;
+                Ok(())
+            }
+        }
+    }
+
+    /// `sql`'s rows in nuthatch's JSON, sorted.
+    fn rows(&self, sql: &str) -> Result<Vec<String>, String> {
+        match self {
+            Duck::Bundled(conn) => crate::encode_parity::nuthatch_rows(conn, sql)
+                .map(sorted_rows)
+                .map_err(|e| e.to_string()),
+            Duck::Cli { bin, setup } => {
+                let mut rows = crate::duckcli::rows(bin, setup, sql)?;
+                rows.sort();
+                Ok(rows)
+            }
+        }
+    }
+
+    /// The median of `n` warm runs in milliseconds, the rows discarded.
+    fn median_ms(&self, sql: &str, n: usize) -> Result<u128, String> {
+        match self {
+            Duck::Bundled(conn) => {
+                let mut ms = Vec::new();
+                for _ in 0..n {
+                    let t = Instant::now();
+                    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+                    for b in stmt.query_arrow([]).map_err(|e| e.to_string())? {
+                        std::hint::black_box(b.num_rows());
+                    }
+                    ms.push(t.elapsed().as_millis());
+                }
+                ms.sort_unstable();
+                Ok(ms[ms.len() / 2])
+            }
+            Duck::Cli { bin, setup } => {
+                crate::duckcli::median(bin, setup, sql, n).map(|(d, _)| d.as_millis())
+            }
+        }
+    }
 }
 
 fn sorted_rows(v: Value) -> Vec<String> {
@@ -87,18 +167,13 @@ fn first_line(s: &str) -> String {
 pub fn run(root: &str) -> anyhow::Result<()> {
     let root = Path::new(root);
     let nest = load_nest(root)?;
-    let conn = duck(&nest)?;
+    let mut duck = Duck::open(&nest)?;
     let mut duck_ok = Vec::new();
     for v in &nest.views {
-        match conn.execute_batch(&v.text) {
+        match duck.add_view(&v.text) {
             Ok(()) => duck_ok.push(true),
             Err(e) => {
-                println!(
-                    "DUCK-FAIL {} ({}): {}",
-                    v.name,
-                    v.file,
-                    first_line(&e.to_string())
-                );
+                println!("DUCK-FAIL {} ({}): {}", v.name, v.file, first_line(&e));
                 duck_ok.push(false);
             }
         }
@@ -138,7 +213,7 @@ pub fn run(root: &str) -> anyhow::Result<()> {
         }
         let sql = format!("SELECT * FROM \"{}\"", v.name);
         let t = Instant::now();
-        let want = crate::encode_parity::nuthatch_rows(&conn, &sql).map(sorted_rows);
+        let want = duck.rows(&sql);
         let duck_ms = t.elapsed().as_millis();
         let e2 = std::sync::Arc::clone(&engine);
         let q = sql.clone();
@@ -160,24 +235,20 @@ pub fn run(root: &str) -> anyhow::Result<()> {
             (Ok(w), Ok(g)) if w == g => {
                 same += 1;
                 // Warm medians when asked: the parity run above is each side's first, cold, query.
-                let (duck_ms, bm_ms) = match std::env::var("TIMING")
+                // A CLI's parity run is several processes and a file, so it is never the time:
+                // with `DUCKDB` both sides are timed warm, five times unless `TIMING` says.
+                let timing = std::env::var("TIMING")
                     .ok()
                     .and_then(|t| t.parse::<usize>().ok())
-                {
-                    Some(n) if n > 0 => {
+                    .filter(|&n| n > 0)
+                    .or(matches!(duck, Duck::Cli { .. }).then_some(5));
+                let (duck_ms, bm_ms) = match timing {
+                    Some(n) => {
                         let median = |mut v: Vec<u128>| {
                             v.sort_unstable();
                             v[v.len() / 2]
                         };
-                        let mut d = Vec::new();
-                        for _ in 0..n {
-                            let t = Instant::now();
-                            let mut stmt = conn.prepare(&sql)?;
-                            for b in stmt.query_arrow([])? {
-                                std::hint::black_box(b.num_rows());
-                            }
-                            d.push(t.elapsed().as_millis());
-                        }
+                        let d = duck.median_ms(&sql, n).map_err(anyhow::Error::msg)?;
                         let e3 = std::sync::Arc::clone(&engine);
                         let q = sql.clone();
                         let b = std::thread::spawn(move || {
@@ -212,7 +283,7 @@ pub fn run(root: &str) -> anyhow::Result<()> {
                             .expect("engine thread");
                             println!("      {} planning (EXPLAIN) median {plan_ms} ms", v.name);
                         }
-                        (median(d), median(b))
+                        (d, median(b))
                     }
                     _ => (duck_ms, bm_ms),
                 };
@@ -253,11 +324,7 @@ pub fn run(root: &str) -> anyhow::Result<()> {
                 fail += 1;
                 println!("FAIL  {:<34} {e}", v.name);
             }
-            (Err(e), _) => println!(
-                "DUCK-QUERY-FAIL {:<28} {}",
-                v.name,
-                first_line(&e.to_string())
-            ),
+            (Err(e), _) => println!("DUCK-QUERY-FAIL {:<28} {}", v.name, first_line(&e)),
         }
     }
 
@@ -288,8 +355,9 @@ pub fn run(root: &str) -> anyhow::Result<()> {
                     .collect::<Vec<_>>()
                     .join("\n");
                 let sql = sql.trim().trim_end_matches(';').to_string();
-                let duck = crate::encode_parity::nuthatch_rows(&conn, &sql)
-                    .map_err(|e| first_line(&e.to_string()));
+                let duck = duck.rows(&sql).map_err(|e| first_line(&e));
+                // DuckDB's rows come back sorted, so the expected ones are compared sorted.
+                let wanted = sorted_rows(expected.clone());
                 let e2 = std::sync::Arc::clone(&engine);
                 let q = sql.clone();
                 let bm = std::thread::spawn(move || -> Result<Value, String> {
@@ -312,7 +380,7 @@ pub fn run(root: &str) -> anyhow::Result<()> {
                     } else {
                         format!("{bm:?}")
                     },
-                    if duck.as_ref().is_ok_and(|v| *v == expected) {
+                    if duck.as_ref().is_ok_and(|v| *v == wanted) {
                         "expected".to_string()
                     } else {
                         format!("{duck:?}")
@@ -443,8 +511,6 @@ pub fn explain(root: &str, view: &str) -> anyhow::Result<()> {
     .expect("explain thread")
 }
 
-/// `engine-sql <nest> <sql-file>...`: each file's statement on both engines over the nest with its
-/// views, as a sorted row multiset in nuthatch's JSON, with warm medians of 5.
 /// `BUDGET_MB` (with `THREADS`, default 2) opens the session a host opens, batch size and all.
 fn open_engine(root: &Path) -> anyhow::Result<burrmill::Engine> {
     Ok(
@@ -468,11 +534,13 @@ fn open_engine(root: &Path) -> anyhow::Result<burrmill::Engine> {
     )
 }
 
+/// `engine-sql <nest> <sql-file>...`: each file's statement on both engines over the nest with its
+/// views, as a sorted row multiset in nuthatch's JSON, with warm medians of 5.
 pub fn sql_files(root: &str, files: &[String]) -> anyhow::Result<()> {
     let nest = load_nest(Path::new(root))?;
-    let conn = duck(&nest)?;
+    let mut duck = Duck::open(&nest)?;
     for v in &nest.views {
-        let _ = conn.execute_batch(&v.text);
+        let _ = duck.add_view(&v.text);
     }
     let root_owned = Path::new(root).to_path_buf();
     let views: Vec<(String, String)> = nest
@@ -499,20 +567,9 @@ pub fn sql_files(root: &str, files: &[String]) -> anyhow::Result<()> {
             .trim()
             .trim_end_matches(';')
             .to_string();
-        let duck_rows = crate::encode_parity::nuthatch_rows(&conn, &sql).map(sorted_rows);
+        let duck_rows = duck.rows(&sql);
         let duck_ms = match &duck_rows {
-            Ok(_) => median(
-                (0..5)
-                    .map(|_| {
-                        let t = Instant::now();
-                        let mut s = conn.prepare(&sql).unwrap();
-                        for b in s.query_arrow([]).unwrap() {
-                            std::hint::black_box(b.num_rows());
-                        }
-                        t.elapsed().as_millis()
-                    })
-                    .collect(),
-            ),
+            Ok(_) => duck.median_ms(&sql, 5).map_err(anyhow::Error::msg)?,
             Err(_) => 0,
         };
         let e2 = std::sync::Arc::clone(&engine);
@@ -557,7 +614,7 @@ pub fn sql_files(root: &str, files: &[String]) -> anyhow::Result<()> {
             "{f}\n  duckdb   {} ms={duck_ms}\n  burrmill {} ms={}",
             match &duck_rows {
                 Ok(r) => format!("rows={} digest={}", r.len(), digest(r)),
-                Err(e) => format!("ERROR {}", first_line(&e.to_string())),
+                Err(e) => format!("ERROR {}", first_line(e)),
             },
             match &rows {
                 Ok(r) => format!("rows={} digest={}", r.len(), digest(r)),

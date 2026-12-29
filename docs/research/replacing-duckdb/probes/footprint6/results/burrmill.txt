@@ -1,17 +1,17 @@
-host=pepe-thinkpad 32 cores rustc 1.98.1 (48a229cea 2026-09-01)
+host=pepe-thinkpad 32 cores rustc 1.95.0 (59807616e 2026-04-14)
 variant=burrmill
 profile=line-tables-only CXXFLAGS=-g0 nuthatch-shaped 6 tests
-deps_normal=293
-test_clean_j32=83.5
-target_bytes=4764000406
-testbin_query_bytes=494792744
-testbin_noquery_bytes=7158632
+deps_normal=302
+test_clean_j5=146.9
+target_bytes=4733810586
+testbin_query_bytes=564055552
+testbin_noquery_bytes=6897552
 testbin_count=6
-incr_lib_test=1.8
-release_build_j32=155.2
-release_bin_bytes=112485120
+incr_lib_test=5.5
+release_build_j5=756.0
+release_bin_bytes=129764216
 release_ldd=linux-vdso.so.1 libgcc_s.so.1 libm.so.6 libc.so.6 /lib64/ld-linux-x86-64.so.2
 release_glibcxx=
-release_glibc=GLIBC_2.34
+release_glibc=GLIBC_2.38
 release_run=90 parties; first = Some(("0x0000000000000000000000000000000000000001", "3185"))
-done=2026-09-25T16:15:57+03:00
+done=2026-12-24T03:43:51+02:00

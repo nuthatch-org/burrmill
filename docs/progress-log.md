@@ -4,6 +4,23 @@ Newest first. One entry per RFC-0044 slice.
 
 ---
 
+## Memory gate and footprint against DuckDB 2.0.1 (#414) — 2026-12-24
+
+`df-fold` (`MODE=duck`), `engine-views` and `engine-sql` take `DUCKDB=<cli>` and run the pinned
+2.0.1. Measured (pepe-thinkpad, the job held to 8 CPUs and 12 GB):
+
+- The fold at 989,690 groups: DuckDB 2.0.1's CLI 581 to 1,027 MB peak over ten one-fold processes;
+  `hosted_fold` 253 to 269 MB over five, four of them over the 256 MB gate (241 to 245 on
+  2026-09-25). Cause not looked for. `docs/bench/memory-gate-duckdb-2.0.1-2026-12-24.txt`.
+- Footprint probe, DuckDB 2.0.1 against Burrmill: querying test binary 252 and 564 MB, release
+  binary 54 and 130 MB, `target/` 4.69 and 4.73 GB.
+
+Not re-measured: the nest figures (no nests here; `engine-views` and `engine-sql` with `DUCKDB=`
+have not been run over a real nest), the production figures (nuthatch has no DuckDB), and build
+times (load up to 200 during the probe).
+
+---
+
 ## Re-measured against DuckDB 2.0.1; TPC-H Q2 at SF10 within 1.5x datafusion-cli (#414, #382) — 2026-11-25
 
 DuckDB 2.0.1 (2026-11-20) is the release now, and every DuckDB figure in `docs/bench/tpch.md`,

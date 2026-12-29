@@ -1,0 +1,31 @@
+# The 6.6 fold against DuckDB 2.0.1's CLI (#414), 2026-12-24
+# pepe-thinkpad, 32 cores; the job held to 8 CPUs and 12 GB by its cgroup; 1-minute load 9 to 20
+# fixture: ROWS=2000000 SEGMENTS=64 ADDRS=1000000 (989,690 groups), 8 threads, one fold per process
+# DuckDB v2.0.1 (Cyanoptera) 8d78114e90, CAST to HUGEINT as before; Burrmill CAST to DECIMAL(38,0)
+#
+# F=<dir>
+# ROWS=2000000 SEGMENTS=64 ADDRS=1000000 KEEP_FIXTURE=$F cargo run --release -p burrmill-bench
+# DUCKDB=<cli> MODE=duck PARITY=1 cargo run --release -p burrmill-bench -- df-fold $F
+# cargo run --release -p burrmill --example hosted_fold --features datafusion $F
+
+== interleaved pairs; DuckDB's RSS is the CLI process's, from wait4
+DFFOLD	mode=duck	groups=989690	best_ms=487	peak_rss_mb=627	parity=same
+HOSTED	groups=989690	ms=480	VmHWM=258088 kB	sampled_rss_mb=253	file_mb=59	anon_mb=194
+DFFOLD	mode=duck	groups=989690	best_ms=505	peak_rss_mb=581	parity=same
+HOSTED	groups=989690	ms=452	VmHWM=273488 kB	sampled_rss_mb=268	file_mb=58	anon_mb=210
+DFFOLD	mode=duck	groups=989690	best_ms=484	peak_rss_mb=980	parity=same
+HOSTED	groups=989690	ms=392	VmHWM=258832 kB	sampled_rss_mb=255	file_mb=59	anon_mb=196
+DFFOLD	mode=duck	groups=989690	best_ms=445	peak_rss_mb=804	parity=same
+HOSTED	groups=989690	ms=275	VmHWM=273136 kB	sampled_rss_mb=269	file_mb=59	anon_mb=209
+DFFOLD	mode=duck	groups=989690	best_ms=328	peak_rss_mb=798	parity=same
+HOSTED	groups=989690	ms=295	VmHWM=265732 kB	sampled_rss_mb=258	file_mb=57	anon_mb=201
+
+== five more DuckDB folds, no parity run
+DFFOLD	mode=duck	groups=989690	best_ms=544	peak_rss_mb=1027	parity=-
+DFFOLD	mode=duck	groups=989690	best_ms=651	peak_rss_mb=814	parity=-
+DFFOLD	mode=duck	groups=989690	best_ms=572	peak_rss_mb=819	parity=-
+DFFOLD	mode=duck	groups=989690	best_ms=505	peak_rss_mb=1010	parity=-
+DFFOLD	mode=duck	groups=989690	best_ms=529	peak_rss_mb=812	parity=-
+
+== cross-check: the same CLI script started from a small Python parent, wait4 peak RSS, MiB
+960 814 818 803 942

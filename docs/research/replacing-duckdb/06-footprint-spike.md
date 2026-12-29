@@ -4,6 +4,11 @@ Measured 2026-09-17 on the thinkpad (Debian 13, 32 cores, rustc 1.98.1). The
 harness is `docs/research/replacing-duckdb/probes/footprint6/`. Raw
 `key=value` lines are in `probes/footprint6/results/{duck,umbrella,components}.txt`.
 
+Since 2026-12-24 (#414) `results/duck.txt` and `results/burrmill.txt` hold a later run, with DuckDB
+2.0.1 (`duckdb 1.20001.0`) and five build jobs on a loaded machine; its sizes are in the README.
+The figures below are the September run's, against DuckDB 1.5.4; that run's raw lines are in git
+history.
+
 This is phase 0 of the replacing-DuckDB plan. It decides whether a DataFusion-backed
 Burrmill ships on component crates (C) or the umbrella crate (U), and whether
 either of them passes burrmill#1.
