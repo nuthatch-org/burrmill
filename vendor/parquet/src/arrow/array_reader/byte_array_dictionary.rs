@@ -17,14 +17,19 @@
 
 use std::any::Any;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
+use arrow_array::builder::make_view;
+use arrow_array::cast::AsArray;
 use arrow_array::{Array, ArrayRef, OffsetSizeTrait, new_empty_array};
-use arrow_buffer::ArrowNativeType;
+use arrow_buffer::{ArrowNativeType, Buffer, NullBuffer, ScalarBuffer};
+use arrow_data::ByteView;
 use arrow_schema::DataType as ArrowType;
 use bytes::Bytes;
 
 use crate::arrow::array_reader::byte_array::{ByteArrayDecoder, ByteArrayDecoderPlain};
 use crate::arrow::array_reader::{ArrayReader, read_records, skip_records};
+use crate::arrow::buffer::view_buffer::ViewBuffer;
 use crate::arrow::buffer::{dictionary_buffer::DictionaryBuffer, offset_buffer::OffsetBuffer};
 use crate::arrow::record_reader::GenericRecordReader;
 use crate::arrow::schema::parquet_to_arrow_field;
@@ -35,6 +40,18 @@ use crate::encodings::rle::RleDecoder;
 use crate::errors::Result;
 use crate::schema::types::ColumnDescPtr;
 use crate::util::bit_util::FromBitpacked;
+
+/// The dictionary page as one view block, plus the view of each entry.
+///
+/// A scan batch that asks for `Utf8View` or `BinaryView` gathers keys into views that point at
+/// this block. The page bytes are decoded once; later batches clone the block instead of copying
+/// each value out of it. A page that is not dictionary-encoded, or a batch that spans two
+/// dictionaries, still copies, because those values have no shared page to point at.
+struct SharedViewDict {
+    views: Vec<u128>,
+    /// The page's values, shared by every batch that gathers from this dictionary.
+    block: Buffer,
+}
 
 /// A macro to reduce verbosity of [`make_byte_array_dictionary_reader`]
 macro_rules! make_reader {
@@ -74,6 +91,10 @@ macro_rules! make_reader {
 ///
 /// It is therefore recommended that if `pages` contains data from multiple column chunks,
 /// that the read batch size used is a divisor of the row group size
+///
+/// A `Utf8View` or `BinaryView` target keeps the dictionary page as one shared buffer and
+/// gathers keys into views over it. That is the scan path that would otherwise copy each
+/// string out of the dictionary into an owned array.
 pub fn make_byte_array_dictionary_reader(
     pages: Box<dyn PageIterator>,
     column_desc: ColumnDescPtr,
@@ -90,6 +111,13 @@ pub fn make_byte_array_dictionary_reader(
     };
 
     match &data_type {
+        ArrowType::Utf8View | ArrowType::BinaryView => Ok(Box::new(ByteViewDictionaryReader::new(
+            pages,
+            data_type,
+            batch_size,
+            padding_threshold,
+            column_desc,
+        )?)),
         ArrowType::Dictionary(key_type, value_type) => {
             make_reader! {
                 (pages, column_desc, data_type, batch_size, padding_threshold) => match (key_type.as_ref(), value_type.as_ref()) {
@@ -116,6 +144,287 @@ pub fn make_byte_array_dictionary_reader(
             "invalid non-dictionary data type for byte array dictionary reader - {}",
             data_type
         )),
+    }
+}
+
+/// A dictionary-encoded byte column read as views over the dictionary page.
+///
+/// Dictionary pages share one buffer. A page that is not dictionary-encoded, or a batch that
+/// crosses into another column chunk's dictionary, is copied into its own block: those values
+/// have no page left to point at.
+struct ByteViewDictionaryReader {
+    data_type: ArrowType,
+    pages: Box<dyn PageIterator>,
+    def_levels_buffer: Option<Vec<i16>>,
+    rep_levels_buffer: Option<Vec<i16>>,
+    record_reader: GenericRecordReader<ViewBuffer, ByteViewDictionaryDecoder>,
+}
+
+impl ByteViewDictionaryReader {
+    fn new(
+        pages: Box<dyn PageIterator>,
+        data_type: ArrowType,
+        batch_size: usize,
+        padding_threshold: Option<i16>,
+        column_desc: ColumnDescPtr,
+    ) -> Result<Self> {
+        let mut reader = GenericRecordReader::new(column_desc, batch_size);
+        if let Some(threshold) = padding_threshold {
+            reader.set_padding_threshold(threshold);
+        }
+        Ok(Self {
+            data_type,
+            pages,
+            def_levels_buffer: None,
+            rep_levels_buffer: None,
+            record_reader: reader,
+        })
+    }
+}
+
+impl ArrayReader for ByteViewDictionaryReader {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn get_data_type(&self) -> &ArrowType {
+        &self.data_type
+    }
+
+    fn read_records(&mut self, batch_size: usize) -> Result<usize> {
+        read_records(&mut self.record_reader, self.pages.as_mut(), batch_size)
+    }
+
+    fn consume_batch(&mut self) -> Result<ArrayRef> {
+        self.def_levels_buffer = self.record_reader.consume_def_levels();
+        self.rep_levels_buffer = self.record_reader.consume_rep_levels();
+        let buffer = self.record_reader.consume_record_data();
+        let null_buffer = self.record_reader.consume_compact_bitmap();
+        self.record_reader.reset();
+        Ok(buffer.into_array(null_buffer, &self.data_type))
+    }
+
+    fn skip_records(&mut self, num_records: usize) -> Result<usize> {
+        skip_records(&mut self.record_reader, self.pages.as_mut(), num_records)
+    }
+
+    fn get_def_levels(&self) -> Option<&[i16]> {
+        self.def_levels_buffer.as_deref()
+    }
+
+    fn get_rep_levels(&self) -> Option<&[i16]> {
+        self.rep_levels_buffer.as_deref()
+    }
+
+    fn max_def_level(&self) -> i16 {
+        self.record_reader.max_def_level()
+    }
+}
+
+/// Decodes dictionary keys into views over [`SharedViewDict`], and falls back to a copy when
+/// the page is not dictionary-encoded.
+struct ByteViewDictionaryDecoder {
+    dict: Option<Arc<SharedViewDict>>,
+    decoder: Option<MaybeViewDecoder>,
+    validate_utf8: bool,
+}
+
+enum MaybeViewDecoder {
+    Dict {
+        decoder: RleDecoder,
+        max_remaining_values: usize,
+    },
+    Fallback(ByteArrayDecoder),
+}
+
+impl ColumnValueDecoder for ByteViewDictionaryDecoder {
+    type Buffer = ViewBuffer;
+
+    fn new(col: &ColumnDescPtr) -> Self {
+        Self {
+            dict: None,
+            decoder: None,
+            validate_utf8: col.converted_type() == ConvertedType::UTF8,
+        }
+    }
+
+    fn set_dict(
+        &mut self,
+        buf: Bytes,
+        num_values: u32,
+        encoding: Encoding,
+        _is_sorted: bool,
+    ) -> Result<()> {
+        if !matches!(
+            encoding,
+            Encoding::PLAIN | Encoding::RLE_DICTIONARY | Encoding::PLAIN_DICTIONARY
+        ) {
+            return Err(nyi_err!(
+                "Invalid/Unsupported encoding type for dictionary: {}",
+                encoding
+            ));
+        }
+        let len = num_values as usize;
+        let mut offsets = OffsetBuffer::<i32>::with_capacity(0);
+        let mut decoder = ByteArrayDecoderPlain::new(buf, len, Some(len), self.validate_utf8);
+        decoder.read(&mut offsets, usize::MAX)?;
+        self.dict = Some(Arc::new(shared_from_offsets(&offsets)));
+        Ok(())
+    }
+
+    fn set_data(
+        &mut self,
+        encoding: Encoding,
+        data: Bytes,
+        num_levels: usize,
+        num_values: Option<usize>,
+    ) -> Result<()> {
+        let decoder = match encoding {
+            Encoding::RLE_DICTIONARY | Encoding::PLAIN_DICTIONARY => MaybeViewDecoder::Dict {
+                decoder: {
+                    let bit_width = data[0];
+                    let mut decoder = RleDecoder::new(bit_width);
+                    decoder.set_data(data.slice(1..))?;
+                    decoder
+                },
+                max_remaining_values: num_values.unwrap_or(num_levels),
+            },
+            _ => MaybeViewDecoder::Fallback(ByteArrayDecoder::new(
+                encoding,
+                data,
+                num_levels,
+                num_values,
+                self.validate_utf8,
+            )?),
+        };
+        self.decoder = Some(decoder);
+        Ok(())
+    }
+
+    fn read(&mut self, out: &mut Self::Buffer, num_values: usize) -> Result<usize> {
+        match self.decoder.as_mut().expect("decoder set") {
+            MaybeViewDecoder::Fallback(decoder) => decoder.read_owned(out, num_values),
+            MaybeViewDecoder::Dict {
+                decoder,
+                max_remaining_values,
+            } => {
+                let dict = self
+                    .dict
+                    .as_ref()
+                    .ok_or_else(|| general_err!("missing dictionary page for column"))?;
+                if dict.views.is_empty() {
+                    return Ok(0);
+                }
+                let len = num_values.min(*max_remaining_values);
+                let read = gather_shared(out, dict, decoder, len)?;
+                *max_remaining_values -= read;
+                Ok(read)
+            }
+        }
+    }
+
+    fn skip_values(&mut self, num_values: usize) -> Result<usize> {
+        match self.decoder.as_mut().expect("decoder set") {
+            MaybeViewDecoder::Fallback(decoder) => decoder.skip::<i32>(num_values, None),
+            MaybeViewDecoder::Dict {
+                decoder,
+                max_remaining_values,
+            } => {
+                let num_values = num_values.min(*max_remaining_values);
+                *max_remaining_values -= num_values;
+                decoder.skip(num_values)
+            }
+        }
+    }
+}
+
+/// One view block from a decoded dictionary page. Offsets stay in the page; views point at them.
+fn shared_from_offsets(offsets: &OffsetBuffer<i32>) -> SharedViewDict {
+    let block = Buffer::from_vec(offsets.values.clone());
+    let mut views = Vec::with_capacity(offsets.len());
+    let bytes = block.as_slice();
+    for i in 0..offsets.len() {
+        let start = offsets.offsets[i] as usize;
+        let end = offsets.offsets[i + 1] as usize;
+        views.push(make_view(&bytes[start..end], 0, start as u32));
+    }
+    SharedViewDict { views, block }
+}
+
+/// Append `len` dictionary keys to `out` as views over `dict`'s one block.
+///
+/// A batch that already holds this dictionary reuses the block id. A batch that holds another
+/// dictionary, or values copied out of a plain page, gets a fresh clone of the block.
+fn gather_shared(
+    out: &mut ViewBuffer,
+    dict: &SharedViewDict,
+    decoder: &mut RleDecoder,
+    len: usize,
+) -> Result<usize> {
+    let block_id = match out.buffers.last() {
+        Some(last) if last.ptr_eq(&dict.block) => out.buffers.len() as u32 - 1,
+        _ => out.append_block(dict.block.clone()),
+    };
+    out.views.reserve(len);
+    let mut error = None;
+    let start = out.views.len();
+    // Safety: `reserve` made room for `len` views, and `read` is at most `len`.
+    let views_ptr = out.views.as_mut_ptr();
+    let mut written = 0;
+    let read = decoder.get_batch_fn(len, |key| {
+        let Some(&view) = dict.views.get(key as usize) else {
+            if error.is_none() {
+                error = Some(general_err!("invalid key={key} for dictionary"));
+            }
+            return;
+        };
+        let view = if block_id == 0 || (view as u32) <= 12 {
+            view
+        } else {
+            let mut relocated = ByteView::from(view);
+            relocated.buffer_index = block_id;
+            relocated.into()
+        };
+        // Safety: `written` stays below `len`, the reservation.
+        unsafe {
+            views_ptr.add(start + written).write(view);
+        }
+        written += 1;
+    })?;
+    if let Some(e) = error {
+        return Err(e);
+    }
+    debug_assert_eq!(written, read);
+    // Safety: the callback wrote `read` views, one per key `get_batch_fn` returned.
+    unsafe {
+        out.views.set_len(start + read);
+    }
+    Ok(read)
+}
+
+/// Read `ByteArrayDecoder` values into `out` by copying them. Used when a dictionary column
+/// falls back to a plain page, which has no shared buffer to point a view at.
+trait ReadOwned {
+    fn read_owned(&mut self, out: &mut ViewBuffer, len: usize) -> Result<usize>;
+}
+
+impl ReadOwned for ByteArrayDecoder {
+    fn read_owned(&mut self, out: &mut ViewBuffer, len: usize) -> Result<usize> {
+        let mut owned = OffsetBuffer::<i32>::with_capacity(0);
+        let read = self.read(&mut owned, len, None)?;
+        if read == 0 {
+            return Ok(0);
+        }
+        let block = Buffer::from_vec(std::mem::take(&mut owned.values));
+        let block_id = out.append_block(block.clone());
+        let bytes = block.as_slice();
+        out.views.reserve(read);
+        for i in 0..read {
+            let start = owned.offsets[i] as usize;
+            let end = owned.offsets[i + 1] as usize;
+            out.views.push(make_view(&bytes[start..end], block_id, start as u32));
+        }
+        Ok(read)
     }
 }
 
