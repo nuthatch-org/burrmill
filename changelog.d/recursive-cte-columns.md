@@ -1,0 +1,1 @@
+- Tests hold that a recursive CTE keeps the columns its recursion reads when the final SELECT omits them; no loss was found, and no answer changes (#425).
