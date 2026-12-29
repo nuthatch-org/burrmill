@@ -60,7 +60,7 @@ fn session_timed(bin: &str, script: &str) -> Result<(String, u64, Duration), Str
             .to_string());
     }
     // Linux gives ru_maxrss in KiB.
-    Ok((out, usage.ru_maxrss as u64 >> 10, wall))
+    Ok((out, rss_mib(usage.ru_maxrss), wall))
 }
 
 /// The seconds `.timer` reported, in order, one for each statement after it was switched on.
@@ -180,4 +180,23 @@ pub(crate) fn pinned_version(bin: &str) -> anyhow::Result<String> {
         "refusing {bin}: it reports {line:?}, and this benchmark runs only DuckDB {PINNED}"
     );
     Ok(line)
+}
+
+pub(crate) fn rss_mib(raw: libc::c_long) -> u64 {
+    if cfg!(target_os = "macos") {
+        raw as u64 >> 20
+    } else {
+        raw as u64 >> 10
+    }
+}
+
+pub(crate) fn warm_sample(bin: &str, setup: &str, sql: &str) -> Result<(Duration, u64), String> {
+    let (out, rss) = session(
+        bin,
+        &format!("{setup}\n.mode trash\n{sql};\n.timer on\n{sql};\n"),
+    )?;
+    match timings(&out).as_slice() {
+        [t] => Ok((Duration::from_secs_f64(*t), rss)),
+        other => Err(format!("{} timings, expected 1", other.len())),
+    }
 }

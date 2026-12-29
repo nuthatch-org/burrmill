@@ -244,3 +244,13 @@ no_cache = true
 desc = "Every CI job but demo"
 depends = ["fmt-check", "fuzz-lock", "agents-check", "attribution", "changelog-check", "claims-check", "dist-test", "lint", "test", "cli", "bench-lint", "deny", "ingest", "ingest-size", "tab", "tab-build", "engine-size", "sqllogictest"]
 run = []
+
+[tasks.scan-pushdown-test]
+desc = "Exact scan row-bag parity rejection tests"
+run = ["cargo test --locked --release -p burrmill-bench benchmark_tests"]
+no_cache = true
+
+[tasks.scan-pushdown]
+desc = "Five interleaved Parquet scan rounds against pinned DuckDB 2.0.1"
+run = ["cargo run --locked --release -p burrmill-bench -- scan-pushdown"]
+no_cache = true
