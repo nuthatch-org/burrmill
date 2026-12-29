@@ -193,8 +193,12 @@ pub(super) async fn inputs_of(plan: &LogicalPlan, text: &[TextInput]) -> Result<
             out.named.extend(input.iter().cloned());
         } else if let Some(t) = p.downcast_ref::<SegmentTable>() {
             let (url, located) = t.located();
-            out.files
-                .extend(located.map(|l| (url.clone(), l.object_meta.location.clone())));
+            out.files.extend(
+                located
+                    .files
+                    .iter()
+                    .map(|l| (url.clone(), l.object_meta.location.clone())),
+            );
         } else if let Some(m) = p.downcast_ref::<MemTable>() {
             let mut batches = Vec::new();
             for part in &m.batches {

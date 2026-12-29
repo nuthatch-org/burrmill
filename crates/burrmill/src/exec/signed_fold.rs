@@ -26,7 +26,7 @@ use crate::exec::checked::checked_neg;
 use crate::limits::Limits;
 use crate::plan::SignedFold;
 use crate::seam::HotSnapshot;
-use crate::segment::{Morsel, SealedSegments};
+use crate::segment::{Morsel, SealedSegments, stamp_from};
 
 /// Cooperative cancellation.
 ///
@@ -401,10 +401,16 @@ impl<'a> SignedFoldExec<'a> {
                 m.path.display()
             ))
         })?;
+        // The handle is what gets read, so its stamp says whether `m.meta` is its footer.
+        if file.metadata().ok().and_then(|d| stamp_from(&d)) != m.stamp {
+            return Err(BurrmillError::Seam(format!(
+                "{} changed while the statement was reading it; run the statement again",
+                m.path.display()
+            )));
+        }
         // `new_with_metadata`, not `try_new`: the footer was parsed once when the morsels were cut,
         // and re-parsing it per morsel would put the cost back that parallelising the scan removed.
-        // Sound because a sealed segment is content-addressed and immutable - the footer cannot go
-        // stale under us the way a live file's could.
+        // Sound because the stamp above matched the one the footer was read at.
         let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(file, m.meta.clone())
             // 8192, not Arrow's 1024 default. DuckDB's vector is 2048; the fold is a tight loop over
             // three string columns and larger batches amortise the per-batch downcast without

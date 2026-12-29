@@ -41,6 +41,8 @@ pub struct Morsel {
     /// clones this list once per fold and a `PathBuf` there is thousands of allocations for a string
     /// that never changes.
     pub path: std::sync::Arc<Path>,
+    /// The file's stamp when `meta` was read.
+    pub(crate) stamp: Option<FileStamp>,
     pub meta: ArrowReaderMetadata,
     pub row_group: usize,
     /// Rows to skip within the selected row group.
@@ -49,23 +51,44 @@ pub struct Morsel {
     pub len: usize,
 }
 
+/// A file's length and change time, which a file put at the same path would not share.
+pub(crate) type FileStamp = (u64, std::time::SystemTime);
+
+/// The stamp of the local file at `path`. On Unix the time is the inode's change time, which
+/// `cp -p` and `rsync -t` cannot carry over as they do the modification time.
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    stamp_from(&std::fs::metadata(path).ok()?)
+}
+
+/// [`file_stamp`] of a file already open.
+pub(crate) fn stamp_from(m: &std::fs::Metadata) -> Option<FileStamp> {
+    #[cfg(unix)]
+    let time = {
+        use std::os::unix::fs::MetadataExt;
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(
+            u64::try_from(m.ctime()).ok()?,
+            u32::try_from(m.ctime_nsec()).ok()?,
+        ))?
+    };
+    #[cfg(not(unix))]
+    let time = m.modified().ok()?;
+    Some((m.len(), time))
+}
+
+/// Morsels by the file they were cut from, each under the stamp its footer was read at.
+type Cut = (Vec<Option<FileStamp>>, std::sync::Arc<Vec<Morsel>>);
+
 /// A named, content-addressed set of sealed cold segments.
 ///
 /// Constructed by `Burrmill::open` from a nest directory; never from a string inside a query.
 #[derive(Debug, Clone)]
 pub struct SealedSegments {
-    /// Morsels, cut once and kept.
-    ///
-    /// **A sealed segment is content-addressed and immutable, so its footer cannot go stale.** That
-    /// is already the argument for `new_with_metadata` in the fold; this takes it one step further
-    /// and stops re-reading the footers at all. It matters far more than it looks: the synthetic
-    /// fixture is fifty segments and parses them in under a millisecond, while a real nest table is
-    /// **six to ten thousand** tiny segments and roadmap 4.2 measured 57-93 ms per query going into
-    /// footers alone - a fifth of the whole query, paid again on every request.
+    /// Morsels, kept between queries so a footer is read once: ten thousand of them cost 57-93 ms
+    /// a query. A file replaced under its path is cut again (see [`file_stamp`]).
     ///
     /// Shared across clones because a clone has the same files by construction. `with_prefix`,
     /// `from_files` and `refresh` all start a fresh one, because those change the file set.
-    cache: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<Vec<Morsel>>>>,
+    cache: std::sync::Arc<std::sync::Mutex<Option<Cut>>>,
     /// Where this set came from, when it came from a directory, so it can be re-listed.
     ///
     /// **The seam needs this.** COR-1 requires the cold listing to be taken at or after the hot
@@ -178,22 +201,39 @@ impl SealedSegments {
     /// sub-5000-row groups degrade reads by 5-10x. Burrmill cannot fix a badly sealed nest at query
     /// time, so it reports the shape rather than hiding it.
     pub fn morsels(&self) -> Result<std::sync::Arc<Vec<Morsel>>> {
-        if let Some(hit) = self.cache.get() {
-            return Ok(hit.clone());
+        let stamps: Vec<_> = self.files.iter().map(|p| file_stamp(p)).collect();
+        let held = self.cache.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some((read_at, cut)) = &held
+            && *read_at == stamps
+        {
+            return Ok(cut.clone());
         }
-        let cut = std::sync::Arc::new(self.cut_morsels()?);
-        // A racing thread may have won; either list is correct, so keep whichever is stored.
-        Ok(self.cache.get_or_init(|| cut).clone())
+        let cut = std::sync::Arc::new(self.cut_morsels(&stamps, held.as_ref())?);
+        // A racing thread may store its own; each list carries the stamps it was read at.
+        *self.cache.lock().unwrap_or_else(|p| p.into_inner()) = Some((stamps, cut.clone()));
+        Ok(cut)
     }
 
-    fn cut_morsels(&self) -> Result<Vec<Morsel>> {
+    fn cut_morsels(&self, stamps: &[Option<FileStamp>], held: Option<&Cut>) -> Result<Vec<Morsel>> {
+        let mut unchanged: std::collections::HashMap<&Path, Vec<&Morsel>> = Default::default();
+        if let Some((_, cut)) = held {
+            for m in cut.iter() {
+                unchanged.entry(&m.path).or_default().push(m);
+            }
+        }
         // **Parallel, because at ten thousand segments this phase was the query.** Reading ten
         // thousand footers on one thread before any fold work starts is a serial prologue DuckDB
         // does not pay, and it showed up as a flat penalty that grew with segment count.
         let per_file: Vec<Vec<Morsel>> = self
             .files
             .par_iter()
-            .map(|path| -> Result<Vec<Morsel>> {
+            .zip(stamps.par_iter())
+            .map(|(path, stamp)| -> Result<Vec<Morsel>> {
+                if let Some(kept) = unchanged.get(path.as_path())
+                    && kept.iter().all(|m| m.stamp == *stamp)
+                {
+                    return Ok(kept.iter().map(|m| (*m).clone()).collect());
+                }
                 let arc: std::sync::Arc<Path> = std::sync::Arc::from(path.as_path());
                 let file = std::fs::File::open(path)?;
                 let meta = ArrowReaderMetadata::load(&file, ArrowReaderOptions::new())?;
@@ -206,6 +246,7 @@ impl SealedSegments {
                         let len = MORSEL_ROWS.min(rows - offset);
                         out.push(Morsel {
                             path: arc.clone(),
+                            stamp: *stamp,
                             meta: meta.clone(),
                             row_group,
                             offset,

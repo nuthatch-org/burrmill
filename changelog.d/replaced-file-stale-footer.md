@@ -1,0 +1,1 @@
+- A Parquet file replaced on disk by one of the same length while a table was bound to it kept its old footer, so row groups were pruned on stale statistics and rows went missing. Each scan and owned fold now checks its files' stamps and reads a changed footer again; a file replaced mid-statement, or replaced with different columns, is an error.
