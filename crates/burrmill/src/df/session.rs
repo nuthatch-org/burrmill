@@ -2182,3 +2182,97 @@ mod sorters_share {
         });
     }
 }
+
+#[cfg(test)]
+mod missing_field {
+    use std::sync::Arc;
+
+    use arrow::array::{Int32Array, RecordBatch};
+    use parquet::arrow::ArrowWriter;
+    use parquet::file::properties::{EnabledStatistics, WriterProperties};
+
+    use crate::Engine;
+
+    fn ids(engine: &Engine, source: &str, predicate: &str) -> Vec<i32> {
+        let sql =
+            format!("SELECT CAST(id AS INT) AS id FROM {source} WHERE {predicate} ORDER BY id");
+        let mut ids = Vec::new();
+        for batch in engine.sql(&sql).unwrap() {
+            let array = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<Int32Array>()
+                .unwrap();
+            ids.extend_from_slice(array.values());
+        }
+        ids
+    }
+
+    #[test]
+    fn page_pruning_preserves_nulls_for_an_absent_field() {
+        let present = RecordBatch::try_from_iter(vec![
+            (
+                "id",
+                Arc::new(Int32Array::from_iter_values(1..=6)) as arrow::array::ArrayRef,
+            ),
+            (
+                "x",
+                Arc::new(Int32Array::from(vec![
+                    Some(7),
+                    Some(7),
+                    None,
+                    None,
+                    Some(9),
+                    None,
+                ])),
+            ),
+        ])
+        .unwrap();
+        let absent = RecordBatch::try_from_iter(vec![(
+            "id",
+            Arc::new(Int32Array::from_iter_values(7..=10)) as arrow::array::ArrayRef,
+        )])
+        .unwrap();
+        let padded = "(
+            SELECT * FROM (VALUES (1,7),(2,7),(3,NULL),(4,NULL),(5,9),(6,NULL)) AS p(id,x)
+            UNION ALL
+            SELECT id, CAST(NULL AS INT) FROM (VALUES (7),(8),(9),(10)) AS a(id)
+        ) AS padded";
+        let tmp = tempfile::tempdir().unwrap();
+        let segments = tmp.path().join("segments");
+        std::fs::create_dir(&segments).unwrap();
+        for (i, batch) in [&present, &absent].into_iter().enumerate() {
+            let path = segments.join(format!("t-{i}.parquet"));
+            let props = WriterProperties::builder()
+                .set_statistics_enabled(EnabledStatistics::Page)
+                .set_data_page_row_count_limit(2)
+                .set_write_batch_size(2)
+                .build();
+            let file = std::fs::File::create(path).unwrap();
+            let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props)).unwrap();
+            writer.write(batch).unwrap();
+            writer.close().unwrap();
+        }
+        // Hold the logical schema fixed while varying the order of the physical files.
+        let mut tables = crate::df::catalog::discover_tables(&segments).unwrap();
+        for reversed in [false, true] {
+            if reversed {
+                tables[0].files.reverse();
+            }
+            for enabled in [false, true] {
+                let mut engine = Engine::from_tables(tables.clone(), 1, None, None, vec![]).unwrap();
+                let session = &mut engine.session;
+                for config in [&mut session.config, &mut session.one_partition] {
+                    config.options_mut().execution.parquet.enable_page_index = enabled;
+                }
+                for predicate in ["x IS NULL", "x IS DISTINCT FROM 7", "COALESCE(x, 9) = 9"] {
+                    assert_eq!(
+                        ids(&engine, "t", predicate),
+                        ids(&engine, padded, predicate),
+                        "{predicate}, reversed={reversed}, page index={enabled}"
+                    );
+                }
+            }
+        }
+    }
+}

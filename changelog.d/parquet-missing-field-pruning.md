@@ -1,0 +1,1 @@
+- Check that Parquet page pruning preserves rows matching NULL predicates when a file omits a column (#666).
