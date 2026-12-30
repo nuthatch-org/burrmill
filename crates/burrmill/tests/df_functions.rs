@@ -1125,3 +1125,64 @@ fn a_natural_join_on_names_alike_but_for_case_is_refused() {
         vec![serde_json::json!({"hello": 1, "x": 2, "z": 4})]
     );
 }
+
+#[test]
+fn text_rounding_carries_at_the_38_digit_boundary() {
+    let engine = Engine::open_empty().unwrap();
+    let max = "9".repeat(38);
+    let carry = format!("1{}", "0".repeat(37));
+    for sign in ["", "-"] {
+        for prefix in ["", "000"] {
+            let good = format!("{sign}{prefix}{}.5", "9".repeat(37));
+            let edge = format!("{sign}{prefix}{max}.4");
+            for cast in ["CAST", "TRY_CAST"] {
+                for ty in ["HUGEINT", "DECIMAL(38,0)"] {
+                    let sql = format!(
+                        "SELECT {cast}(v AS {ty}) a FROM (VALUES (0, '7'), (1, '{good}'), (2, '{edge}'), (3, NULL)) t(i,v) ORDER BY i"
+                    );
+                    assert_eq!(
+                        one_row(&engine, &sql),
+                        vec![
+                            serde_json::json!({"a": "7"}),
+                            serde_json::json!({"a": format!("{sign}{carry}")}),
+                            serde_json::json!({"a": format!("{sign}{max}")}),
+                            serde_json::json!({"a": null}),
+                        ],
+                        "{sql}"
+                    );
+                }
+            }
+            for suffix in [".5", ".5e", ".5e+", ".5e--1", ".5e_1"] {
+                let value = format!("{sign}{prefix}{max}{suffix}");
+                for cast in ["CAST", "TRY_CAST"] {
+                    for ty in ["HUGEINT", "DECIMAL(38,0)"] {
+                        let sql = format!(
+                            "SELECT {cast}(v AS {ty}) a FROM (VALUES (0, '7'), (1, '{value}'), (2, NULL), (3, '8')) t(i,v) ORDER BY i"
+                        );
+                        if ty == "HUGEINT" && suffix == ".5" {
+                            let error = engine.sql(&sql).unwrap_err().to_string();
+                            assert!(
+                                error.contains("HUGEINT here is DECIMAL(38,0)"),
+                                "{sql}: {error}"
+                            );
+                        } else if cast == "CAST" {
+                            let error = engine.sql(&sql).unwrap_err().to_string();
+                            assert!(error.contains("Could not convert string"), "{sql}: {error}");
+                        } else {
+                            assert_eq!(
+                                one_row(&engine, &sql),
+                                vec![
+                                    serde_json::json!({"a": "7"}),
+                                    serde_json::json!({"a": null}),
+                                    serde_json::json!({"a": null}),
+                                    serde_json::json!({"a": "8"}),
+                                ],
+                                "{sql}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

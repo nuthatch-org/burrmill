@@ -1,0 +1,1 @@
+- Cover signed text rounding at the 38-digit boundary, leading zeros and malformed exponents in mixed CAST and TRY_CAST batches (#419).
