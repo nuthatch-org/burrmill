@@ -308,3 +308,107 @@ fn sql_still_cannot_read_a_file() {
         assert!(e.sql(&sql).is_err(), "{sql}");
     }
 }
+
+#[test]
+fn missing_null_and_populated_columns_keep_ids_and_receipts_in_both_orders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut paths = Vec::new();
+    for segment in 0..3 {
+        let mut fields = vec![Field::new("id", DataType::Int64, false)];
+        let mut columns: Vec<Arc<dyn arrow::array::Array>> = vec![Arc::new(
+            Int64Array::from_iter_values(segment * 3..segment * 3 + 3),
+        )];
+        if segment != 0 {
+            fields.push(Field::new("v", DataType::Int64, true));
+            columns.push(Arc::new(Int64Array::from(if segment == 1 {
+                vec![None, None, None]
+            } else {
+                vec![Some(7), Some(8), Some(9)]
+            })));
+        }
+        let schema = Arc::new(Schema::new(fields));
+        let batch = RecordBatch::try_new(schema.clone(), columns).unwrap();
+        let path = tmp.path().join(format!("{segment}.parquet"));
+        let mut writer = parquet::arrow::ArrowWriter::try_new(
+            std::fs::File::create(&path).unwrap(),
+            schema,
+            None,
+        )
+        .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        paths.push(path);
+    }
+    let mut receipts = Vec::new();
+    for reversed in [false, true] {
+        if reversed {
+            paths.reverse();
+        }
+        let e = Engine::builder().parquet_files(&paths, "t").open().unwrap();
+        e.set_deterministic(true);
+        for (index, (predicate, expected)) in [
+            ("v IS NULL", vec![0, 1, 2, 3, 4, 5]),
+            ("v IS NOT NULL", vec![6, 7, 8]),
+            ("v IN (7, 9)", vec![6, 8]),
+            ("v IN (7, NULL)", vec![6]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sql = format!("SELECT id FROM t WHERE {predicate} ORDER BY id");
+            let (answer, receipt) = e.sql_receipt(&sql).unwrap();
+            let ids: Vec<i64> = answer
+                .iter()
+                .flat_map(|b| {
+                    b.column(0)
+                        .as_any()
+                        .downcast_ref::<Int64Array>()
+                        .unwrap()
+                        .values()
+                        .to_vec()
+                })
+                .collect();
+            assert_eq!(ids, expected, "{predicate}, reversed={reversed}");
+            assert_eq!(
+                receipt.answer.rsplit(':').next().unwrap(),
+                expected.len().to_string()
+            );
+            e.verify_receipt(&receipt).unwrap();
+            if reversed {
+                assert_eq!(receipt, receipts[index]);
+            } else {
+                receipts.push(receipt);
+            }
+            if let Some(duckdb) = std::env::var_os("BURRMILL_DUCKDB_201") {
+                let version = std::process::Command::new(&duckdb)
+                    .arg("--version")
+                    .output()
+                    .unwrap();
+                assert!(String::from_utf8_lossy(&version.stdout).starts_with("v2.0.1 "));
+                let files = paths
+                    .iter()
+                    .map(|p| format!("'{}'", p.display()))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let query = format!(
+                    "SELECT id FROM read_parquet([{files}], union_by_name=true) WHERE {predicate} ORDER BY id"
+                );
+                let output = std::process::Command::new(duckdb)
+                    .args(["-csv", "-noheader", "-c", &query])
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let oracle: Vec<i64> = String::from_utf8(output.stdout)
+                    .unwrap()
+                    .lines()
+                    .map(|s| s.parse().unwrap())
+                    .collect();
+                assert_eq!(oracle, expected);
+            }
+        }
+    }
+}
