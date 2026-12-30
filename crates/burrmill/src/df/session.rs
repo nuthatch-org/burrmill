@@ -907,6 +907,9 @@ impl MiniSession {
                 // Before the filters are made progressive, which then order its conjuncts too.
                 Arc::new(super::dictionary::DictionaryFilters),
                 Arc::new(super::smallinputs::SmallInputs),
+                // After every rule that reverses or rebuilds a window, and before its input is
+                // charged.
+                Arc::new(super::windowedge::WholeInput),
                 Arc::new(super::heldinput::HeldInput),
                 // After the filters a scan will hold have been chosen, so this replaces the
                 // `FilterExec` that evaluates them, including one lifted out of the reader.
