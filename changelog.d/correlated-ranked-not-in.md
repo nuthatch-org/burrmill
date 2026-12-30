@@ -1,0 +1,1 @@
+- Add a regression for correlated NOT IN over rank-one rows, covering empty groups, NULL winners, NULL outer values and duplicate outer rows (#422).

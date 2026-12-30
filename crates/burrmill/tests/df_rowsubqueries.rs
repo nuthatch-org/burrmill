@@ -272,3 +272,37 @@ fn correlated_not_in_with_one_tuple_column_matches_null_fields() {
         vec![json!({"a": 2}), json!({"a": 3}), json!({"a": 4})]
     );
 }
+
+#[test]
+fn correlated_not_in_ranks_before_testing_membership() {
+    let sql = include_str!("../../../corpus/regressions/correlated-ranked-not-in.sql");
+    let projected = run(sql).unwrap();
+    assert_eq!(
+        projected,
+        vec![
+            json!({"id": 1, "absent": true}),
+            json!({"id": 2, "absent": true}),
+            json!({"id": 3, "absent": null}),
+            json!({"id": 4, "absent": null}),
+            json!({"id": 5, "absent": false}),
+            json!({"id": 6, "absent": true}),
+            json!({"id": 6, "absent": true}),
+            json!({"id": 7, "absent": null}),
+        ]
+    );
+    let filtered = sql
+        .replace(
+            "SELECT o.id, o.x NOT IN",
+            "SELECT o.id FROM o WHERE o.x NOT IN",
+        )
+        .replace(") AS absent\nFROM o ORDER BY id;", ") ORDER BY id;");
+    assert_eq!(
+        run(&filtered).unwrap(),
+        vec![
+            json!({"id": 1}),
+            json!({"id": 2}),
+            json!({"id": 6}),
+            json!({"id": 6})
+        ]
+    );
+}
