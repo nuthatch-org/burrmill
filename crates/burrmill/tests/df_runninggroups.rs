@@ -398,3 +398,69 @@ fn groups_straddling_batches_are_found_by_the_kernels() {
         "{line}"
     );
 }
+
+#[test]
+fn float_extrema_merge_a_nan_only_partition_in_either_order() {
+    use arrow::array::{Float32Array, Float64Array};
+
+    let sql = "SELECT k, min(f), max(f), min(d), max(d) FROM t WHERE k > 0 GROUP BY k ORDER BY k";
+    // DuckDB 2.0.1 orders NaN above infinity and skips NULL.
+    for (other, minimum) in [
+        (Some(-2.5), "-2.5"),
+        (Some(f64::INFINITY), "inf"),
+        (Some(f64::NEG_INFINITY), "-inf"),
+        (None, "NaN"),
+    ] {
+        for reverse in [false, true] {
+            for sorted in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                // Both files start at 1, so their names break the tie. An interleaved
+                // second key disqualifies the same input from running aggregation.
+                for (name, nan) in [("a", !reverse), ("b", reverse)] {
+                    let v = if nan { Some(f64::NAN) } else { other };
+                    let keys = if sorted || name == "a" {
+                        [1, 1, 1]
+                    } else {
+                        [1, 2, 1]
+                    };
+                    let batch = RecordBatch::try_from_iter_with_nullable([
+                        (
+                            "k",
+                            Arc::new(Int64Array::from(keys.to_vec())) as ArrayRef,
+                            false,
+                        ),
+                        (
+                            "f",
+                            Arc::new(Float32Array::from(vec![v.map(|x| x as f32); 3])) as ArrayRef,
+                            true,
+                        ),
+                        (
+                            "d",
+                            Arc::new(Float64Array::from(vec![v; 3])) as ArrayRef,
+                            true,
+                        ),
+                    ])
+                    .unwrap();
+                    let file = std::fs::File::create(dir.path().join(format!("t-{name}.parquet")))
+                        .unwrap();
+                    let mut writer =
+                        parquet::arrow::ArrowWriter::try_new(file, batch.schema(), None).unwrap();
+                    writer.write(&batch).unwrap();
+                    writer.close().unwrap();
+                }
+                for threads in [1, 8] {
+                    let e = engine(dir.path(), threads);
+                    let p = plan(&e, sql);
+                    assert_eq!(p.contains("RunningGroupsExec"), sorted, "{p}");
+                    let result = rows(&e, sql);
+                    assert_eq!(result.len(), if sorted { 1 } else { 2 });
+                    assert_eq!(
+                        result[0],
+                        ["1", minimum, "NaN", minimum, "NaN"],
+                        "{threads} threads, reverse={reverse}\n{p}"
+                    );
+                }
+            }
+        }
+    }
+}
