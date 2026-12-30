@@ -29,6 +29,8 @@ use datafusion_physical_optimizer::ensure_requirements::enforce_sorting::{
 };
 use datafusion_physical_plan::{ExecutionPlan, ExecutionPlanProperties};
 
+use super::runninggroups::seal;
+
 #[derive(Debug, Default)]
 pub(super) struct Requirements;
 
@@ -52,10 +54,11 @@ impl PhysicalOptimizerRule for Requirements {
             assert_unchanged_by_distribution(&plan, config)?;
             plan
         } else {
-            DistributionContext::new_default(plan)
+            let plan = DistributionContext::new_default(seal(plan, true)?)
                 .transform_up(|c| ensure_distribution(c, config))
                 .data()?
-                .plan
+                .plan;
+            seal(plan, false)?
         };
         let plan = PlanWithCorrespondingSort::new_default(plan)
             .transform_up(ensure_sorting)?

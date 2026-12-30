@@ -115,6 +115,24 @@ fn a_key_split_across_sorted_files_is_one_group() {
     );
 }
 
+/// Fewer files than threads leaves the sorted group-by with fewer partitions than the plan's
+/// target, and a filter or computed column under it was then given a round-robin to reach it.
+#[test]
+fn fewer_sorted_files_than_threads_over_a_computed_column() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a", vec![1, 1, 2], vec![10, 5, 3]);
+    for sql in [
+        "SELECT k, sum(v) AS s FROM t WHERE v > 3 GROUP BY k ORDER BY k",
+        "SELECT k, sum(x) - min(x) AS r FROM (SELECT k, v * v AS x FROM t) d GROUP BY k ORDER BY k",
+    ] {
+        let one = rows(&engine(dir.path(), 1), sql);
+        let two = engine(dir.path(), 2);
+        assert_eq!(rows(&two, sql), one, "{sql}");
+        let p = plan(&two, sql);
+        assert!(p.contains("RunningGroupsExec"), "{p}");
+    }
+}
+
 #[test]
 fn an_unsorted_file_keeps_the_hash_aggregate() {
     let dir = tempfile::tempdir().unwrap();
