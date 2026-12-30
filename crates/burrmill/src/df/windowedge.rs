@@ -6,15 +6,25 @@
 //! - `lead(x, 0)` and `lag(x, 0)` are `x` itself, NULL or not, whatever the default and `IGNORE
 //!   NULLS` say; DataFusion answers the default for a NULL. An offset that is NULL gives NULL.
 //!
+//! And one where DataFusion's streaming window is wrong ([`WholeInput`]).
+//!
 //! (`bit_xor` over an empty frame is NULL in DuckDB and 0 in DataFusion; that one is rewritten in
 //! `dialect.rs`, where an expression can wrap the window.)
 
-use datafusion_common::ScalarValue;
-use datafusion_common::tree_node::Transformed;
+use std::sync::Arc;
+
+use datafusion_common::config::ConfigOptions;
+use datafusion_common::tree_node::{Transformed, TransformedResult, TreeNode};
+use datafusion_common::{Result, ScalarValue};
 use datafusion_expr::expr::{WindowFunction, WindowFunctionDefinition};
 use datafusion_expr::simplify::SimplifyContext;
 use datafusion_expr::{Expr, WindowFrame, WindowFrameBound, WindowFrameUnits, lit};
 use datafusion_optimizer::simplify_expressions::ExprSimplifier;
+use datafusion_physical_expr::LexOrdering;
+use datafusion_physical_optimizer::PhysicalOptimizerRule;
+use datafusion_physical_plan::sorts::sort::SortExec;
+use datafusion_physical_plan::windows::{BoundedWindowAggExec, WindowAggExec};
+use datafusion_physical_plan::{ExecutionPlan, ExecutionPlanProperties, InputOrderMode};
 
 /// `Some(None)` for a NULL literal, `Some(Some(n))` for an integer one.
 fn integer(e: &Expr) -> Option<Option<i128>> {
@@ -99,5 +109,83 @@ pub fn rewrite(mut wf: WindowFunction) -> Transformed<Expr> {
             Transformed::yes(Expr::from(wf))
         }
         _ => Transformed::new_transformed(Expr::from(wf), changed),
+    }
+}
+
+/// A `RANGE` frame that ends `n PRECEDING` is computed over its whole partition.
+///
+/// DataFusion's `BoundedWindowAggExec` takes such an end as final once it reaches the last buffered
+/// row, on the ground that `key - n` is behind the current row. A NULL key has no `key - n`: its
+/// frame ends with its peers, which may continue in the next batch. Nor does an infinity, or a float
+/// too large for `n` to change. `count(*) OVER (ORDER BY k RANGE BETWEEN UNBOUNDED PRECEDING AND 1
+/// PRECEDING)` answered 8192 for a NULL `k` of 8193 rows. `WindowAggExec` reads all its input first,
+/// and [`super::heldinput::HeldInput`], which must come after this rule, charges what it holds.
+#[derive(Debug)]
+pub(super) struct WholeInput;
+
+fn ends_behind(frame: &WindowFrame) -> bool {
+    if frame.units != WindowFrameUnits::Range {
+        return false;
+    }
+    // `0 PRECEDING` is `CURRENT ROW`, which DataFusion holds back until a later key arrives.
+    let WindowFrameBound::Preceding(n) = &frame.end_bound else {
+        return false;
+    };
+    !n.is_null() && ScalarValue::new_zero(&n.data_type()).is_ok_and(|zero| *n != zero)
+}
+
+impl PhysicalOptimizerRule for WholeInput {
+    fn optimize(
+        &self,
+        plan: Arc<dyn ExecutionPlan>,
+        _config: &ConfigOptions,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        plan.transform_up(|p| {
+            let Some(w) = p.downcast_ref::<BoundedWindowAggExec>() else {
+                return Ok(Transformed::no(p));
+            };
+            if !w
+                .window_expr()
+                .iter()
+                .any(|e| ends_behind(e.get_window_frame()))
+            {
+                return Ok(Transformed::no(p));
+            }
+            let repartition = !w.partition_keys().is_empty();
+            let mut input = Arc::clone(w.input());
+            let whole =
+                WindowAggExec::try_new(w.window_expr().to_vec(), Arc::clone(&input), repartition)?;
+            // A window that streamed over input in another order now needs it sorted.
+            if w.input_order_mode != InputOrderMode::Sorted
+                && let Some(Some(required)) = whole.required_input_ordering().into_iter().next()
+            {
+                let ordering = LexOrdering::from(required.into_single());
+                if !input
+                    .equivalence_properties()
+                    .ordering_satisfy(ordering.clone())?
+                {
+                    let preserve = input.output_partitioning().partition_count() > 1;
+                    input = Arc::new(
+                        SortExec::new(ordering, input).with_preserve_partitioning(preserve),
+                    );
+                }
+                return Ok(Transformed::yes(Arc::new(WindowAggExec::try_new(
+                    w.window_expr().to_vec(),
+                    input,
+                    repartition,
+                )?)
+                    as Arc<dyn ExecutionPlan>));
+            }
+            Ok(Transformed::yes(Arc::new(whole) as Arc<dyn ExecutionPlan>))
+        })
+        .data()
+    }
+
+    fn name(&self) -> &str {
+        "WholeInput"
+    }
+
+    fn schema_check(&self) -> bool {
+        true
     }
 }
