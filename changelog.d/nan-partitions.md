@@ -1,0 +1,1 @@
+- Test grouped FLOAT and DOUBLE min and max across a NaN-only partition in both file orders (#421).

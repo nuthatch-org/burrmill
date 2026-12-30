@@ -117,6 +117,9 @@ fn rewrite(f: &Filter) -> Result<Option<LogicalPlan>> {
             ))
             .alias("__extreme")],
         )?
+        // A partition of only NULLs has no row equal to its extreme, though the join below, which
+        // matches NULL keys, would match its NULL rows to it.
+        .filter(Expr::Column(Column::from_name("__extreme")).is_not_null())?
         .alias(SIDE)?
         .build()?;
     let side_keys: Vec<Column> = (0..keys.len())

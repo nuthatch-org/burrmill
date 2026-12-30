@@ -36,7 +36,7 @@ use arrow::datatypes::{
 };
 use arrow::record_batch::RecordBatch;
 use datafusion_common::config::ConfigOptions;
-use datafusion_common::tree_node::{Transformed, TreeNode};
+use datafusion_common::tree_node::{Transformed, TransformedResult, TreeNode};
 use datafusion_common::{DataFusionError, Result, ScalarValue, exec_err, internal_err};
 use datafusion_datasource::file_groups::FileGroup;
 use datafusion_datasource::file_scan_config::{FileScanConfig, FileScanConfigBuilder};
@@ -351,6 +351,7 @@ fn build(
         key_count: 1,
         withhold,
         gate: merge.then(|| Arc::new(Gate::new(n))),
+        sealed: false,
         properties,
         metrics: ExecutionPlanMetricsSet::new(),
     })))
@@ -807,8 +808,33 @@ pub(super) struct RunningGroupsExec {
     key_count: usize,
     withhold: Vec<Withhold>,
     gate: Option<Arc<Gate>>,
+    /// Shows no child, so a pass that re-partitions inputs leaves this one's alone. See [`seal`].
+    sealed: bool,
     properties: Arc<PlanProperties>,
     metrics: ExecutionPlanMetricsSet,
+}
+
+/// Seals, or unseals, every `RunningGroupsExec` in `plan`. Its input partitions are its key
+/// ranges, one for each file group, and there can be fewer of those than the plan's target.
+/// `benefits_from_input_partitioning` only speaks for the direct child: a filter or a computed
+/// column below it would still be given a round-robin, which mixes the ranges. So the
+/// distribution pass runs with the input out of its sight.
+pub(super) fn seal(plan: Arc<dyn ExecutionPlan>, sealed: bool) -> Result<Arc<dyn ExecutionPlan>> {
+    // Bottom up, so a sealed node under another is reached while the outer one still shows it.
+    // Unsealing goes top down, for the same reason.
+    let one = |p: Arc<dyn ExecutionPlan>| {
+        let Some(running) = p.downcast_ref::<RunningGroupsExec>() else {
+            return Ok(Transformed::no(p));
+        };
+        let mut next = running.clone_parts(Arc::clone(&running.input));
+        next.sealed = sealed;
+        Ok(Transformed::yes(Arc::new(next) as Arc<dyn ExecutionPlan>))
+    };
+    if sealed {
+        plan.transform_up(one).data()
+    } else {
+        plan.transform_down(one).data()
+    }
 }
 
 impl fmt::Debug for RunningGroupsExec {
@@ -849,13 +875,16 @@ impl ExecutionPlan for RunningGroupsExec {
     }
 
     fn children(&self) -> Vec<&Arc<dyn ExecutionPlan>> {
+        if self.sealed {
+            return Vec::new();
+        }
         vec![&self.input]
     }
 
     /// The partitions are the key ranges. A round-robin under this node would mix a key into
     /// several of them, and the running total would no longer be the group's own.
     fn benefits_from_input_partitioning(&self) -> Vec<bool> {
-        vec![false]
+        vec![false; self.children().len()]
     }
 
     fn apply_expressions(
@@ -880,6 +909,9 @@ impl ExecutionPlan for RunningGroupsExec {
         self: Arc<Self>,
         mut children: Vec<Arc<dyn ExecutionPlan>>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
+        if self.sealed && children.is_empty() {
+            return Ok(self);
+        }
         let input = children.pop().ok_or_else(|| {
             DataFusionError::Internal("RunningGroupsExec expected one child".into())
         })?;
@@ -966,6 +998,7 @@ impl RunningGroupsExec {
             key_count: self.key_count,
             withhold: self.withhold.clone(),
             gate: self.gate.clone(),
+            sealed: self.sealed,
             properties: Arc::clone(&self.properties),
             metrics: ExecutionPlanMetricsSet::new(),
         }
