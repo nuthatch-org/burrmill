@@ -20,11 +20,11 @@
 
 use std::sync::Arc;
 
+use super::floatextreme::{max, min};
 use datafusion_common::ExprSchema;
 use datafusion_common::{Column, JoinType, NullEquality, Result};
 use datafusion_expr::logical_plan::{Aggregate, Join};
 use datafusion_expr::{BinaryExpr, Expr, LogicalPlan, Operator};
-use datafusion_functions_aggregate::min_max::{max, min};
 use datafusion_optimizer::optimizer::ApplyOrder;
 use datafusion_optimizer::{OptimizerConfig, OptimizerRule};
 
