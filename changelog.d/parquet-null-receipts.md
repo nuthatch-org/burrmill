@@ -1,0 +1,1 @@
+- Add missing, all-NULL and populated Parquet column regressions in both file orders, checking selected row ids and receipts (#719, #692).
