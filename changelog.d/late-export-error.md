@@ -1,0 +1,1 @@
+- Cover CSV and Parquet destination preservation after a late query conversion error (#712).
