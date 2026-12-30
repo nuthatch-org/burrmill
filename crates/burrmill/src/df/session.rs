@@ -2260,7 +2260,8 @@ mod missing_field {
                 tables[0].files.reverse();
             }
             for enabled in [false, true] {
-                let mut engine = Engine::from_tables(tables.clone(), 1, None, None, vec![]).unwrap();
+                let mut engine =
+                    Engine::from_tables(tables.clone(), 1, None, None, vec![]).unwrap();
                 let session = &mut engine.session;
                 for config in [&mut session.config, &mut session.one_partition] {
                     config.options_mut().execution.parquet.enable_page_index = enabled;
