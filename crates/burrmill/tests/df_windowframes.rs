@@ -251,3 +251,36 @@ fn empty_frames_over_peers_and_nulls() {
         vec![empty, empty, one(10), empty, empty, nulls, nulls]
     );
 }
+
+/// DuckDB 2.0.1 includes every trailing NULL peer in both frames. Vary the last
+/// batch from one row to a full batch, and put either expression first.
+#[test]
+fn shared_range_order_waits_for_trailing_null_peers() {
+    let e = Engine::open_empty().unwrap();
+    for n in [8193, 16384, 20000] {
+        for dir in ["ASC", "DESC"] {
+            let frame =
+                format!("ORDER BY k {dir} NULLS LAST RANGE BETWEEN UNBOUNDED PRECEDING AND");
+            let current = format!("count(*) OVER ({frame} CURRENT ROW) AS c");
+            let prior = format!("count(*) OVER ({frame} 1 PRECEDING) AS p");
+            for (windows, checks) in [
+                (current.clone(), "c"),
+                (prior.clone(), "p"),
+                (format!("{current}, {prior}"), "c, p"),
+                (format!("{prior}, {current}"), "c, p"),
+            ] {
+                let sql = format!(
+                    "SELECT {checks}, count(*) AS peers FROM (SELECT k, {windows} FROM \
+                     (SELECT CASE WHEN i < 10 THEN i END AS k FROM range(0, {n}) r(i)) t) q \
+                     WHERE k IS NULL GROUP BY {checks}"
+                );
+                let expected = match checks {
+                    "c" => json!({"peers": n - 10, "c": n}),
+                    "p" => json!({"peers": n - 10, "p": n}),
+                    _ => json!({"peers": n - 10, "c": n, "p": n}),
+                };
+                assert_eq!(rows(&e, &sql), vec![expected], "{sql}");
+            }
+        }
+    }
+}
