@@ -943,3 +943,54 @@ fn a_server_without_content_length_is_refused_naming_the_url() {
         "{err}"
     );
 }
+
+#[test]
+fn late_conversion_error_preserves_existing_destinations() {
+    let t = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let sql = "SELECT CAST(CASE WHEN range < 65536 THEN '42' ELSE 'late-invalid' END AS BIGINT) AS n FROM range(65537)";
+    let engine = burrmill::Engine::open_empty().unwrap();
+    let mut batches = 0;
+    let mut rows = 0;
+    let error = engine
+        .sql_for_each(sql, |batch| {
+            batches += 1;
+            rows += batch.num_rows();
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("late-invalid"), "{error}");
+    assert!(
+        batches >= 3,
+        "only {batches} batches and {rows} rows before failure"
+    );
+
+    for format in ["csv", "parquet"] {
+        let destination = t.path().join(format!("existing.{format}"));
+        let path = destination.to_str().unwrap();
+        let (code, _, err) = burrmill(&["q", "SELECT 7 AS n", "--format", format, "--out", path]);
+        assert_eq!(code, 0, "{err}");
+        let before = std::fs::read(&destination).unwrap();
+        let entries = || {
+            let mut names = std::fs::read_dir(t.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        let original_entries = entries();
+        let (code, _, err) = burrmill(&["q", sql, "--format", format, "--out", path]);
+        assert_ne!(code, 0);
+        assert!(err.contains("late-invalid"), "{err}");
+        assert_eq!(std::fs::read(&destination).unwrap(), before);
+        assert_eq!(entries(), original_entries);
+
+        let (code, _, err) = burrmill(&["q", "SELECT 42 AS n", "--format", format, "--out", path]);
+        assert_eq!(code, 0, "{err}");
+        assert_ne!(std::fs::read(&destination).unwrap(), before);
+        assert_eq!(entries(), original_entries);
+        let (code, out, err) = burrmill(&["q", "SELECT n FROM existing", path]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(out, "n\n42\n");
+    }
+}
