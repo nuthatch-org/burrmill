@@ -84,11 +84,12 @@ fn a_lookup_finding_two_rows_fails_as_duckdb_does() {
 fn sibling_correlated_aggregates_keep_their_filters_in_either_order() {
     let count = "(SELECT count(*) FROM items i WHERE i.k = o.k AND i.v < 0) AS n";
     let sum = "(SELECT sum(i.v) FROM items i WHERE i.k = o.k AND i.v > 0) AS total";
+    // The JSON encoder preserves exact integer sums as strings.
     let expected = [
-        json!({"id": 1, "n": 2, "total": 12}),
+        json!({"id": 1, "n": 2, "total": "12"}),
         json!({"id": 2, "n": 1, "total": null}),
-        json!({"id": 3, "n": 2, "total": 12}),
-        json!({"id": 4, "n": 0, "total": 9}),
+        json!({"id": 3, "n": 2, "total": "12"}),
+        json!({"id": 4, "n": 0, "total": "9"}),
         json!({"id": 5, "n": 0, "total": null}),
         json!({"id": 6, "n": 0, "total": null}),
     ];
