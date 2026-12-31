@@ -308,3 +308,103 @@ fn sql_still_cannot_read_a_file() {
         assert!(e.sql(&sql).is_err(), "{sql}");
     }
 }
+
+#[test]
+fn millisecond_timestamp_pruning_across_the_epoch() {
+    use arrow::array::TimestampMillisecondArray;
+    use arrow::datatypes::TimeUnit;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("id", DataType::Int64, false),
+        Field::new(
+            "at",
+            DataType::Timestamp(TimeUnit::Millisecond, None),
+            false,
+        ),
+    ]));
+    let rows: Vec<(i64, i64)> = (-2..=2)
+        .flat_map(|tick| (0..128).map(move |n| ((tick + 2) * 128 + n, tick)))
+        .collect();
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| r.0))),
+            Arc::new(TimestampMillisecondArray::from_iter_values(
+                rows.iter().map(|r| r.1),
+            )),
+        ],
+    )
+    .unwrap();
+    let props = WriterProperties::builder()
+        .set_max_row_group_row_count(Some(128))
+        .build();
+    let file = std::fs::File::create(tmp.path().join("ticks.parquet")).unwrap();
+    let mut writer = parquet::arrow::ArrowWriter::try_new(file, schema, Some(props)).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let e = Engine::builder()
+        .parquet(tmp.path(), "t")
+        .budget(budget())
+        .open()
+        .unwrap();
+    let all = metered(&e, "SELECT id FROM t ORDER BY id");
+    assert!(all.sealed_bytes_scanned > 0);
+    let literal = |us: i64| {
+        if us < 0 {
+            format!("TIMESTAMP '1969-12-31 23:59:59.{:06}'", 1_000_000 + us)
+        } else {
+            format!("TIMESTAMP '1970-01-01 00:00:00.{us:06}'")
+        }
+    };
+    for tick in -2..=2 {
+        for lo_delta in [-1, 0, 1] {
+            for hi_delta in [-1, 0, 1] {
+                let lo = tick * 1000 + lo_delta;
+                let hi = tick * 1000 + hi_delta;
+                if lo > hi {
+                    continue;
+                }
+                for lower in [">", ">="] {
+                    for upper in ["<", "<="] {
+                        let sql = format!(
+                            "SELECT id FROM t WHERE at {lower} {} AND at {upper} {} ORDER BY id",
+                            literal(lo),
+                            literal(hi)
+                        );
+                        let expected: Vec<i64> = rows
+                            .iter()
+                            .filter(|(_, ms)| {
+                                let us = ms * 1000;
+                                (if lower == ">" { us > lo } else { us >= lo })
+                                    && (if upper == "<" { us < hi } else { us <= hi })
+                            })
+                            .map(|r| r.0)
+                            .collect();
+                        let mut actual = Vec::new();
+                        let mut metrics = QueryMetrics::default();
+                        e.sql_for_each_metered(&sql, Some(&mut metrics), |batch| {
+                            actual.extend(
+                                batch
+                                    .column(0)
+                                    .as_any()
+                                    .downcast_ref::<Int64Array>()
+                                    .unwrap()
+                                    .values()
+                                    .iter()
+                                    .copied(),
+                            );
+                            Ok(())
+                        })
+                        .unwrap();
+                        assert_eq!(actual, expected, "{sql}");
+                        assert!(
+                            metrics.sealed_bytes_scanned < all.sealed_bytes_scanned,
+                            "{sql}: {metrics:?} vs {all:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

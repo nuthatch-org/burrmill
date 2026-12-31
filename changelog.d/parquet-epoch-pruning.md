@@ -1,0 +1,1 @@
+- Add regression coverage for millisecond Parquet timestamp pruning with strict and inclusive microsecond bounds around the Unix epoch (#666).
