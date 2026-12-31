@@ -352,3 +352,90 @@ fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_joi
     );
     count(&spilling, sql).unwrap();
 }
+
+#[test]
+fn spilled_nullable_composite_keys_match_a_nested_loop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("nullable.parquet");
+    let spill = tmp.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let mut keys = vec![
+        (None, None),
+        (None, None),
+        (None, Some(1)),
+        (None, Some(1)),
+        (Some(1), None),
+        (Some(1), None),
+        (Some(1), Some(2)),
+        (Some(1), Some(2)),
+        (Some(1), Some(3)),
+        (Some(2), Some(2)),
+    ];
+    keys.extend((10..20_000).rev().map(|i| (Some(i), Some(i % 17))));
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("id", DataType::Int64, false),
+        Field::new("k1", DataType::Int64, true),
+        Field::new("k2", DataType::Int64, true),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(Int64Array::from_iter_values(0..keys.len() as i64)),
+            Arc::new(Int64Array::from_iter(keys.iter().map(|k| k.0))),
+            Arc::new(Int64Array::from_iter(keys.iter().map(|k| k.1))),
+        ],
+    )
+    .unwrap();
+    let props = WriterProperties::builder()
+        .set_compression(Compression::UNCOMPRESSED)
+        .set_dictionary_enabled(false)
+        .build();
+    let mut writer =
+        ArrowWriter::try_new(std::fs::File::create(&file).unwrap(), schema, Some(props)).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let e = engine_on(&file, 512 << 10, Some(&spill), 1);
+    for (op, null_equal) in [("=", false), ("IS NOT DISTINCT FROM", true)] {
+        let sql =
+            format!("SELECT a.id, b.id FROM t a JOIN t b ON a.k1 {op} b.k1 AND a.k2 {op} b.k2");
+        let p = plan(&e, &sql);
+        assert!(p.contains("SortMergeJoinExec"), "{op}: {p}");
+        let mut expected = Vec::new();
+        for (i, a) in keys.iter().enumerate() {
+            for (j, b) in keys.iter().enumerate() {
+                if a == b && (null_equal || (a.0.is_some() && a.1.is_some())) {
+                    expected.push((i as i64, j as i64));
+                }
+            }
+        }
+        let mut actual = Vec::new();
+        for batch in e.sql(&sql).unwrap() {
+            let a = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let b = batch
+                .column(1)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            actual.extend((0..batch.num_rows()).map(|i| (a.value(i), b.value(i))));
+        }
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "{op}");
+        let analyzed = e.sql(&format!("EXPLAIN ANALYZE {sql}")).unwrap();
+        let metrics = arrow::util::pretty::pretty_format_batches(&analyzed)
+            .unwrap()
+            .to_string();
+        assert!(
+            metrics.split("spilled_bytes=").skip(1).any(|s| {
+                s.split_whitespace()
+                    .next()
+                    .and_then(|n| n.parse::<f64>().ok())
+                    .is_some_and(|n| n > 0.0)
+            }),
+            "{op}: no measured spill: {metrics}"
+        );
+    }
+}

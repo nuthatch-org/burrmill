@@ -1,0 +1,1 @@
+- Add a nested-loop row-pair oracle for forced-spill joins with nullable composite keys under equality and `IS NOT DISTINCT FROM` (#435).
