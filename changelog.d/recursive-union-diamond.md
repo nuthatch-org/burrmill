@@ -1,0 +1,1 @@
+- Check recursive UNION duplicate elimination on a diamond with a cycle and a self-loop against a visited-set traversal (#425).
