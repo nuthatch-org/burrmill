@@ -272,3 +272,78 @@ fn asof_joins_answer_the_nearest_row() {
         check(&engine, seed);
     }
 }
+
+#[cfg(feature = "datafusion")]
+#[test]
+fn asof_left_keeps_candidate_from_previous_parquet_file() {
+    use arrow::array::Int64Array;
+    use arrow::datatypes::{Field, Schema};
+    use arrow::record_batch::RecordBatch;
+    use parquet::arrow::ArrowWriter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let prices = [(10_i64, 101_i64), (30, 303)];
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("ts", DataType::Int64, false),
+        Field::new("payload", DataType::Int64, false),
+    ]));
+    let paths: Vec<_> = prices
+        .iter()
+        .enumerate()
+        .map(|(i, &(ts, payload))| {
+            let path = dir.path().join(format!("{i}.parquet"));
+            let batch = RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(Int64Array::from(vec![ts])),
+                    Arc::new(Int64Array::from(vec![payload])),
+                ],
+            )
+            .unwrap();
+            let mut writer =
+                ArrowWriter::try_new(std::fs::File::create(&path).unwrap(), schema.clone(), None)
+                    .unwrap();
+            writer.write(&batch).unwrap();
+            writer.close().unwrap();
+            path
+        })
+        .collect();
+    // The middle probe has exactly one qualifying row, across the file boundary.
+    let probes = [(1_i64, 5_i64), (2, 20), (3, 35)];
+    let want: Vec<_> = probes
+        .iter()
+        .map(|&(id, ts)| {
+            let nearest = prices.iter().filter(|p| p.0 <= ts).max_by_key(|p| p.0);
+            vec![id.to_string(), text(nearest.map(|p| p.1))]
+        })
+        .collect();
+    let mut failures = Vec::new();
+    for reverse in [false, true] {
+        let mut files = paths.clone();
+        if reverse {
+            files.reverse();
+        }
+        for threads in [1, 2, 8] {
+            let engine = Engine::builder()
+                .parquet_files(&files, "prices")
+                .budget(burrmill::Budget {
+                    memory_bytes: 256 << 20,
+                    threads,
+                    spill: None,
+                })
+                .small_statement_bytes(0)
+                .open()
+                .unwrap();
+            let sql = "WITH probes(id, ts) AS (VALUES (1, 5), (2, 20), (3, 35))
+                SELECT probes.id, prices.payload FROM probes ASOF LEFT JOIN prices
+                ON probes.ts >= prices.ts ORDER BY probes.id";
+            let got = answer(&engine, sql);
+            if got.as_ref() != Ok(&want) {
+                failures.push(format!(
+                    "threads={threads}, reverse={reverse}: {got:?}, expected {want:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
