@@ -1,0 +1,1 @@
+- Add an ASOF LEFT JOIN regression comparing exact payloads across Parquet file boundaries at 1, 2 and 8 threads in both file orders (#735).
