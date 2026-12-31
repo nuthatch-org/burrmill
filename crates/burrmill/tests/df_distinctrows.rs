@@ -107,3 +107,84 @@ fn a_distinct_row_is_counted_by_its_key_and_the_count_is_the_same() {
     }
     assert!(plan.contains("burrmill_row_key"), "{plan}");
 }
+
+#[test]
+fn filtered_distinct_counts_share_an_argument_but_not_their_sets() {
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, false),
+        Field::new("x", DataType::Int64, true),
+        Field::new("p", DataType::Int64, false),
+    ]));
+    let mut batches = Vec::new();
+    let mut sets = BTreeMap::<i64, (BTreeSet<i64>, BTreeSet<i64>)>::new();
+    for batch in 0..16 {
+        let mut keys = Vec::new();
+        let mut values = Vec::new();
+        let mut predicates = Vec::new();
+        for k in 0..4 {
+            for i in 0..128 {
+                let x = (i % 5 != 0).then_some(i % 17);
+                let p = if k == 3 { 0 } else { (i + batch + k) % 4 };
+                keys.push(k);
+                values.push(x);
+                predicates.push(p);
+                let (a, b) = sets.entry(k).or_default();
+                if let Some(x) = x {
+                    if p >= 2 {
+                        a.insert(x);
+                    }
+                    if p == 1 || p == 2 {
+                        b.insert(x);
+                    }
+                }
+            }
+            // Each filter also has a value the other must never see.
+            for (x, p) in [(Some(100), 3), (Some(200), 1), (Some(201), 1), (None, 2)] {
+                let p = if k == 3 { 0 } else { p };
+                keys.push(k);
+                values.push(x);
+                predicates.push(p);
+                if let Some(x) = x {
+                    let (a, b) = sets.entry(k).or_default();
+                    if p >= 2 {
+                        a.insert(x);
+                    }
+                    if p == 1 || p == 2 {
+                        b.insert(x);
+                    }
+                }
+            }
+        }
+        let arrays: Vec<ArrayRef> = vec![
+            Arc::new(Int64Array::from(keys)),
+            Arc::new(Int64Array::from(values)),
+            Arc::new(Int64Array::from(predicates)),
+        ];
+        batches.push(RecordBatch::try_new(schema.clone(), arrays).unwrap());
+    }
+    let a = "count(DISTINCT x) FILTER (WHERE p >= 2)";
+    let b = "count(DISTINCT x) FILTER (WHERE p IN (1, 2))";
+    for threads in [1, 8] {
+        let mut e = Engine::builder()
+            .budget(burrmill::Budget {
+                threads,
+                memory_bytes: 512 << 20,
+                spill: None,
+            })
+            .open()
+            .unwrap();
+        e.register_batch("t", batches.clone()).unwrap();
+        for reverse in [false, true] {
+            let (first, second) = if reverse { (b, a) } else { (a, b) };
+            let sql = format!("SELECT k, {first}, {second} FROM t GROUP BY k");
+            let expect = sets
+                .iter()
+                .map(|(&k, (a, b))| {
+                    let (a, b) = (a.len() as i64, b.len() as i64);
+                    (k, if reverse { (b, a) } else { (a, b) })
+                })
+                .collect();
+            assert_eq!(counts(&e, &sql), expect, "threads={threads}: {sql}");
+        }
+    }
+}
