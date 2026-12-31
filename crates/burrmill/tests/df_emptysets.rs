@@ -1,3 +1,4 @@
+//! Grouping sets on nullable keys and empty inputs (#421).
 //! Correlated subqueries grouped by an empty grouping set (#422): an outer row with no match still
 //! gets a row per empty set, as in DuckDB.
 
@@ -91,4 +92,39 @@ fn a_scalar_subquery_over_repeated_empty_sets_is_refused_by_name() {
         e.contains("grouped by an empty grouping set") && e.contains("not supported"),
         "{e}"
     );
+}
+
+#[test]
+fn grouping_flags_distinguish_real_nulls_from_subtotals_and_the_grand_total() {
+    // All four levels produce (NULL, NULL). Only the grand total survives empty input.
+    let grouped = "SELECT a, b, grouping(a) AS ga, grouping(b) AS gb,
+                          count(*) AS n, count(v) AS nv, sum(v) AS s
+                   FROM t GROUP BY GROUPING SETS ((a, b), (a), (b), ())";
+    let reference = "SELECT a, b, 0 AS ga, 0 AS gb, count(*) AS n, count(v) AS nv, sum(v) AS s
+                     FROM t GROUP BY a, b
+                     UNION ALL SELECT a, NULL, 0, 1, count(*), count(v), sum(v) FROM t GROUP BY a
+                     UNION ALL SELECT NULL, b, 1, 0, count(*), count(v), sum(v) FROM t GROUP BY b
+                     UNION ALL SELECT NULL, NULL, 1, 1, count(*), count(v), sum(v) FROM t";
+    for threads in [1, 4] {
+        let engine = Engine::builder().threads(threads).open().unwrap();
+        engine.set_small_statement_bytes(0);
+        for keep in [true, false] {
+            let query = |body: &str| {
+                let sql = format!(
+                    "WITH t AS (SELECT * FROM (VALUES (1, 2, 3), (1, 2, NULL), (1, NULL, 5),
+                     (NULL, 2, 7), (NULL, NULL, NULL)) AS src(a, b, v) WHERE {keep})
+                     {body} ORDER BY ga, gb, a, b"
+                );
+                engine
+                    .sql(&sql)
+                    .unwrap_or_else(|e| panic!("{sql}\n{e}"))
+                    .iter()
+                    .flat_map(|b| burrmill::df::encode::rows(b).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let expected = query(reference);
+            assert_eq!(expected.len(), if keep { 9 } else { 1 });
+            assert_eq!(query(grouped), expected, "threads={threads}, keep={keep}");
+        }
+    }
 }
