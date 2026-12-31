@@ -1,0 +1,1 @@
+- Check GROUPING flags, counts and sums for nullable keys, subtotals and the grand total on populated and empty inputs (#421).
