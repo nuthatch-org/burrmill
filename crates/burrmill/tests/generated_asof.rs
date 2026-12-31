@@ -272,3 +272,80 @@ fn asof_joins_answer_the_nearest_row() {
         check(&engine, seed);
     }
 }
+
+#[test]
+fn asof_left_interleaved_symbols_across_batches() {
+    use arrow::array::Int64Array;
+    use arrow::datatypes::{Field, Schema};
+    use arrow::record_batch::RecordBatch;
+
+    let prices: Vec<Row> = (0..259)
+        .flat_map(|i| {
+            [
+                (Some("a"), Some(i * 10), i * 3),
+                (Some("b"), Some(i * 10 + 3), i * 3 + 1),
+                (Some("future"), Some(100_000 + i), i * 3 + 2),
+            ]
+        })
+        .collect();
+    let trades: Vec<Row> = (0..262)
+        .flat_map(|i| {
+            ["a", "b", "future", "missing"]
+                .into_iter()
+                .enumerate()
+                .map(move |(j, sym)| (Some(sym), Some(i * 10), i * 4 + j as i64))
+        })
+        .collect();
+    let c = Case {
+        trades,
+        prices,
+        left: true,
+        by_sym: true,
+        op: ">=",
+        filter: None,
+        aggregate: false,
+        sql: "SELECT t.sym, t.ts, t.q, p.ts AS pts, p.px FROM t \
+              ASOF LEFT JOIN p ON t.sym = p.sym AND t.ts >= p.ts"
+            .into(),
+    };
+    let batches = |rows: &[Row], value: &str, size: usize| {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("sym", DataType::Utf8, false),
+            Field::new("ts", DataType::Int64, false),
+            Field::new(value, DataType::Int64, false),
+        ]));
+        rows.chunks(size)
+            .map(|chunk| {
+                RecordBatch::try_new(
+                    schema.clone(),
+                    vec![
+                        Arc::new(StringArray::from_iter(chunk.iter().map(|r| r.0))),
+                        Arc::new(Int64Array::from_iter(chunk.iter().map(|r| r.1))),
+                        Arc::new(Int64Array::from_iter_values(chunk.iter().map(|r| r.2))),
+                    ],
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    let mut want = reference(&c);
+    want.sort();
+    for size in [2, 7, 64] {
+        for threads in [1, 2, 8] {
+            let mut engine = Engine::builder()
+                .threads(threads)
+                .small_statement_bytes(0)
+                .open()
+                .unwrap();
+            engine
+                .register_batch("t", batches(&c.trades, "q", size))
+                .unwrap();
+            engine
+                .register_batch("p", batches(&c.prices, "px", size))
+                .unwrap();
+            let mut got = answer(&engine, &c.sql).unwrap();
+            got.sort();
+            assert_eq!(got, want, "batch size={size}, threads={threads}");
+        }
+    }
+}
