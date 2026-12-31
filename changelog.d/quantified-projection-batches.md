@@ -1,0 +1,1 @@
+- Add independent three-valued-fold regression coverage for ANY and ALL inside projected CASE, NOT and IS UNKNOWN across NULL-heavy batches in both orders (#422).
