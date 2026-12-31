@@ -1,0 +1,1 @@
+- Add a full outer spill regression checking duplicate keys, residual matches, NULL keys and unmatched row IDs against a nested-loop reference (#435).
