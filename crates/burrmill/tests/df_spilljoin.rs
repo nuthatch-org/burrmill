@@ -352,3 +352,104 @@ fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_joi
     );
     count(&spilling, sql).unwrap();
 }
+
+#[test]
+fn full_outer_spill_preserves_each_row_with_a_residual_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("t.parquet");
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, true),
+        Field::new("id", DataType::Int64, false),
+        Field::new("s", DataType::Int64, false),
+    ]));
+    let props = WriterProperties::builder()
+        .set_compression(Compression::UNCOMPRESSED)
+        .set_dictionary_enabled(false)
+        .build();
+    let mut writer = ArrowWriter::try_new(
+        std::fs::File::create(&file).unwrap(),
+        schema.clone(),
+        Some(props),
+    )
+    .unwrap();
+    for pass in 0..3 {
+        let keys: Vec<i64> = (0..KEYS).map(|i| (i * 7919) % KEYS).collect();
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(
+                    keys.iter()
+                        .map(|&k| (k != 0).then_some(k))
+                        .collect::<Vec<_>>(),
+                )),
+                Arc::new(Int64Array::from(
+                    keys.iter().map(|k| 3 * k + pass).collect::<Vec<_>>(),
+                )),
+                Arc::new(Int64Array::from(vec![pass; keys.len()])),
+            ],
+        )
+        .unwrap();
+        writer.write(&batch).unwrap();
+    }
+    writer.close().unwrap();
+    let spill = tmp.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let e = engine_on(&file, 32 << 20, Some(&spill), 1);
+    let sql = "SELECT a.id, b.id FROM t a FULL OUTER JOIN t b \
+        ON a.k = b.k AND a.s + b.s = 0 AND a.k % 2 = 1";
+    let p = plan(&e, sql);
+    assert!(p.contains("SortMergeJoinExec"), "{p}");
+
+    // Equality partitions the reference into independent groups; enumerate every pair within
+    // each group, retaining a row only once when none of its candidate pairs qualifies.
+    let mut expected = std::collections::HashSet::new();
+    for k in 0..KEYS {
+        let mut left = [false; 3];
+        let mut right = [false; 3];
+        for (a, matched_a) in left.iter_mut().enumerate() {
+            for (b, matched_b) in right.iter_mut().enumerate() {
+                if k != 0 && k % 2 == 1 && a + b == 0 {
+                    expected.insert((Some(3 * k + a as i64), Some(3 * k + b as i64)));
+                    *matched_a = true;
+                    *matched_b = true;
+                }
+            }
+        }
+        for i in 0..3 {
+            if !left[i] {
+                expected.insert((Some(3 * k + i as i64), None));
+            }
+            if !right[i] {
+                expected.insert((None, Some(3 * k + i as i64)));
+            }
+        }
+    }
+    let mut wrote = false;
+    e.sql_for_each(sql, |batch| {
+        wrote |= std::fs::read_dir(&spill).unwrap().next().is_some();
+        let a = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        let b = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        for i in 0..batch.num_rows() {
+            let pair = (
+                (!a.is_null(i)).then(|| a.value(i)),
+                (!b.is_null(i)).then(|| b.value(i)),
+            );
+            assert!(
+                expected.remove(&pair),
+                "unexpected or repeated pair: {pair:?}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(expected.is_empty(), "{} missing pairs", expected.len());
+    assert!(wrote, "the join never wrote to its spill directory");
+}
