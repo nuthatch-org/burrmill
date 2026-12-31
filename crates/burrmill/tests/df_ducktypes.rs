@@ -518,3 +518,65 @@ fn function_edge_cases_answer_or_refuse_as_duckdb() {
         vec![json!({"p": "Ba", "t": "DECIMAL(3,1)", "u": "DECIMAL(4,1)"})]
     );
 }
+
+#[test]
+fn quantified_projection_across_null_batches() {
+    use arrow::{
+        array::Int32Array,
+        datatypes::{DataType, Field, Schema},
+        record_batch::RecordBatch,
+    };
+    use std::sync::Arc;
+
+    let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int32, true)]));
+    for tail in [None, Some(7), Some(8)] {
+        let mut chunks = vec![vec![None; 4096], vec![None; 4096], vec![tail]];
+        for reverse in [false, true] {
+            if reverse {
+                chunks.reverse();
+            }
+            let mut e = Engine::open_empty().unwrap();
+            let batches = chunks
+                .iter()
+                .map(|chunk| {
+                    RecordBatch::try_new(
+                        schema.clone(),
+                        vec![Arc::new(Int32Array::from(chunk.clone()))],
+                    )
+                    .unwrap()
+                })
+                .collect();
+            e.register_batch("quantified_rhs", batches).unwrap();
+            for lhs in [None, Some(7), Some(9)] {
+                for any in [true, false] {
+                    // Fold SQL OR/AND without using the engine's quantified-comparison code.
+                    let expected = chunks.iter().flatten().fold(Some(!any), |acc, rhs| {
+                        let comparison = lhs.zip(*rhs).map(|(l, r)| l == r);
+                        match (acc, comparison) {
+                            (Some(true), _) | (_, Some(true)) if any => Some(true),
+                            (Some(false), _) | (_, Some(false)) if !any => Some(false),
+                            (Some(a), Some(b)) => Some(if any { a || b } else { a && b }),
+                            _ => None,
+                        }
+                    });
+                    let lhs_sql = lhs.map_or_else(|| "NULL::INT".to_owned(), |v| v.to_string());
+                    let quantifier = if any { "ANY" } else { "ALL" };
+                    let predicate =
+                        format!("{lhs_sql} = {quantifier}(SELECT v FROM quantified_rhs)");
+                    let sql = format!(
+                        "SELECT CASE WHEN ({predicate}) THEN 1 WHEN NOT ({predicate}) THEN 0 ELSE -1 END AS c, NOT ({predicate}) AS n, ({predicate}) IS UNKNOWN AS u"
+                    );
+                    assert_eq!(
+                        rows(&e, &sql),
+                        vec![json!({
+                            "c": expected.map_or(-1, i32::from),
+                            "n": expected.map(|v| !v),
+                            "u": expected.is_none(),
+                        })],
+                        "tail={tail:?}, reverse={reverse}, {sql}"
+                    );
+                }
+            }
+        }
+    }
+}
