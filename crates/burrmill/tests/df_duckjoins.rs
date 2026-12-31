@@ -366,3 +366,64 @@ fn order_by_refuses_unmerged_join_columns() {
         );
     }
 }
+
+#[test]
+fn recursive_union_visits_a_diamond_cycle_and_self_loop_once() {
+    use std::collections::BTreeSet;
+    use std::time::{Duration, Instant};
+
+    let edges = [
+        (1, 2),
+        (1, 3),
+        (2, 4),
+        (3, 4),
+        (4, 2),
+        (4, 4),
+        (4, 5),
+        (9, 9),
+    ];
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![1];
+    while let Some(node) = pending.pop() {
+        if visited.insert(node) {
+            pending.extend(
+                edges
+                    .iter()
+                    .filter(|(from, _)| *from == node)
+                    .map(|(_, to)| *to),
+            );
+        }
+    }
+    assert_eq!(visited, BTreeSet::from([1, 2, 3, 4, 5]));
+    let values = edges
+        .iter()
+        .map(|(from, to)| format!("({from}, {to})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "WITH RECURSIVE edges(src, dst) AS (VALUES {values}), \
+         reachable(node) AS (SELECT 1 UNION SELECT e.dst FROM edges e \
+         JOIN reachable r ON e.src = r.node) SELECT node FROM reachable"
+    );
+    let engine = Engine::open_empty().unwrap();
+    let stop = burrmill::Stop {
+        deadline: Some(Instant::now() + Duration::from_secs(5)),
+        ..Default::default()
+    };
+    let mut actual = Vec::new();
+    engine
+        .sql_for_each_stoppable(&sql, &[], &stop, None, |batch| {
+            for row in burrmill::df::encode::rows(&batch)? {
+                actual.push(row["node"].as_i64().unwrap());
+                assert!(
+                    actual.len() <= visited.len(),
+                    "recursive UNION emitted duplicates"
+                );
+            }
+            Ok(())
+        })
+        .expect("recursive UNION must terminate within five seconds");
+    actual.sort_unstable();
+    // Compare the raw rows: a final DISTINCT would conceal duplicates from earlier rounds.
+    assert_eq!(actual, visited.into_iter().collect::<Vec<_>>());
+}
