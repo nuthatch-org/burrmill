@@ -1,0 +1,1 @@
+- Added regression coverage for correlated COUNT and SUM with different filters in either projection order (#422).

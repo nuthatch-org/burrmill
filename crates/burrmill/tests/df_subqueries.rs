@@ -79,3 +79,27 @@ fn a_lookup_finding_two_rows_fails_as_duckdb_does() {
         "{e}"
     );
 }
+
+#[test]
+fn sibling_correlated_aggregates_keep_their_filters_in_either_order() {
+    let count = "(SELECT count(*) FROM items i WHERE i.k = o.k AND i.v < 0) AS n";
+    let sum = "(SELECT sum(i.v) FROM items i WHERE i.k = o.k AND i.v > 0) AS total";
+    let expected = [
+        json!({"id": 1, "n": 2, "total": 12}),
+        json!({"id": 2, "n": 1, "total": null}),
+        json!({"id": 3, "n": 2, "total": 12}),
+        json!({"id": 4, "n": 0, "total": 9}),
+        json!({"id": 5, "n": 0, "total": null}),
+        json!({"id": 6, "n": 0, "total": null}),
+    ];
+    for (first, second) in [(count, sum), (sum, count)] {
+        let sql = format!(
+            "WITH items(k, v) AS (VALUES (1, -2), (1, -3), (1, 5), (1, 7), (2, -4), (3, 9),
+                                         (NULL, -1), (NULL, 99))
+             SELECT o.id, {first}, {second}
+             FROM (VALUES (1, 1), (2, 2), (3, 1), (4, 3), (5, 4), (6, NULL)) AS o(id, k)
+             ORDER BY o.id"
+        );
+        assert_eq!(rows(&sql), expected, "{sql}");
+    }
+}
