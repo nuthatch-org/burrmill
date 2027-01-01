@@ -1,0 +1,1 @@
+- Add a bounded hot-symbol ASOF LEFT JOIN regression against a linear nearest-row oracle (#735).
