@@ -352,3 +352,68 @@ fn an_inner_join_not_placed_by_rows_over_the_budget_by_bytes_is_a_sort_merge_joi
     );
     count(&spilling, sql).unwrap();
 }
+
+#[test]
+fn dropping_a_spilling_join_after_one_batch_releases_its_resources() {
+    fn files(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found.sort();
+        found
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("t.parquet");
+    write(&file);
+    let spill = tmp.path().join("spill");
+    std::fs::create_dir(&spill).unwrap();
+    let e = engine_on(&file, 32 << 20, Some(&spill), 1);
+    let sql = "SELECT a.k FROM t a JOIN t b ON a.k = b.k AND a.s < b.s";
+    let p = plan(&e, sql);
+    assert!(p.contains("SortMergeJoinExec"), "{p}");
+    let baseline_files = files(&spill);
+    let baseline_reserved = e.memory_reserved();
+    let mut batches = 0;
+    let result = e.sql_for_each(sql, |batch| {
+        batches += 1;
+        assert!(batch.num_rows() > 0);
+        assert!(batch.num_rows() < (3 * KEYS / 2) as usize);
+        assert!(
+            files(&spill).len() > baseline_files.len(),
+            "join did not spill"
+        );
+        assert!(e.memory_reserved() > baseline_reserved);
+        // Refusing the first batch drops the engine's partially consumed stream.
+        Err(BurrmillError::Cancelled)
+    });
+    assert!(matches!(result, Err(BurrmillError::Cancelled)));
+    assert_eq!(batches, 1);
+    let started = std::time::Instant::now();
+    while e.tasks_alive() > 0
+        || e.memory_reserved() != baseline_reserved
+        || files(&spill) != baseline_files
+    {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "join retained resources: reserved={}, files={:?}",
+            e.memory_reserved(),
+            files(&spill)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+        count(
+            &e,
+            "SELECT count(*) FROM t a JOIN t b ON a.k = b.k AND a.s < b.s"
+        )
+        .unwrap(),
+        3 * KEYS / 2
+    );
+}
