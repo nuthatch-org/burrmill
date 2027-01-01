@@ -1,0 +1,1 @@
+- Add regression coverage for dropping a spilling join after its first batch, releasing temporary files and pool reservations before another query under the same budget (#435).
