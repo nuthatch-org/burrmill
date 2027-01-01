@@ -158,3 +158,83 @@ fn a_sample_decodes_one_row_group_in_n_a_column_at_a_time() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn page_pruning_keeps_ids_and_strings_in_step_across_different_page_breaks() {
+    use arrow::array::Int32Array;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("rows-{:064x}.parquet", 0));
+    // Keep neighbours of a key break and a string break after each long skip.
+    let input: Vec<_> = (0..4096_i32)
+        .map(|id| {
+            let hit = matches!(id, 1023 | 1024 | 1031 | 1032 | 3071 | 3072 | 3095 | 3096);
+            let payload = format!("{id}-{}", "x".repeat(85 + id as usize % 11));
+            (id, i32::from(hit), payload)
+        })
+        .collect();
+    let batch = RecordBatch::try_from_iter(vec![
+        (
+            "id",
+            Arc::new(Int32Array::from_iter_values(input.iter().map(|r| r.0)))
+                as arrow::array::ArrayRef,
+        ),
+        (
+            "k",
+            Arc::new(Int32Array::from_iter_values(input.iter().map(|r| r.1))),
+        ),
+        (
+            "payload",
+            Arc::new(StringArray::from_iter_values(input.iter().map(|r| &r.2))),
+        ),
+    ])
+    .unwrap();
+    // Keys reach the row limit. Strings reach the byte limit in three batches.
+    let props = parquet::file::properties::WriterProperties::builder()
+        .set_dictionary_enabled(false)
+        .set_write_batch_size(8)
+        .set_data_page_row_count_limit(256)
+        .set_data_page_size_limit(2048)
+        .build();
+    let mut writer = parquet::arrow::ArrowWriter::try_new(
+        std::fs::File::create(&path).unwrap(),
+        batch.schema(),
+        Some(props),
+    )
+    .unwrap();
+    writer.write(&batch).unwrap();
+    let meta = writer.close().unwrap();
+    let indexes = &meta.offset_index().unwrap()[0];
+    let starts = |col: usize, row| {
+        indexes[col]
+            .page_locations()
+            .iter()
+            .any(|p| p.first_row_index == row)
+    };
+    for (key, string) in [(1024, 1032), (3072, 3096)] {
+        assert!(starts(1, key) && starts(2, string) && !starts(1, string));
+    }
+
+    let mut e = Engine::open_empty().unwrap();
+    let len = path.metadata().unwrap().len();
+    e.register_facts("rows", &[], vec![(path, len)], &[], (None, None))
+        .unwrap();
+    let sql = "SELECT id, payload FROM rows WHERE k = 1 ORDER BY id";
+    let actual: Vec<_> = e
+        .sql(sql)
+        .unwrap()
+        .iter()
+        .flat_map(|b| burrmill::df::encode::rows(b).unwrap())
+        .collect();
+    let expected: Vec<_> = input
+        .iter()
+        .filter(|r| r.1 == 1)
+        .map(|r| serde_json::json!({"id": r.0, "payload": r.2}))
+        .collect();
+    assert_eq!(actual, expected);
+    let line = scan(&e, sql);
+    assert!(
+        line.contains("page_index_pages_pruned=16 total → 4 matched"),
+        "{line}"
+    );
+}
