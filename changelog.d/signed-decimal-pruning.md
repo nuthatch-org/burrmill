@@ -1,0 +1,1 @@
+- Add signed fixed-byte DECIMAL pruning regression coverage against original rows at negative, zero-crossing and positive boundaries (#666).
