@@ -1,0 +1,1 @@
+- Add regression coverage for correlated scalar MAX with a COUNT(*) HAVING threshold, including NULL filtering and repeated outer keys (#422).
