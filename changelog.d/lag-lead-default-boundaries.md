@@ -1,0 +1,1 @@
+- Exercise LAG and LEAD non-NULL defaults, in-range NULLs, singleton partitions and oversized offsets at one and four threads (#427).

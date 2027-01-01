@@ -183,3 +183,46 @@ fn a_named_window_is_scoped_to_its_select() {
             .contains("window \"w\" does not exist")
     );
 }
+
+#[test]
+fn lag_lead_defaults_across_batches_and_partitions() {
+    // The first partition crosses the budgeted session's 8192-row batch boundary.
+    let input = (0..8202)
+        .map(|id| {
+            let part = if id < 8200 { 0 } else { id - 8199 };
+            let value = if id == 8192 { "NULL" } else { "7" };
+            format!("({id}, {part}, {value})")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT * FROM (
+            SELECT id,
+                lag(v, 1, -11) OVER w AS prev,
+                lead(v, 1, -22) OVER w AS next,
+                lag(v, 8201, -33) OVER w AS far_prev,
+                lead(v, 8201, -44) OVER w AS far_next
+            FROM (VALUES {input}) AS t(id, p, v)
+            WINDOW w AS (PARTITION BY p ORDER BY id)
+        ) WHERE id IN (0, 8191, 8192, 8193, 8199, 8200, 8201) ORDER BY id"
+    );
+    let expected = vec![
+        json!({"id": 0, "prev": -11, "next": 7, "far_prev": -33, "far_next": -44}),
+        json!({"id": 8191, "prev": 7, "next": null, "far_prev": -33, "far_next": -44}),
+        json!({"id": 8192, "prev": 7, "next": 7, "far_prev": -33, "far_next": -44}),
+        json!({"id": 8193, "prev": null, "next": 7, "far_prev": -33, "far_next": -44}),
+        json!({"id": 8199, "prev": 7, "next": -22, "far_prev": -33, "far_next": -44}),
+        json!({"id": 8200, "prev": -11, "next": -22, "far_prev": -33, "far_next": -44}),
+        json!({"id": 8201, "prev": -11, "next": -22, "far_prev": -33, "far_next": -44}),
+    ];
+    for threads in [1, 4] {
+        let e = Engine::open_empty_budgeted(burrmill::Budget {
+            memory_bytes: 256 << 20,
+            threads,
+            spill: None,
+        })
+        .unwrap();
+        e.set_small_statement_bytes(0);
+        assert_eq!(rows(&e, &sql), expected, "threads={threads}");
+    }
+}
