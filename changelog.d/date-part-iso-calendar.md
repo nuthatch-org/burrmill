@@ -1,0 +1,1 @@
+- Add hand-checked ISO week and ISO year coverage across New Year for DATE and TIMESTAMP columns, literals and NULLs (#420).

@@ -260,3 +260,75 @@ fn list_concat_skips_null_lists_but_pipes_propagate_them() {
         vec![json!({"a":true,"b":true,"c":true,"d":"INTEGER[]","e":"INTEGER[]","f":"BIGINT[]"})]
     );
 }
+
+#[test]
+fn date_part_iso_new_year_calendar() {
+    let mut e = Engine::open_empty().unwrap();
+    // ISO week one contains 4 January; the week starts on Monday.
+    let calendar = [
+        ("2015-12-28", 53, 2015),
+        ("2016-01-01", 53, 2015),
+        ("2016-01-03", 53, 2015),
+        ("2016-01-04", 1, 2016),
+        ("2019-12-29", 52, 2019),
+        ("2019-12-30", 1, 2020),
+        ("2020-01-01", 1, 2020),
+        ("2020-12-31", 53, 2020),
+        ("2021-01-01", 53, 2020),
+        ("2021-01-04", 1, 2021),
+    ];
+    let mut refusals = Vec::new();
+    let mut wrong = Vec::new();
+    for ty in ["DATE", "TIMESTAMP"] {
+        let values = calendar
+            .iter()
+            .enumerate()
+            .map(|(i, (date, _, _))| format!("({i}, {ty} '{date}')"))
+            .chain(std::iter::once(format!("(10, CAST(NULL AS {ty}))")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let batches = e
+            .sql(&format!("SELECT * FROM (VALUES {values}) t(id, d)"))
+            .unwrap();
+        e.register_batch("calendar", batches).unwrap();
+        for (part, index) in [("week", 0), ("isoyear", 1)] {
+            let expected = calendar
+                .iter()
+                .map(|(_, week, year)| json!({"v": if index == 0 { week } else { year }}))
+                .chain(std::iter::once(json!({"v": null})))
+                .collect::<Vec<_>>();
+            let mut queries = vec![(
+                format!("SELECT date_part('{part}', d) AS v FROM calendar ORDER BY id"),
+                expected.clone(),
+            )];
+            for (i, (date, _, _)) in calendar.iter().enumerate() {
+                queries.push((
+                    format!("SELECT date_part('{part}', {ty} '{date}') AS v"),
+                    vec![expected[i].clone()],
+                ));
+            }
+            queries.push((
+                format!("SELECT date_part('{part}', CAST(NULL AS {ty})) AS v"),
+                vec![json!({"v": null})],
+            ));
+            for (sql, expected) in queries {
+                match e.sql(&sql) {
+                    Err(err) => refusals.push(format!("{sql}: {err}")),
+                    Ok(batches) => {
+                        let got: Vec<_> = batches
+                            .iter()
+                            .flat_map(|b| burrmill::df::encode::rows(b).unwrap())
+                            .collect();
+                        if got != expected {
+                            wrong.push(format!("{sql}: expected {expected:?}, got {got:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        refusals.is_empty() && wrong.is_empty(),
+        "refusals: {refusals:#?}\nwrong values: {wrong:#?}"
+    );
+}
