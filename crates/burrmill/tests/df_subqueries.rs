@@ -1,4 +1,4 @@
-//! Scalar subqueries that find no row.
+//! Scalar subquery cardinality, including across input batches.
 
 use burrmill::Engine;
 use serde_json::{Value, json};
@@ -78,4 +78,81 @@ fn a_lookup_finding_two_rows_fails_as_duckdb_does() {
         e.contains("More than one row returned by a subquery"),
         "{e}"
     );
+}
+
+#[test]
+fn a_late_correlated_duplicate_fails_in_either_input_order() {
+    use std::sync::Arc;
+
+    use arrow::array::{Int64Array, RecordBatch};
+    use arrow::datatypes::{DataType, Field, Schema};
+
+    const BATCH: usize = 8192;
+    const KEY: i64 = BATCH as i64;
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+    for reverse in [false, true] {
+        let mut engine = Engine::open_empty_budgeted(burrmill::Budget {
+            memory_bytes: 64 << 20,
+            threads: 1,
+            spill: None,
+        })
+        .unwrap();
+        let mut ids: Vec<i64> = (0..=2 * KEY).collect();
+        if reverse {
+            ids.reverse();
+        }
+        // The middle key stays beyond the first batch in both orders.
+        assert_eq!(ids[BATCH], KEY);
+        let batches = ids
+            .chunks(BATCH)
+            .map(|chunk| {
+                RecordBatch::try_new(
+                    schema.clone(),
+                    vec![Arc::new(Int64Array::from(chunk.to_vec()))],
+                )
+                .unwrap()
+            })
+            .collect();
+        engine.register_batch("outer_keys", batches).unwrap();
+        let scanned = engine.sql("SELECT id FROM outer_keys").unwrap();
+        assert_eq!(scanned[0].num_rows(), BATCH);
+        assert!(
+            !burrmill::df::encode::rows(&scanned[0])
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == json!(KEY))
+        );
+
+        for matches in 0..=2 {
+            let sql = format!(
+                "WITH inner_rows(id, v) AS (VALUES ({KEY}, 10), ({KEY}, 20)) \
+                 SELECT o.id, (SELECT i.v FROM inner_rows i \
+                 WHERE i.id = o.id AND i.v <= {}) AS v FROM outer_keys o ORDER BY o.id",
+                matches * 10
+            );
+            let result = engine.sql(&sql);
+            if matches == 2 {
+                let error = result
+                    .expect_err("the middle key has two matches")
+                    .to_string();
+                assert!(
+                    error.contains("More than one row returned by a subquery"),
+                    "reverse={reverse}: {error}"
+                );
+            } else {
+                let actual: Vec<Value> = result
+                    .unwrap()
+                    .iter()
+                    .flat_map(|batch| burrmill::df::encode::rows(batch).unwrap())
+                    .collect();
+                let expected: Vec<Value> = (0..=2 * KEY)
+                    .map(|id| {
+                        let v = (matches == 1 && id == KEY).then_some(10);
+                        json!({"id": id, "v": v})
+                    })
+                    .collect();
+                assert_eq!(actual, expected, "reverse={reverse}, matches={matches}");
+            }
+        }
+    }
 }

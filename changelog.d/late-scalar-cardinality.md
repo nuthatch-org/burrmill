@@ -1,0 +1,1 @@
+- Test correlated scalar-subquery cardinality beyond the first input batch in both input orders, with zero-row and one-row controls (#422).
