@@ -79,3 +79,42 @@ fn a_lookup_finding_two_rows_fails_as_duckdb_does() {
         "{e}"
     );
 }
+
+#[test]
+fn a_correlated_max_is_null_when_having_removes_its_aggregate_row() {
+    // Key 1 is empty, 2 fails HAVING despite a value, 3 is all NULL, and 4 has a real zero.
+    let input = "WITH outer_rows(id, k) AS (VALUES (1, 1), (2, 2), (3, 3), (4, 4), \
+                 (5, 5), (6, 2), (7, 4), (8, 1), (9, 3)), \
+                 inner_rows(k, v) AS (VALUES (2, 99), (3, NULL), (3, NULL), \
+                 (4, -1), (4, 0), (5, 7), (5, 12))";
+    let scalar = "(SELECT max(i.v) FROM inner_rows i WHERE i.k = o.k HAVING count(*) >= 2)";
+    assert_eq!(
+        rows(&format!(
+            "{input} SELECT o.id, {scalar} AS m FROM outer_rows o ORDER BY o.id"
+        )),
+        vec![
+            json!({"id": 1, "m": null}),
+            json!({"id": 2, "m": null}),
+            json!({"id": 3, "m": null}),
+            json!({"id": 4, "m": 0}),
+            json!({"id": 5, "m": 12}),
+            json!({"id": 6, "m": null}),
+            json!({"id": 7, "m": 0}),
+            json!({"id": 8, "m": null}),
+            json!({"id": 9, "m": null}),
+        ]
+    );
+    assert_eq!(
+        rows(&format!(
+            "{input} SELECT o.id FROM outer_rows o WHERE {scalar} IS NULL ORDER BY o.id"
+        )),
+        vec![
+            json!({"id": 1}),
+            json!({"id": 2}),
+            json!({"id": 3}),
+            json!({"id": 6}),
+            json!({"id": 8}),
+            json!({"id": 9}),
+        ]
+    );
+}
