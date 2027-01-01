@@ -1,0 +1,1 @@
+- Check that Parquet page pruning preserves ID and payload pairs across different column page boundaries (#666).
