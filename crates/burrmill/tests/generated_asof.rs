@@ -272,3 +272,52 @@ fn asof_joins_answer_the_nearest_row() {
         check(&engine, seed);
     }
 }
+
+#[test]
+fn hot_symbol_history_growth() {
+    let history = std::env::var("BURRMILL_ASOF_HISTORY")
+        .map(|s| s.parse::<usize>().expect("history must be an integer"))
+        .unwrap_or(128);
+    assert!([128, 512, 2048].contains(&history));
+    let threads = std::env::var("BURRMILL_ASOF_THREADS")
+        .map(|s| s.parse::<usize>().expect("threads must be an integer"))
+        .unwrap_or(1);
+    assert!([1, 4].contains(&threads));
+    let prices: Vec<Row> = (0..history)
+        .map(|i| (Some("hot"), Some(2 * i as i64), i as i64))
+        .collect();
+    // Fixed probes stay beyond every bounded history, except one unmatched probe.
+    let trades: Vec<Row> = (0..64)
+        .map(|i| (Some("hot"), Some(if i == 0 { -1 } else { 4096 + i }), i))
+        .collect();
+    let sql = format!(
+        "WITH t(sym, ts, q) AS (VALUES {}), p(sym, ts, px) AS (VALUES {}) \
+         SELECT t.sym, t.ts, t.q, p.ts, p.px FROM t ASOF LEFT JOIN p \
+         ON t.sym = p.sym AND t.ts >= p.ts",
+        values(&trades),
+        values(&prices)
+    );
+    let c = Case {
+        trades,
+        prices,
+        left: true,
+        by_sym: true,
+        op: ">=",
+        filter: None,
+        aggregate: false,
+        sql,
+    };
+    let mut want = reference(&c);
+    let engine = Engine::builder().threads(threads).open().unwrap();
+    let start = std::time::Instant::now();
+    let mut got = answer(&engine, &c.sql).unwrap();
+    let elapsed = start.elapsed();
+    want.sort();
+    got.sort();
+    assert_eq!(got, want);
+    eprintln!(
+        "history={history} probes=64 threads={threads} eligible_pairs={} query_seconds={:.6}",
+        63 * history,
+        elapsed.as_secs_f64()
+    );
+}
