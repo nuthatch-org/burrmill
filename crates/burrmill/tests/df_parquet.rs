@@ -308,3 +308,85 @@ fn sql_still_cannot_read_a_file() {
         assert!(e.sql(&sql).is_err(), "{sql}");
     }
 }
+
+#[test]
+fn signed_fixed_decimal_pruning_matches_original_rows() {
+    use arrow::array::Decimal128Array;
+    use parquet::basic::Type;
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+
+    let groups = [
+        vec![-300_i128, -256, -129],
+        vec![-128, -1, 0, 1, 127],
+        vec![128, 255, 300],
+    ];
+    let schema = Arc::new(Schema::new(vec![Field::new(
+        "value",
+        DataType::Decimal128(20, 0),
+        false,
+    )]));
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("decimal.parquet");
+    let mut writer = parquet::arrow::ArrowWriter::try_new(
+        std::fs::File::create(&path).unwrap(),
+        schema.clone(),
+        None,
+    )
+    .unwrap();
+    for group in &groups {
+        let values = Decimal128Array::from(group.clone())
+            .with_precision_and_scale(20, 0)
+            .unwrap();
+        writer
+            .write(&RecordBatch::try_new(schema.clone(), vec![Arc::new(values)]).unwrap())
+            .unwrap();
+        writer.flush().unwrap();
+    }
+    writer.close().unwrap();
+    let reader = SerializedFileReader::new(std::fs::File::open(&path).unwrap()).unwrap();
+    assert_eq!(reader.metadata().num_row_groups(), 3);
+    for group in reader.metadata().row_groups() {
+        assert_eq!(group.column(0).column_type(), Type::FIXED_LEN_BYTE_ARRAY);
+        assert!(group.column(0).statistics().is_some());
+    }
+    let engine = Engine::builder()
+        .parquet(&path, "d")
+        .budget(budget())
+        .open()
+        .unwrap();
+    let original: Vec<i128> = groups.into_iter().flatten().collect();
+    for boundary in [-300_i128, -256, -129, -128, -1, 0, 1, 127, 128, 255, 300] {
+        for bound in [boundary - 1, boundary, boundary + 1] {
+            for op in ["=", "<", "<=", ">", ">="] {
+                let expected: Vec<i128> = original
+                    .iter()
+                    .copied()
+                    .filter(|v| match op {
+                        "=" => *v == bound,
+                        "<" => *v < bound,
+                        "<=" => *v <= bound,
+                        ">" => *v > bound,
+                        _ => *v >= bound,
+                    })
+                    .collect();
+                let sql = format!(
+                    "SELECT CAST(value AS BIGINT) FROM d WHERE value {op} CAST({bound} AS DECIMAL(20, 0)) ORDER BY value"
+                );
+                let batches = engine.sql(&sql).unwrap();
+                let actual: Vec<i128> = batches
+                    .iter()
+                    .flat_map(|b| {
+                        b.column(0)
+                            .as_any()
+                            .downcast_ref::<Int64Array>()
+                            .unwrap()
+                            .values()
+                            .iter()
+                            .map(|v| i128::from(*v))
+                    })
+                    .collect();
+                assert_eq!(actual, expected, "{sql}");
+            }
+        }
+    }
+}
